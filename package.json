@@ -1,0 +1,13 @@
+{
+  "name": "nissomarket",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Nissomarket — продуктовый магазин с корзиной и оформлением заказа через WhatsApp",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

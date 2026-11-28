@@ -1,0 +1,556 @@
+const http = require("http");
+const fs = require("fs");
+const path = require("path");
+const crypto = require("crypto");
+const vm = require("vm");
+
+const ROOT = __dirname;
+const STORAGE_DIR = process.env.STORAGE_DIR ? path.resolve(process.env.STORAGE_DIR) : "";
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : (STORAGE_DIR || path.join(ROOT, "data"));
+const PRODUCTS_FILE = path.join(DATA_DIR, "products.json");
+const UPLOAD_DIR = process.env.UPLOAD_DIR
+  ? path.resolve(process.env.UPLOAD_DIR)
+  : (STORAGE_DIR ? path.join(STORAGE_DIR, "uploads") : path.join(ROOT, "assets", "uploads"));
+const PORT = Number(process.env.PORT) || 4173;
+const HOST = process.env.HOST || "0.0.0.0";
+// Пароль админки. Задайте свой через переменную ADMIN_PASSWORD или замените значение ниже.
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "nissomarket";
+const SESSION_TTL = 1000 * 60 * 60 * 12;
+const MAX_BODY = 12 * 1024 * 1024;
+const MAX_UPLOAD = 8 * 1024 * 1024;
+
+const CATEGORIES = ["Овощи и фрукты", "Молочное и яйца", "Бакалея", "Напитки"];
+const sessions = new Map();
+const loginAttempts = new Map();
+
+const MIME = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".png": "image/png",
+  ".webp": "image/webp",
+  ".woff2": "font/woff2",
+  ".ico": "image/x-icon",
+  ".txt": "text/plain; charset=utf-8"
+};
+
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+
+// При переезде на внешнее хранилище переносим уже загруженные фото.
+function migrateLocalUploads() {
+  const source = path.join(ROOT, "assets", "uploads");
+  if (path.resolve(source) === path.resolve(UPLOAD_DIR) || !fs.existsSync(source)) return;
+  try {
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    for (const file of fs.readdirSync(source)) {
+      if (file.startsWith(".")) continue;
+      const from = path.join(source, file);
+      const to = path.join(UPLOAD_DIR, file);
+      if (fs.statSync(from).isFile() && !fs.existsSync(to)) fs.copyFileSync(from, to);
+    }
+  } catch (error) {
+    console.warn("Не удалось перенести старые фото:", error.message);
+  }
+}
+migrateLocalUploads();
+
+/* ---------- Данные ---------- */
+function seedProducts() {
+  // При первом запуске с внешним хранилищем (Railway) переносим товары
+  // из data/products.json, если он есть в проекте.
+  const projectProducts = path.join(ROOT, "data", "products.json");
+  if (path.resolve(projectProducts) !== path.resolve(PRODUCTS_FILE) && fs.existsSync(projectProducts)) {
+    try {
+      const value = JSON.parse(fs.readFileSync(projectProducts, "utf8"));
+      if (Array.isArray(value) && value.length) return value;
+    } catch { /* используем стартовый каталог */ }
+  }
+
+  const code = fs.readFileSync(path.join(ROOT, "js", "products.js"), "utf8");
+  const sandbox = { window: {} };
+  vm.runInNewContext(code, sandbox, { timeout: 2000 });
+  return Array.isArray(sandbox.window.PRODUCTS) ? sandbox.window.PRODUCTS : [];
+}
+
+function readProducts() {
+  if (!fs.existsSync(PRODUCTS_FILE)) {
+    const seeded = seedProducts();
+    writeProducts(seeded);
+    return seeded;
+  }
+
+  try {
+    const value = JSON.parse(fs.readFileSync(PRODUCTS_FILE, "utf8"));
+    if (!Array.isArray(value)) throw new Error("products.json должен содержать массив");
+    return value;
+  } catch (error) {
+    console.error("Не удалось прочитать data/products.json:", error.message);
+    const broken = PRODUCTS_FILE + ".broken-" + Date.now();
+    try { fs.renameSync(PRODUCTS_FILE, broken); } catch { /* ignore */ }
+    const seeded = seedProducts();
+    writeProducts(seeded);
+    return seeded;
+  }
+}
+
+function writeProducts(products) {
+  const temp = PRODUCTS_FILE + ".tmp";
+  fs.writeFileSync(temp, JSON.stringify(products, null, 2), "utf8");
+  fs.renameSync(temp, PRODUCTS_FILE);
+}
+
+/* ---------- Утилиты ---------- */
+function sendJson(res, status, payload, headers = {}) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    "Content-Type": "application/json; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+    ...headers
+  });
+  res.end(body);
+}
+
+function readBody(req, limit = MAX_BODY) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) {
+        reject(Object.assign(new Error("Слишком большой файл"), { status: 413 }));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+async function readJson(req) {
+  const buffer = await readBody(req);
+  if (!buffer.length) return {};
+  try {
+    return JSON.parse(buffer.toString("utf8"));
+  } catch {
+    throw Object.assign(new Error("Некорректный JSON"), { status: 400 });
+  }
+}
+
+function parseCookies(req) {
+  const header = req.headers.cookie || "";
+  const result = {};
+  header.split(";").forEach((part) => {
+    const index = part.indexOf("=");
+    if (index === -1) return;
+    result[part.slice(0, index).trim()] = decodeURIComponent(part.slice(index + 1).trim());
+  });
+  return result;
+}
+
+function sessionToken(req) {
+  return parseCookies(req).nissomarket_admin || "";
+}
+
+function isAuthenticated(req) {
+  const token = sessionToken(req);
+  if (!token) return false;
+  const session = sessions.get(token);
+  if (!session) return false;
+  if (session.expires < Date.now()) {
+    sessions.delete(token);
+    return false;
+  }
+  return true;
+}
+
+function requireAdmin(req, res) {
+  if (isAuthenticated(req)) return true;
+  sendJson(res, 401, { error: "Нужно войти в админ-панель" });
+  return false;
+}
+
+function safeEqual(left, right) {
+  const a = Buffer.from(String(left));
+  const b = Buffer.from(String(right));
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+function cookieIsSecure(req) {
+  return req.headers["x-forwarded-proto"] === "https" || Boolean(req.socket.encrypted);
+}
+
+function setSessionCookie(req, res, token) {
+  const parts = [
+    "nissomarket_admin=" + token,
+    "HttpOnly",
+    "Path=/",
+    "SameSite=Lax",
+    "Max-Age=" + Math.floor(SESSION_TTL / 1000)
+  ];
+  if (cookieIsSecure(req)) parts.push("Secure");
+  res.setHeader("Set-Cookie", parts.join("; "));
+}
+
+function clearSessionCookie(res) {
+  res.setHeader("Set-Cookie", "nissomarket_admin=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0");
+}
+
+function text(value, max = 500) {
+  return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
+}
+
+function slugify(value) {
+  const map = {
+    а: "a", б: "b", в: "v", г: "g", д: "d", е: "e", ё: "e", ж: "zh", з: "z", и: "i",
+    й: "y", к: "k", л: "l", м: "m", н: "n", о: "o", п: "p", р: "r", с: "s", т: "t",
+    у: "u", ф: "f", х: "h", ц: "ts", ч: "ch", ш: "sh", щ: "sch", ъ: "", ы: "y", ь: "",
+    э: "e", ю: "yu", я: "ya"
+  };
+  return text(value, 120)
+    .toLowerCase()
+    .split("")
+    .map((char) => (map[char] !== undefined ? map[char] : char))
+    .join("")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60);
+}
+
+function normalizeProduct(input, products, existing = null) {
+  const name = text(input.name, 120);
+  if (name.length < 2) throw Object.assign(new Error("Укажите название товара"), { status: 400 });
+
+  const price = Number(input.price);
+  if (!Number.isFinite(price) || price <= 0) throw Object.assign(new Error("Укажите цену больше нуля"), { status: 400 });
+
+  const oldPriceRaw = input.oldPrice === "" || input.oldPrice == null ? null : Number(input.oldPrice);
+  const oldPrice = Number.isFinite(oldPriceRaw) && oldPriceRaw > 0 ? oldPriceRaw : null;
+
+  if (!CATEGORIES.includes(input.category)) {
+    throw Object.assign(new Error("Выберите категорию из списка"), { status: 400 });
+  }
+  const category = input.category;
+  const image = text(input.image, 500);
+  if (!image) throw Object.assign(new Error("Добавьте фото товара"), { status: 400 });
+  if (!(image.startsWith("assets/") || image.startsWith("/assets/") || image.startsWith("uploads/") || /^https:\/\//i.test(image))) {
+    throw Object.assign(new Error("Ссылка на фото должна вести в assets/, uploads/ или начинаться с https://"), { status: 400 });
+  }
+  if (image.startsWith("assets/") || image.startsWith("/assets/")) {
+    const relative = image.replace(/^\/?assets\//, "assets/");
+    if (!fs.existsSync(path.join(ROOT, relative))) {
+      throw Object.assign(new Error("Файл по указанному пути не найден. Загрузите фото ещё раз."), { status: 400 });
+    }
+  }
+
+  const details = Array.isArray(input.details)
+    ? input.details.map((item) => text(item, 200)).filter(Boolean).slice(0, 10)
+    : [];
+  const sizes = Array.isArray(input.sizes)
+    ? input.sizes.map((item) => text(item, 30)).filter(Boolean).slice(0, 10)
+    : [];
+
+  if (existing) {
+    return {
+      ...existing,
+      name,
+      category,
+      price: Math.round(price),
+      oldPrice,
+      badge: text(input.badge, 24),
+      image,
+      color: text(input.unit, 40),
+      description: text(input.description, 1200),
+      details,
+      sizes
+    };
+  }
+
+  let id = slugify(name) || "product";
+  let suffix = 2;
+  while (products.some((product) => product.id === id)) {
+    id = (slugify(name) || "product") + "-" + suffix++;
+  }
+
+  return {
+    id,
+    name,
+    category,
+    price: Math.round(price),
+    oldPrice,
+    badge: text(input.badge, 24),
+    image,
+    color: text(input.unit, 40),
+    description: text(input.description, 1200),
+    details,
+    sizes
+  };
+}
+
+function validateUpload(dataUrl, filename) {
+  const match = String(dataUrl || "").match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/);
+  if (!match) throw Object.assign(new Error("Поддерживаются JPG, PNG и WebP"), { status: 400 });
+
+  const buffer = Buffer.from(match[2].replace(/\s/g, ""), "base64");
+  if (!buffer.length) throw Object.assign(new Error("Пустой файл"), { status: 400 });
+  if (buffer.length > MAX_UPLOAD) throw Object.assign(new Error("Файл больше 8 МБ"), { status: 413 });
+
+  const type = match[1];
+  const validMagic =
+    (type === "jpeg" && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) ||
+    (type === "png" && buffer.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) ||
+    (type === "webp" && buffer.subarray(0, 4).toString() === "RIFF" && buffer.subarray(8, 12).toString() === "WEBP");
+
+  if (!validMagic) throw Object.assign(new Error("Файл не похож на изображение"), { status: 400 });
+
+  const ext = type === "jpeg" ? "jpg" : type;
+  const base = (slugify(filename || "product") || "product").slice(0, 40);
+  const name = base + "-" + Date.now().toString(36) + "." + ext;
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buffer);
+  return "uploads/" + name;
+}
+
+/* ---------- API ---------- */
+async function handleApi(req, res, url) {
+  const pathname = url.pathname;
+  const method = req.method;
+
+  if (pathname === "/api/health" && method === "GET") {
+    return sendJson(res, 200, { ok: true, name: "Nissomarket" });
+  }
+
+  if (pathname === "/api/products" && method === "GET") {
+    return sendJson(res, 200, { products: readProducts() });
+  }
+
+  if (pathname === "/api/admin/login" && method === "POST") {
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    const ip = req.socket.remoteAddress || "local";
+    const now = Date.now();
+    const attempts = loginAttempts.get(ip);
+    if (attempts && attempts.reset > now && attempts.count >= 6) {
+      return sendJson(res, 429, { error: "Слишком много попыток. Попробуйте через 10 минут." });
+    }
+
+    let body;
+    try {
+      body = await readJson(req);
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message });
+    }
+
+    if (typeof body.password === "string" && safeEqual(body.password, ADMIN_PASSWORD)) {
+      loginAttempts.delete(ip);
+      const token = crypto.randomBytes(32).toString("hex");
+      sessions.set(token, { expires: Date.now() + SESSION_TTL });
+      setSessionCookie(req, res, token);
+      return sendJson(res, 200, { ok: true });
+    }
+
+    const next = attempts && attempts.reset > now ? attempts : { count: 0, reset: now + 10 * 60 * 1000 };
+    next.count += 1;
+    loginAttempts.set(ip, next);
+    return sendJson(res, 401, { error: "Неверный пароль" });
+  }
+
+  if (pathname === "/api/admin/logout" && method === "POST") {
+    const token = sessionToken(req);
+    if (token) sessions.delete(token);
+    clearSessionCookie(res);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === "/api/admin/session" && method === "GET") {
+    return sendJson(res, 200, { authenticated: isAuthenticated(req) });
+  }
+
+  if (pathname === "/api/admin/products" && method === "GET") {
+    if (!requireAdmin(req, res)) return;
+    return sendJson(res, 200, { products: readProducts() });
+  }
+
+  if (pathname === "/api/admin/products" && method === "POST") {
+    if (!requireAdmin(req, res)) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    try {
+      const body = await readJson(req);
+      const products = readProducts();
+      const product = normalizeProduct(body, products);
+      products.push(product);
+      writeProducts(products);
+      return sendJson(res, 201, { product, products });
+    } catch (error) {
+      return sendJson(res, error.status || 500, { error: error.message || "Не удалось сохранить товар" });
+    }
+  }
+
+  const productMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)$/);
+  if (productMatch && (method === "PUT" || method === "DELETE")) {
+    if (!requireAdmin(req, res)) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    const id = decodeURIComponent(productMatch[1]);
+    const products = readProducts();
+    const index = products.findIndex((product) => product.id === id);
+    if (index === -1) return sendJson(res, 404, { error: "Товар не найден" });
+
+    if (method === "DELETE") {
+      const removed = products.splice(index, 1)[0];
+      writeProducts(products);
+      return sendJson(res, 200, { ok: true, removed: removed.id, products });
+    }
+
+    try {
+      const body = await readJson(req);
+      const updated = normalizeProduct(body, products, products[index]);
+      products[index] = updated;
+      writeProducts(products);
+      return sendJson(res, 200, { product: updated, products });
+    } catch (error) {
+      return sendJson(res, error.status || 500, { error: error.message || "Не удалось сохранить товар" });
+    }
+  }
+
+  if (pathname === "/api/admin/upload" && method === "POST") {
+    if (!requireAdmin(req, res)) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    try {
+      const body = await readJson(req);
+      const imagePath = validateUpload(body.data, body.filename);
+      return sendJson(res, 201, { path: imagePath });
+    } catch (error) {
+      console.error("Ошибка загрузки фото:", error.message);
+      return sendJson(res, error.status || 500, { error: error.message || "Не удалось загрузить фото" });
+    }
+  }
+
+  return sendJson(res, 404, { error: "API не найден" });
+}
+
+/* ---------- Статика ---------- */
+function sendFile(req, res, filePath, cacheControl = "no-cache") {
+  fs.stat(filePath, (error, stats) => {
+    if (error || !stats.isFile()) {
+      res.writeHead(404, { "Content-Type": "text/html; charset=utf-8" });
+      return res.end('<h1>404</h1><p>Страница не найдена. <a href="/">На главную</a></p>');
+    }
+
+    const ext = path.extname(filePath).toLowerCase();
+    const type = MIME[ext] || "application/octet-stream";
+    res.writeHead(200, {
+      "Content-Type": type,
+      "Cache-Control": cacheControl,
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "strict-origin-when-cross-origin"
+    });
+
+    if (req.method === "HEAD") return res.end();
+    fs.createReadStream(filePath).pipe(res);
+  });
+}
+
+function serveStatic(req, res, pathname) {
+  if (pathname === "/admin") {
+    res.writeHead(302, { Location: "/admin.html" });
+    return res.end();
+  }
+
+  if (pathname.startsWith("/uploads/")) {
+    const name = pathname.slice("/uploads/".length);
+    if (!name || name.includes("/") || name.includes("\\") || name.includes("..")) {
+      res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+      return res.end("Not found");
+    }
+    return sendFile(req, res, path.join(UPLOAD_DIR, name), "public, max-age=31536000, immutable");
+  }
+
+  if (
+    pathname === "/server.js" ||
+    pathname === "/package.json" ||
+    pathname === "/package-lock.json" ||
+    pathname === "/README.md" ||
+    pathname === "/.gitignore" ||
+    pathname === "/data" ||
+    pathname.startsWith("/data/") ||
+    pathname.startsWith("/.git")
+  ) {
+    res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });
+    return res.end("Not found");
+  }
+
+  if (pathname === "/") pathname = "/index.html";
+  const filePath = path.normalize(path.join(ROOT, pathname));
+
+  if (filePath !== ROOT && !filePath.startsWith(ROOT + path.sep)) {
+    res.writeHead(403).end("Forbidden");
+    return;
+  }
+
+  const isUpload = pathname.startsWith("/assets/uploads/");
+  sendFile(req, res, filePath, isUpload ? "public, max-age=31536000, immutable" : "no-cache");
+}
+
+/* ---------- Сервер ---------- */
+const server = http.createServer(async (req, res) => {
+  let url;
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    return sendJson(res, 400, { error: "Некорректный запрос" });
+  }
+
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    return sendJson(res, 400, { error: "Некорректный путь" });
+  }
+
+  try {
+    if (pathname.startsWith("/api/")) {
+      await handleApi(req, res, url);
+      return;
+    }
+    serveStatic(req, res, pathname);
+  } catch (error) {
+    console.error(error);
+    if (!res.headersSent) sendJson(res, error.status || 500, { error: "Внутренняя ошибка сервера" });
+  }
+});
+
+setInterval(() => {
+  const now = Date.now();
+  for (const [token, session] of sessions) {
+    if (session.expires < now) sessions.delete(token);
+  }
+  for (const [ip, attempt] of loginAttempts) {
+    if (attempt.reset < now) loginAttempts.delete(ip);
+  }
+}, 60 * 60 * 1000).unref();
+
+server.listen(PORT, HOST, () => {
+  readProducts();
+  console.log(`Nissomarket: http://127.0.0.1:${PORT}`);
+  console.log(`Админ-панель: http://127.0.0.1:${PORT}/admin.html`);
+  if (ADMIN_PASSWORD === "nissomarket") {
+    console.warn("ВНИМАНИЕ: используется пароль админки по умолчанию. Задайте ADMIN_PASSWORD.");
+  }
+});

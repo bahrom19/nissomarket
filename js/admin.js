@@ -1,0 +1,490 @@
+/* ============================================================
+   Nissomarket — админ-панель
+   ============================================================ */
+
+(function () {
+  "use strict";
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+
+  const state = {
+    products: [],
+    filter: "all",
+    query: "",
+    editingId: null,
+    uploading: false
+  };
+
+  const esc = (value) =>
+    String(value == null ? "" : value).replace(/[&<>"']/g, (char) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#039;"
+    }[char]));
+
+  const money = (value) =>
+    new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(Number(value) || 0) + " ₸";
+
+  const loginView = $("[data-login-view]");
+  const adminView = $("[data-admin-view]");
+  const formModal = $("[data-form-modal]");
+  const productForm = $("[data-product-form]");
+  const loginForm = $("[data-login-form]");
+  let lastFocused = null;
+  let toastTimer;
+
+  /* ---------- API ---------- */
+  async function api(path, options = {}) {
+    const headers = {
+      Accept: "application/json",
+      "X-Requested-With": "nissomarket-admin",
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(options.headers || {})
+    };
+    let response;
+    try {
+      response = await fetch(path, {
+        ...options,
+        headers,
+        credentials: "same-origin",
+        cache: "no-store"
+      });
+    } catch (error) {
+      throw new Error("Не удалось связаться с сервером. Запустите его командой npm start.");
+    }
+
+    let data = {};
+    try { data = await response.json(); } catch { /* ignore */ }
+
+    if (response.status === 401 && path !== "/api/admin/login") {
+      showLogin();
+      throw new Error("Сессия истекла. Войдите снова.");
+    }
+    if (!response.ok) {
+      throw new Error(data.error || "Ошибка запроса (" + response.status + ")");
+    }
+    return data;
+  }
+
+  /* ---------- Экран входа ---------- */
+  function showLogin() {
+    adminView.hidden = true;
+    loginView.hidden = false;
+    document.body.classList.remove("has-dialog");
+    const password = $("#adminPassword");
+    if (password) password.value = "";
+    closeForm();
+  }
+
+  function showAdmin() {
+    loginView.hidden = true;
+    adminView.hidden = false;
+  }
+
+  function loginError(message) {
+    const el = $("[data-login-error]");
+    el.textContent = message;
+    el.hidden = false;
+  }
+
+  loginForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = $("[data-login-error]");
+    error.hidden = true;
+    const button = $("[data-login-submit]");
+    const password = $("#adminPassword").value;
+    if (!password) {
+      loginError("Введите пароль");
+      return;
+    }
+
+    button.disabled = true;
+    button.style.opacity = ".7";
+    try {
+      await api("/api/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ password })
+      });
+      showAdmin();
+      await loadProducts();
+    } catch (err) {
+      loginError(err.message);
+    } finally {
+      button.disabled = false;
+      button.style.opacity = "";
+    }
+  });
+
+  $("[data-toggle-password]").addEventListener("click", (event) => {
+    const input = $("#adminPassword");
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    event.currentTarget.textContent = show ? "Скрыть" : "Показать";
+  });
+
+  $("[data-logout]").addEventListener("click", async () => {
+    try { await api("/api/admin/logout", { method: "POST" }); } catch { /* ignore */ }
+    showLogin();
+    showToast("Вы вышли из админ-панели");
+  });
+
+  /* ---------- Данные ---------- */
+  async function loadProducts() {
+    try {
+      const data = await api("/api/admin/products");
+      state.products = Array.isArray(data.products) ? data.products : [];
+      render();
+    } catch (error) {
+      showToast(error.message);
+    }
+  }
+
+  function visibleProducts() {
+    const query = state.query.trim().toLowerCase();
+    return state.products.filter((product) => {
+      const categoryMatch = state.filter === "all" || product.category === state.filter;
+      const haystack = (product.name + " " + product.category + " " + (product.description || "")).toLowerCase();
+      return categoryMatch && (!query || haystack.includes(query));
+    });
+  }
+
+  function render() {
+    renderStats();
+    renderProducts();
+  }
+
+  function renderStats() {
+    const count = state.products.length;
+    const categories = new Set(state.products.map((product) => product.category));
+    const average = count
+      ? Math.round(state.products.reduce((sum, product) => sum + (Number(product.price) || 0), 0) / count)
+      : 0;
+    $("[data-stat-count]").textContent = count;
+    $("[data-stat-categories]").textContent = categories.size;
+    $("[data-stat-average]").textContent = money(average);
+  }
+
+  function renderProducts() {
+    const list = $("[data-admin-products]");
+    const empty = $("[data-admin-empty]");
+    const products = visibleProducts();
+
+    if (!products.length) {
+      list.innerHTML = "";
+      empty.hidden = false;
+      return;
+    }
+
+    empty.hidden = true;
+    list.innerHTML = products.map((product) => {
+      const greenBadge = ["New", "Сезон", "Свежее"].includes(product.badge);
+      const badge = product.badge
+        ? '<span class="' + (greenBadge ? "is-green" : "") + '">' + esc(product.badge) + "</span>"
+        : "";
+      const oldPrice = product.oldPrice ? "<s>" + money(product.oldPrice) + "</s>" : "";
+      return (
+        '<div class="admin-product">' +
+          '<div class="admin-product-img">' +
+            (product.image ? '<img src="' + esc(product.image) + '" alt="' + esc(product.name) + '">' : "") +
+          "</div>" +
+          '<div class="admin-product-main">' +
+            "<strong>" + esc(product.name) + "</strong>" +
+            "<span>" + esc(product.category) + (product.color ? " · " + esc(product.color) : "") + "</span>" +
+          "</div>" +
+          '<div class="admin-product-price">' + money(product.price) + oldPrice + "</div>" +
+          '<div class="admin-product-badge">' + badge + "</div>" +
+          '<div class="admin-product-actions">' +
+            '<button class="admin-icon-button" type="button" data-edit="' + esc(product.id) + '" aria-label="Редактировать ' + esc(product.name) + '">' +
+              '<svg class="icon"><use href="#i-edit"/></svg>' +
+            "</button>" +
+            '<button class="admin-icon-button is-danger" type="button" data-delete="' + esc(product.id) + '" aria-label="Удалить ' + esc(product.name) + '">' +
+              '<svg class="icon"><use href="#i-trash"/></svg>' +
+            "</button>" +
+          "</div>" +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  /* ---------- Фильтры ---------- */
+  $$("[data-admin-filter]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.filter = button.dataset.adminFilter;
+      $$("[data-admin-filter]").forEach((item) => item.classList.toggle("is-active", item === button));
+      renderProducts();
+    });
+  });
+
+  let searchTimer;
+  $("[data-admin-search]").addEventListener("input", (event) => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      state.query = event.target.value;
+      renderProducts();
+    }, 120);
+  });
+
+  /* ---------- Форма ---------- */
+  function setPreview(src) {
+    const preview = $("[data-image-preview]");
+    const image = $("img", preview);
+    const placeholder = $("span", preview);
+    if (src) {
+      image.src = src;
+      image.hidden = false;
+      placeholder.hidden = true;
+    } else {
+      image.removeAttribute("src");
+      image.hidden = true;
+      placeholder.hidden = false;
+    }
+  }
+
+  function openForm(product = null) {
+    productForm.reset();
+    state.editingId = product ? product.id : null;
+    state.uploading = false;
+    $("[data-form-mode]").textContent = product ? "Редактирование" : "Новый товар";
+    $("[data-form-title]").textContent = product ? "Изменить товар" : "Добавить товар";
+    $("[data-form-error]").hidden = true;
+    $("[data-upload-status]").textContent = "";
+    $("[data-upload-status]").style.color = "";
+
+    if (product) {
+      productForm.elements.name.value = product.name || "";
+      productForm.elements.category.value = product.category || "Овощи и фрукты";
+      productForm.elements.unit.value = product.color || "";
+      productForm.elements.price.value = product.price || "";
+      productForm.elements.oldPrice.value = product.oldPrice || "";
+      productForm.elements.badge.value = product.badge || "";
+      productForm.elements.description.value = product.description || "";
+      productForm.elements.details.value = (product.details || []).join("\n");
+      productForm.elements.image.value = product.image || "";
+      setPreview(product.image || "");
+    } else {
+      productForm.elements.category.value = "Овощи и фрукты";
+      productForm.elements.image.value = "";
+      setPreview("");
+    }
+
+    lastFocused = document.activeElement;
+    formModal.classList.add("is-open");
+    formModal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("has-dialog");
+    setTimeout(() => $("#productName").focus(), 80);
+  }
+
+  function closeForm() {
+    if (!formModal.classList.contains("is-open")) return;
+    formModal.classList.remove("is-open");
+    formModal.setAttribute("aria-hidden", "true");
+    document.body.classList.remove("has-dialog");
+    state.editingId = null;
+    state.uploading = false;
+    if (lastFocused && document.contains(lastFocused)) lastFocused.focus({ preventScroll: true });
+  }
+
+  $$("[data-add-product]").forEach((button) => button.addEventListener("click", () => openForm()));
+  $$("[data-close-form]").forEach((el) => el.addEventListener("click", closeForm));
+
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeForm();
+  });
+
+  $("[data-image-path]").addEventListener("input", (event) => {
+    setPreview(event.target.value.trim());
+  });
+
+  async function compressImage(file) {
+    const url = URL.createObjectURL(file);
+    try {
+      const image = await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("Браузер не смог открыть этот формат. Сохраните фото как JPG, PNG или WebP."));
+        img.src = url;
+      });
+
+      const width = 1000;
+      const height = 1250;
+      const scale = Math.max(width / image.naturalWidth, height / image.naturalHeight);
+      const sourceWidth = width / scale;
+      const sourceHeight = height / scale;
+      const sourceX = (image.naturalWidth - sourceWidth) / 2;
+      const sourceY = (image.naturalHeight - sourceHeight) / 2;
+
+      const canvas = document.createElement("canvas");
+      canvas.width = width;
+      canvas.height = height;
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#f3ebdd";
+      ctx.fillRect(0, 0, width, height);
+      ctx.drawImage(image, sourceX, sourceY, sourceWidth, sourceHeight, 0, 0, width, height);
+      return canvas.toDataURL("image/jpeg", 0.86);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+
+  $("[data-image-file]").addEventListener("change", async (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (!file) return;
+    const status = $("[data-upload-status]");
+    status.style.color = "";
+    if (!file.type.startsWith("image/")) {
+      status.textContent = "Выберите файл изображения";
+      status.style.color = "var(--accent)";
+      event.target.value = "";
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      status.textContent = "Файл больше 20 МБ";
+      status.style.color = "var(--accent)";
+      event.target.value = "";
+      return;
+    }
+
+    state.uploading = true;
+    status.textContent = "Готовим фото…";
+    try {
+      const dataUrl = await compressImage(file);
+      setPreview(dataUrl);
+      status.textContent = "Загружаем фото…";
+      const data = await api("/api/admin/upload", {
+        method: "POST",
+        body: JSON.stringify({ filename: file.name, data: dataUrl })
+      });
+      productForm.elements.image.value = data.path;
+      setPreview(data.path);
+      status.textContent = "Фото загружено";
+      showToast("Фото загружено");
+    } catch (error) {
+      status.textContent = error.message;
+      status.style.color = "var(--accent)";
+      showToast(error.message);
+    } finally {
+      state.uploading = false;
+      event.target.value = "";
+    }
+  });
+
+  productForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = $("[data-form-error]");
+    error.hidden = true;
+
+    if (state.uploading) {
+      error.textContent = "Дождитесь загрузки фото";
+      error.hidden = false;
+      return;
+    }
+
+    const form = productForm.elements;
+    const payload = {
+      name: form.name.value.trim(),
+      category: form.category.value,
+      unit: form.unit.value.trim(),
+      price: form.price.value,
+      oldPrice: form.oldPrice.value,
+      badge: form.badge.value.trim(),
+      description: form.description.value.trim(),
+      details: form.details.value.split("\n").map((line) => line.trim()).filter(Boolean),
+      image: form.image.value.trim()
+    };
+
+    if (!payload.name || payload.name.length < 2) {
+      error.textContent = "Укажите название товара";
+      error.hidden = false;
+      return;
+    }
+    if (!payload.price || Number(payload.price) <= 0) {
+      error.textContent = "Укажите цену больше нуля";
+      error.hidden = false;
+      return;
+    }
+    if (!payload.image) {
+      error.textContent = "Загрузите фото или укажите путь к нему";
+      error.hidden = false;
+      return;
+    }
+
+    const button = $("[data-save-product]");
+    button.disabled = true;
+    button.style.opacity = ".7";
+    try {
+      const path = state.editingId
+        ? "/api/admin/products/" + encodeURIComponent(state.editingId)
+        : "/api/admin/products";
+      const data = await api(path, {
+        method: state.editingId ? "PUT" : "POST",
+        body: JSON.stringify(payload)
+      });
+      state.products = Array.isArray(data.products) ? data.products : state.products;
+      const wasEditing = Boolean(state.editingId);
+      closeForm();
+      render();
+      showToast(wasEditing ? "Товар обновлён" : "Товар добавлен");
+    } catch (err) {
+      error.textContent = err.message;
+      error.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.style.opacity = "";
+    }
+  });
+
+  /* ---------- Редактирование / удаление ---------- */
+  $("[data-admin-products]").addEventListener("click", async (event) => {
+    const editButton = event.target.closest("[data-edit]");
+    if (editButton) {
+      const product = state.products.find((item) => item.id === editButton.dataset.edit);
+      if (product) openForm(product);
+      return;
+    }
+
+    const deleteButton = event.target.closest("[data-delete]");
+    if (!deleteButton) return;
+    const product = state.products.find((item) => item.id === deleteButton.dataset.delete);
+    if (!product) return;
+    if (!window.confirm("Удалить «" + product.name + "» из каталога?")) return;
+
+    try {
+      const data = await api("/api/admin/products/" + encodeURIComponent(product.id), { method: "DELETE" });
+      state.products = Array.isArray(data.products) ? data.products : state.products.filter((item) => item.id !== product.id);
+      render();
+      showToast("Товар удалён");
+    } catch (error) {
+      showToast(error.message);
+    }
+  });
+
+  /* ---------- Тост ---------- */
+  function showToast(message) {
+    const toast = $("[data-toast]");
+    $("[data-toast-text]").textContent = message;
+    toast.classList.add("is-visible");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 2800);
+  }
+
+  /* ---------- Старт ---------- */
+  async function init() {
+    try {
+      const session = await api("/api/admin/session");
+      if (session.authenticated) {
+        showAdmin();
+        await loadProducts();
+      } else {
+        showLogin();
+      }
+    } catch (error) {
+      showLogin();
+      loginError(error.message);
+    }
+  }
+
+  init();
+})();
