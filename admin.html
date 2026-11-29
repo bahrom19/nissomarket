@@ -116,13 +116,28 @@
         </div>
 
         <div class="admin-toolbar">
-          <div class="admin-filters" role="group" aria-label="Фильтр по категориям">
-            <button class="admin-filter is-active" type="button" data-admin-filter="all">Все</button>
-            <button class="admin-filter" type="button" data-admin-filter="Овощи и фрукты">Овощи и фрукты</button>
-            <button class="admin-filter" type="button" data-admin-filter="Молочное и яйца">Молочное и яйца</button>
-            <button class="admin-filter" type="button" data-admin-filter="Бакалея">Бакалея</button>
-            <button class="admin-filter" type="button" data-admin-filter="Напитки">Напитки</button>
-          </div>
+          <label class="admin-category-select">
+            <span>Категория</span>
+            <select data-admin-filter aria-label="Фильтр по категориям">
+              <option value="all">Все категории</option>
+            <option value="Овощи, фрукты, зелень">Овощи, фрукты, зелень</option>
+            <option value="Молоко, сыр, яйца">Молоко, сыр, яйца</option>
+            <option value="Мясо, птица, фарш">Мясо, птица, фарш</option>
+            <option value="Рыба и морепродукты">Рыба и морепродукты</option>
+            <option value="Колбасы, сосиски, деликатесы">Колбасы, сосиски, деликатесы</option>
+            <option value="Хлеб и выпечка">Хлеб и выпечка</option>
+            <option value="Готовая еда и кулинария">Готовая еда и кулинария</option>
+            <option value="Замороженные продукты">Замороженные продукты</option>
+            <option value="Напитки">Напитки</option>
+            <option value="Бакалея">Бакалея</option>
+            <option value="Консервы, соусы, кетчупы">Консервы, соусы, кетчупы</option>
+            <option value="Чай, кофе, какао">Чай, кофе, какао</option>
+            <option value="Сладости, снеки, чипсы">Сладости, снеки, чипсы</option>
+            <option value="Здоровое питание (ЗОЖ / ПП)">Здоровое питание (ЗОЖ / ПП)</option>
+            <option value="Детские товары и питание">Детские товары и питание</option>
+            <option value="Бытовая химия и товары для дома">Бытовая химия и товары для дома</option>
+            </select>
+          </label>
           <label class="admin-search">
             <svg class="icon"><use href="#i-search"/></svg>
             <input type="search" placeholder="Найти товар" data-admin-search aria-label="Поиск товара">
@@ -172,10 +187,22 @@
           <div class="field">
             <label for="productCategory">Категория</label>
             <select id="productCategory" name="category">
-              <option>Овощи и фрукты</option>
-              <option>Молочное и яйца</option>
-              <option>Бакалея</option>
+              <option>Овощи, фрукты, зелень</option>
+              <option>Молоко, сыр, яйца</option>
+              <option>Мясо, птица, фарш</option>
+              <option>Рыба и морепродукты</option>
+              <option>Колбасы, сосиски, деликатесы</option>
+              <option>Хлеб и выпечка</option>
+              <option>Готовая еда и кулинария</option>
+              <option>Замороженные продукты</option>
               <option>Напитки</option>
+              <option>Бакалея</option>
+              <option>Консервы, соусы, кетчупы</option>
+              <option>Чай, кофе, какао</option>
+              <option>Сладости, снеки, чипсы</option>
+              <option>Здоровое питание (ЗОЖ / ПП)</option>
+              <option>Детские товары и питание</option>
+              <option>Бытовая химия и товары для дома</option>
             </select>
           </div>
           <div class="field">

@@ -6,11 +6,30 @@
    sizes: для продуктов оставьте пустым — размер не нужен
    ============================================================ */
 
+window.PRODUCT_CATEGORIES = [
+  "Овощи, фрукты, зелень",
+  "Молоко, сыр, яйца",
+  "Мясо, птица, фарш",
+  "Рыба и морепродукты",
+  "Колбасы, сосиски, деликатесы",
+  "Хлеб и выпечка",
+  "Готовая еда и кулинария",
+  "Замороженные продукты",
+  "Напитки",
+  "Бакалея",
+  "Консервы, соусы, кетчупы",
+  "Чай, кофе, какао",
+  "Сладости, снеки, чипсы",
+  "Здоровое питание (ЗОЖ / ПП)",
+  "Детские товары и питание",
+  "Бытовая химия и товары для дома"
+];
+
 window.PRODUCTS = [
   {
     id: "tomatoes-cherry",
     name: "Томаты «Черри»",
-    category: "Овощи и фрукты",
+    category: "Овощи, фрукты, зелень",
     price: 1290,
     oldPrice: 1590,
     badge: "Сезон",
@@ -23,7 +42,7 @@ window.PRODUCTS = [
   {
     id: "avocado-hass",
     name: "Авокадо «Хасс»",
-    category: "Овощи и фрукты",
+    category: "Овощи, фрукты, зелень",
     price: 890,
     badge: "Хит",
     image: "assets/img/avocado.jpg",
@@ -35,7 +54,7 @@ window.PRODUCTS = [
   {
     id: "bananas",
     name: "Бананы",
-    category: "Овощи и фрукты",
+    category: "Овощи, фрукты, зелень",
     price: 790,
     image: "assets/img/bananas.jpg",
     color: "1 кг",
@@ -46,7 +65,7 @@ window.PRODUCTS = [
   {
     id: "milk-farm",
     name: "Молоко «Фермерское»",
-    category: "Молочное и яйца",
+    category: "Молоко, сыр, яйца",
     price: 690,
     badge: "Хит",
     image: "assets/img/milk.jpg",
@@ -58,7 +77,7 @@ window.PRODUCTS = [
   {
     id: "eggs-c1",
     name: "Яйца куриные С1",
-    category: "Молочное и яйца",
+    category: "Молоко, сыр, яйца",
     price: 1190,
     image: "assets/img/eggs.jpg",
     color: "10 шт",
@@ -69,7 +88,7 @@ window.PRODUCTS = [
   {
     id: "cheese-gouda",
     name: "Сыр «Гауда»",
-    category: "Молочное и яйца",
+    category: "Молоко, сыр, яйца",
     price: 2400,
     image: "assets/img/cheese.jpg",
     color: "250 г",
@@ -80,7 +99,7 @@ window.PRODUCTS = [
   {
     id: "bread-sourdough",
     name: "Хлеб на закваске",
-    category: "Бакалея",
+    category: "Хлеб и выпечка",
     price: 950,
     badge: "New",
     image: "assets/img/bread.jpg",
@@ -92,7 +111,7 @@ window.PRODUCTS = [
   {
     id: "honey-herbs",
     name: "Мёд «Разнотравье»",
-    category: "Бакалея",
+    category: "Сладости, снеки, чипсы",
     price: 2900,
     image: "assets/img/honey.jpg",
     color: "250 г",
@@ -114,7 +133,7 @@ window.PRODUCTS = [
   {
     id: "coffee-beans",
     name: "Кофе в зёрнах",
-    category: "Напитки",
+    category: "Чай, кофе, какао",
     price: 3900,
     badge: "Хит",
     image: "assets/img/coffee.jpg",
@@ -138,7 +157,7 @@ window.PRODUCTS = [
   {
     id: "tea-black",
     name: "Чай чёрный",
-    category: "Напитки",
+    category: "Чай, кофе, какао",
     price: 1590,
     image: "assets/img/tea.jpg",
     color: "20 пакетиков",

@@ -39,6 +39,9 @@
   const pCategory = (product, short = false) => (I18n ? I18n.categoryName(product.category, short) : product.category);
   const pBadge = (product) => (I18n ? I18n.productBadge(product) : (product.badge || ""));
   const itemWord = (count) => (I18n ? I18n.productWord(count) : (count === 1 ? "товар" : "товаров"));
+  const CATEGORY_LIST = Array.isArray(window.PRODUCT_CATEGORIES) && window.PRODUCT_CATEGORIES.length
+    ? window.PRODUCT_CATEGORIES
+    : [...new Set(PRODUCTS.map((product) => product.category))];
 
   const onlyDigits = (value) => String(value || "").replace(/\D/g, "");
   const waNumber = onlyDigits(cfg.whatsapp);
@@ -205,28 +208,48 @@
 
     grid.innerHTML = filtered.map(productCard).join("");
     grid.hidden = filtered.length === 0;
-    $("[data-catalog-empty]").hidden = filtered.length !== 0;
+    const emptyBox = $("[data-catalog-empty]");
+    emptyBox.hidden = filtered.length !== 0;
+    if (filtered.length === 0) {
+      const categoryEmpty = activeFilter !== "all" && !query;
+      $("h3", emptyBox).textContent = categoryEmpty
+        ? t("В этой категории пока нет товаров")
+        : t("Ничего не нашлось");
+      $("p", emptyBox).textContent = categoryEmpty
+        ? t("Мы уже работаем над этим. Пока посмотрите другие продукты.")
+        : t("Попробуйте другой запрос или посмотрите все продукты.");
+      $("[data-reset-filters]", emptyBox).textContent = categoryEmpty
+        ? t("Показать все категории")
+        : t("Сбросить фильтры");
+    }
 
-    $$("[data-filter]").forEach((button) => {
-      const isActive = button.dataset.filter === activeFilter;
-      button.classList.toggle("is-active", isActive);
-      button.setAttribute("aria-pressed", String(isActive));
-    });
+    const categorySelect = $("[data-category-filter]");
+    if (categorySelect) categorySelect.value = activeFilter;
     $("[data-search-clear]").hidden = !searchQuery;
   }
 
-  function setupCatalog() {
-    $$("[data-filter-count]").forEach((el) => {
-      const category = el.dataset.filterCount;
-      el.textContent = category === "all" ? PRODUCTS.length : PRODUCTS.filter((p) => p.category === category).length;
-    });
+  function renderCategoryOptions() {
+    const select = $("[data-category-filter]");
+    if (!select) return;
+    const allLabel = I18n ? I18n.t("Все категории") : "Все категории";
+    select.innerHTML = '<option value="all">' + esc(allLabel) + "</option>" + CATEGORY_LIST.map((category) => {
+      const count = PRODUCTS.filter((product) => product.category === category).length;
+      const label = (I18n ? I18n.categoryName(category) : category) + (count ? " · " + count : "");
+      return '<option value="' + esc(category) + '">' + esc(label) + "</option>";
+    }).join("");
+    if (!CATEGORY_LIST.includes(activeFilter)) activeFilter = "all";
+    select.value = activeFilter;
+  }
 
-    $$("[data-filter]").forEach((button) => {
-      button.addEventListener("click", () => {
-        activeFilter = button.dataset.filter;
+  function setupCatalog() {
+    const categorySelect = $("[data-category-filter]");
+    renderCategoryOptions();
+    if (categorySelect) {
+      categorySelect.addEventListener("change", () => {
+        activeFilter = categorySelect.value;
         renderProducts();
       });
-    });
+    }
 
     const search = $("[data-search]");
     let searchTimer;
@@ -247,6 +270,7 @@
       activeFilter = "all";
       searchQuery = "";
       search.value = "";
+      renderCategoryOptions();
       renderProducts();
     });
 
@@ -983,6 +1007,7 @@
   }
 
   document.addEventListener("nisso:langchange", () => {
+    renderCategoryOptions();
     renderHeroProduct();
     renderProducts();
     updateCartUI();
@@ -995,6 +1020,7 @@
 
   /* ---------- Старт ---------- */
   document.addEventListener("DOMContentLoaded", async () => {
+    renderCategoryOptions();
     await loadProductsFromApi();
     renderHeroProduct();
     setupConfigLinks();

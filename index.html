@@ -25,6 +25,7 @@
     <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M7 7l1 13h8l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
     <symbol id="i-whatsapp" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347M12.05 21.785h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z"/></symbol>
@@ -161,13 +162,12 @@
         </div>
 
         <div class="catalog-toolbar">
-          <div class="filters" role="group" aria-label="Фильтр по категориям">
-            <button class="filter is-active" type="button" data-filter="all" aria-pressed="true">Все <span data-filter-count="all">12</span></button>
-            <button class="filter" type="button" data-filter="Овощи и фрукты" aria-pressed="false"><span class="filter-label">Овощи и фрукты</span><span class="filter-label-short">Овощи</span> <span data-filter-count="Овощи и фрукты">3</span></button>
-            <button class="filter" type="button" data-filter="Молочное и яйца" aria-pressed="false"><span class="filter-label">Молочное и яйца</span><span class="filter-label-short">Молочное</span> <span data-filter-count="Молочное и яйца">3</span></button>
-            <button class="filter" type="button" data-filter="Бакалея" aria-pressed="false"><span class="filter-label">Бакалея</span><span class="filter-label-short">Бакалея</span> <span data-filter-count="Бакалея">3</span></button>
-            <button class="filter" type="button" data-filter="Напитки" aria-pressed="false"><span class="filter-label">Напитки</span><span class="filter-label-short">Напитки</span> <span data-filter-count="Напитки">3</span></button>
-          </div>
+          <label class="category-select">
+            <svg class="icon"><use href="#i-grid"/></svg>
+            <select data-category-filter aria-label="Категория">
+              <option value="all">Все категории</option>
+            </select>
+          </label>
 
           <label class="search-field">
             <svg class="icon"><use href="#i-search"/></svg>
@@ -434,7 +434,7 @@
         <img data-product-image src="assets/img/tomatoes.jpg" alt="">
       </div>
       <div class="product-info">
-        <p class="product-category" data-product-category>Овощи и фрукты</p>
+        <p class="product-category" data-product-category>Овощи, фрукты, зелень</p>
         <h2 id="productTitle" data-product-name>Томаты «Черри»</h2>
         <div class="product-price"><span data-product-price></span><s data-product-old-price hidden></s></div>
         <p class="product-description" data-product-description></p>

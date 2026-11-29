@@ -21,7 +21,50 @@ const SESSION_TTL = 1000 * 60 * 60 * 12;
 const MAX_BODY = 12 * 1024 * 1024;
 const MAX_UPLOAD = 8 * 1024 * 1024;
 
-const CATEGORIES = ["Овощи и фрукты", "Молочное и яйца", "Бакалея", "Напитки"];
+const CATEGORIES = [
+  "Овощи, фрукты, зелень",
+  "Молоко, сыр, яйца",
+  "Мясо, птица, фарш",
+  "Рыба и морепродукты",
+  "Колбасы, сосиски, деликатесы",
+  "Хлеб и выпечка",
+  "Готовая еда и кулинария",
+  "Замороженные продукты",
+  "Напитки",
+  "Бакалея",
+  "Консервы, соусы, кетчупы",
+  "Чай, кофе, какао",
+  "Сладости, снеки, чипсы",
+  "Здоровое питание (ЗОЖ / ПП)",
+  "Детские товары и питание",
+  "Бытовая химия и товары для дома"
+];
+
+const CATEGORY_ALIASES = {
+  "Овощи и фрукты": "Овощи, фрукты, зелень",
+  "Молочное и яйца": "Молоко, сыр, яйца",
+  "Молочные продукты": "Молоко, сыр, яйца"
+};
+
+const PRODUCT_CATEGORY_FIXES = {
+  "bread-sourdough": "Хлеб и выпечка",
+  "honey-herbs": "Сладости, снеки, чипсы",
+  "coffee-beans": "Чай, кофе, какао",
+  "tea-black": "Чай, кофе, какао"
+};
+
+function migrateCategories(products) {
+  let changed = false;
+  products.forEach((product) => {
+    if (!product || typeof product !== "object") return;
+    const next = PRODUCT_CATEGORY_FIXES[product.id] || CATEGORY_ALIASES[product.category];
+    if (next && product.category !== next) {
+      product.category = next;
+      changed = true;
+    }
+  });
+  return changed;
+}
 const sessions = new Map();
 const loginAttempts = new Map();
 
@@ -98,6 +141,7 @@ function seedProducts() {
 function readProducts() {
   if (!fs.existsSync(PRODUCTS_FILE)) {
     const seeded = seedProducts();
+    migrateCategories(seeded);
     writeProducts(seeded);
     return seeded;
   }
@@ -105,6 +149,7 @@ function readProducts() {
   try {
     const value = JSON.parse(fs.readFileSync(PRODUCTS_FILE, "utf8"));
     if (!Array.isArray(value)) throw new Error("products.json должен содержать массив");
+    if (migrateCategories(value)) writeProducts(value);
     return value;
   } catch (error) {
     console.error("Не удалось прочитать data/products.json:", error.message);

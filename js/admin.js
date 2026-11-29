@@ -158,12 +158,12 @@
 
   function renderStats() {
     const count = state.products.length;
-    const categories = new Set(state.products.map((product) => product.category));
+    const categoryCount = document.querySelectorAll("#productCategory option").length;
     const average = count
       ? Math.round(state.products.reduce((sum, product) => sum + (Number(product.price) || 0), 0) / count)
       : 0;
     $("[data-stat-count]").textContent = count;
-    $("[data-stat-categories]").textContent = categories.size;
+    $("[data-stat-categories]").textContent = categoryCount;
     $("[data-stat-average]").textContent = money(average);
   }
 
@@ -210,13 +210,13 @@
   }
 
   /* ---------- Фильтры ---------- */
-  $$("[data-admin-filter]").forEach((button) => {
-    button.addEventListener("click", () => {
-      state.filter = button.dataset.adminFilter;
-      $$("[data-admin-filter]").forEach((item) => item.classList.toggle("is-active", item === button));
+  const adminFilter = $("[data-admin-filter]");
+  if (adminFilter) {
+    adminFilter.addEventListener("change", () => {
+      state.filter = adminFilter.value;
       renderProducts();
     });
-  });
+  }
 
   let searchTimer;
   $("[data-admin-search]").addEventListener("input", (event) => {
@@ -255,7 +255,7 @@
 
     if (product) {
       productForm.elements.name.value = product.name || "";
-      productForm.elements.category.value = product.category || "Овощи и фрукты";
+      productForm.elements.category.value = product.category || "Овощи, фрукты, зелень";
       productForm.elements.unit.value = product.color || "";
       productForm.elements.price.value = product.price || "";
       productForm.elements.oldPrice.value = product.oldPrice || "";
@@ -265,7 +265,7 @@
       productForm.elements.image.value = product.image || "";
       setPreview(product.image || "");
     } else {
-      productForm.elements.category.value = "Овощи и фрукты";
+      productForm.elements.category.value = "Овощи, фрукты, зелень";
       productForm.elements.image.value = "";
       setPreview("");
     }
