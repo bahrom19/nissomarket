@@ -6,13 +6,13 @@ const vm = require("vm");
 
 const ROOT = __dirname;
 const STORAGE_DIR = process.env.STORAGE_DIR ? path.resolve(process.env.STORAGE_DIR) : "";
-const DATA_DIR = process.env.DATA_DIR
+let DATA_DIR = process.env.DATA_DIR
   ? path.resolve(process.env.DATA_DIR)
   : (STORAGE_DIR || path.join(ROOT, "data"));
-const PRODUCTS_FILE = path.join(DATA_DIR, "products.json");
-const UPLOAD_DIR = process.env.UPLOAD_DIR
+let UPLOAD_DIR = process.env.UPLOAD_DIR
   ? path.resolve(process.env.UPLOAD_DIR)
   : (STORAGE_DIR ? path.join(STORAGE_DIR, "uploads") : path.join(ROOT, "assets", "uploads"));
+let PRODUCTS_FILE = path.join(DATA_DIR, "products.json");
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || "0.0.0.0";
 // Пароль админки. Задайте свой через переменную ADMIN_PASSWORD или замените значение ниже.
@@ -40,8 +40,24 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8"
 };
 
-fs.mkdirSync(DATA_DIR, { recursive: true });
-fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+function ensureWritableStorage() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    fs.accessSync(DATA_DIR, fs.constants.W_OK);
+    fs.accessSync(UPLOAD_DIR, fs.constants.W_OK);
+  } catch (error) {
+    console.error("Хранилище недоступно для записи:", DATA_DIR, error.message);
+    if (!STORAGE_DIR) throw error;
+    console.warn("Использую временное хранилище внутри /app. Данные могут пропасть после перезапуска.");
+    DATA_DIR = path.join(ROOT, "data");
+    UPLOAD_DIR = path.join(ROOT, "assets", "uploads");
+    PRODUCTS_FILE = path.join(DATA_DIR, "products.json");
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  }
+}
+ensureWritableStorage();
 
 // При переезде на внешнее хранилище переносим уже загруженные фото.
 function migrateLocalUploads() {
@@ -545,6 +561,23 @@ setInterval(() => {
     if (attempt.reset < now) loginAttempts.delete(ip);
   }
 }, 60 * 60 * 1000).unref();
+
+server.on("error", (error) => {
+  console.error("Ошибка HTTP-сервера:", error);
+});
+
+process.on("SIGTERM", () => {
+  console.warn("Получен SIGTERM: Railway останавливает контейнер.");
+});
+
+console.log("Запуск Nissomarket:", {
+  node: process.version,
+  port: PORT,
+  host: HOST,
+  storage: STORAGE_DIR || "(локальная папка data)",
+  data: DATA_DIR,
+  uploads: UPLOAD_DIR
+});
 
 server.listen(PORT, HOST, () => {
   readProducts();

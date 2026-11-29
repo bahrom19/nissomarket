@@ -253,7 +253,10 @@ git push -u origin main
 ```text
 ADMIN_PASSWORD=ваш-надёжный-пароль
 STORAGE_DIR=/app/storage
+RAILWAY_RUN_UID=0
 ```
+
+`RAILWAY_RUN_UID=0` нужен, если контейнер запускается не от root и не может писать в volume.
 
 `PORT` добавлять не нужно — Railway передаёт его автоматически. `HOST` тоже не нужен: сервер уже слушает `0.0.0.0`.
 
@@ -364,6 +367,15 @@ My store/
 
 **Пишет «Не удалось связаться с сервером».**
 Сайт открыт как файл или сервер не запущен. Запустите `npm start` и открывайте `http://127.0.0.1:4173/admin.html`, а не `file:///.../admin.html`.
+
+**Railway: deploy завершился с SIGTERM или healthcheck failed.**
+Посмотри **Deployments → View Logs** — строки до `npm error`. Обычные причины:
+
+- приложение не успело открыть порт;
+- ошибка доступа к volume (`EACCES`);
+- неверный mount path.
+
+Проверь, что volume смонтирован в `/app/storage`, переменная `STORAGE_DIR=/app/storage`, а также добавь `RAILWAY_RUN_UID=0`. После исправления сделай **Redeploy**.
 
 **Ошибка загрузки / EPERM / permission denied.**
 Папки `data/` и `assets/uploads/` должны быть доступны на запись пользователю, от которого запущен Node.js. На VPS проверьте права:
