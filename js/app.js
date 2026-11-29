@@ -30,6 +30,16 @@
     new Intl.NumberFormat(cfg.locale || "ru-RU", { maximumFractionDigits: 0 }).format(Number(value) || 0) +
     " " + cfg.currency;
 
+  const I18n = window.NissoI18n;
+  const t = (text) => (I18n ? I18n.t(text) : text);
+  const pName = (product) => (I18n ? I18n.productName(product) : (product.name || ""));
+  const pDesc = (product) => (I18n ? I18n.productDescription(product) : (product.description || ""));
+  const pDetails = (product) => (I18n ? I18n.productDetails(product) : (product.details || []));
+  const pUnit = (product) => (I18n ? I18n.productUnit(product) : (product.color || ""));
+  const pCategory = (product, short = false) => (I18n ? I18n.categoryName(product.category, short) : product.category);
+  const pBadge = (product) => (I18n ? I18n.productBadge(product) : (product.badge || ""));
+  const itemWord = (count) => (I18n ? I18n.productWord(count) : (count === 1 ? "товар" : "товаров"));
+
   const onlyDigits = (value) => String(value || "").replace(/\D/g, "");
   const waNumber = onlyDigits(cfg.whatsapp);
   const waLink = (text) => "https://wa.me/" + waNumber + "?text=" + encodeURIComponent(text || cfg.whatsappGreeting);
@@ -120,13 +130,13 @@
     const link = $("[data-hero-link]", card);
     if (image) {
       image.src = product.image;
-      image.alt = product.name;
+      image.alt = pName(product);
     }
-    if (name) name.textContent = product.name;
+    if (name) name.textContent = pName(product);
     if (price) price.textContent = money(product.price);
     if (link) {
       link.dataset.quickView = product.id;
-      link.setAttribute("aria-label", "Посмотреть " + product.name);
+      link.setAttribute("aria-label", t("Посмотреть ") + pName(product));
     }
   }
 
@@ -155,25 +165,25 @@
       ? "accent"
       : (["New", "Сезон", "Свежее"].includes(product.badge) ? "green" : "");
     const badge = product.badge
-      ? '<span class="product-badge" data-tone="' + badgeTone + '">' + esc(product.badge) + "</span>"
+      ? '<span class="product-badge" data-tone="' + badgeTone + '">' + esc(pBadge(product)) + "</span>"
       : "";
     const oldPrice = product.oldPrice ? "<s>" + money(product.oldPrice) + "</s>" : "";
 
     return (
       '<article class="product-card" style="animation-delay:' + Math.min(index * 55, 330) + 'ms">' +
         '<div class="card-media">' +
-          '<img src="' + esc(product.image) + '" alt="' + esc(product.name) + '" width="800" height="1000">' +
-          '<button class="card-open" type="button" data-quick-view="' + esc(product.id) + '" aria-label="Открыть ' + esc(product.name) + '"></button>' +
+          '<img src="' + esc(product.image) + '" alt="' + esc(pName(product)) + '" width="800" height="1000">' +
+          '<button class="card-open" type="button" data-quick-view="' + esc(product.id) + '" aria-label="' + esc(t("Открыть ")) + esc(pName(product)) + '"></button>' +
           badge +
-          '<button class="quick-add" type="button" data-quick-add="' + esc(product.id) + '" aria-label="Добавить ' + esc(product.name) + ' в корзину">' +
+          '<button class="quick-add" type="button" data-quick-add="' + esc(product.id) + '" aria-label="' + esc(t("Добавить ")) + esc(pName(product)) + esc(t(" в корзину")) + '">' +
             '<svg class="icon"><use href="#i-plus"/></svg>' +
           "</button>" +
         "</div>" +
         '<div class="card-info">' +
-          '<p class="product-category">' + esc(product.category) + "</p>" +
-          '<h3 class="product-name"><button type="button" data-quick-view="' + esc(product.id) + '">' + esc(product.name) + "</button></h3>" +
+          '<p class="product-category">' + esc(pCategory(product)) + "</p>" +
+          '<h3 class="product-name"><button type="button" data-quick-view="' + esc(product.id) + '">' + esc(pName(product)) + "</button></h3>" +
           '<div class="product-price-row"><span>' + money(product.price) + "</span>" + oldPrice +
-            '<span class="product-color">' + esc(product.color || "") + "</span>" +
+            '<span class="product-color">' + esc(pUnit(product)) + "</span>" +
           "</div>" +
         "</div>" +
       "</article>"
@@ -186,7 +196,10 @@
     const query = searchQuery.trim().toLowerCase();
     const filtered = PRODUCTS.filter((product) => {
       const matchesCategory = activeFilter === "all" || product.category === activeFilter;
-      const haystack = (product.name + " " + product.category + " " + (product.color || "") + " " + product.description).toLowerCase();
+      const haystack = [
+        product.name, product.nameKz, product.description, product.descriptionKz,
+        product.category, pCategory(product), product.color, pUnit(product)
+      ].filter(Boolean).join(" ").toLowerCase();
       return matchesCategory && (!query || haystack.includes(query));
     });
 
@@ -268,18 +281,18 @@
 
     const image = $("[data-product-image]");
     image.src = product.image;
-    image.alt = product.name;
-    $("[data-product-category]").textContent = product.category;
-    $("[data-product-name]").textContent = product.name;
+    image.alt = pName(product);
+    $("[data-product-category]").textContent = pCategory(product);
+    $("[data-product-name]").textContent = pName(product);
     $("[data-product-price]").textContent = money(product.price);
     const oldPrice = $("[data-product-old-price]");
     oldPrice.hidden = !product.oldPrice;
     oldPrice.textContent = product.oldPrice ? money(product.oldPrice) : "";
-    $("[data-product-description]").textContent = product.description || "";
+    $("[data-product-description]").textContent = pDesc(product);
 
     const badge = $("[data-product-badge]");
     badge.hidden = !product.badge;
-    badge.textContent = product.badge || "";
+    badge.textContent = pBadge(product);
     badge.dataset.tone = product.badge === "Хит"
       ? "accent"
       : (["New", "Сезон", "Свежее"].includes(product.badge) ? "green" : "");
@@ -306,10 +319,25 @@
     }
 
     const details = $("[data-product-details]");
-    details.innerHTML = (product.details || []).map((detail) => "<li>" + esc(detail) + "</li>").join("");
+    details.innerHTML = pDetails(product).map((detail) => "<li>" + esc(detail) + "</li>").join("");
 
     $("[data-product-qty]").textContent = productQty;
     openModal($("[data-product-modal]"), "[data-close-product]");
+  }
+
+  function refreshProductModalText() {
+    const product = currentProduct;
+    if (!product) return;
+    const image = $("[data-product-image]");
+    if (image) image.alt = pName(product);
+    $("[data-product-category]").textContent = pCategory(product);
+    $("[data-product-name]").textContent = pName(product);
+    $("[data-product-description]").textContent = pDesc(product);
+    const badge = $("[data-product-badge]");
+    badge.hidden = !product.badge;
+    badge.textContent = pBadge(product);
+    const details = $("[data-product-details]");
+    details.innerHTML = pDetails(product).map((detail) => "<li>" + esc(detail) + "</li>").join("");
   }
 
   function setupProductModal() {
@@ -335,7 +363,7 @@
       setTimeout(openCart, 180);
     });
     $("[data-size-guide]").addEventListener("click", () => {
-      window.open(waLink("Здравствуйте! Уточните, пожалуйста, наличие и фасовку «" + (currentProduct ? currentProduct.name : "") + "»."), "_blank");
+      window.open(waLink("Здравствуйте! Уточните, пожалуйста, наличие и фасовку «" + (currentProduct ? pName(currentProduct) : "") + "»."), "_blank");
     });
   }
 
@@ -352,7 +380,7 @@
     }
     saveCart();
     updateCartUI();
-    showToast(product.name + " — в корзине");
+    showToast(pName(product) + t(" — в корзине"));
   }
 
   function changeQty(key, delta) {
@@ -373,7 +401,7 @@
     cart = cart.filter((item) => item !== line);
     saveCart();
     updateCartUI();
-    showToast("Товар удалён из корзины");
+    showToast(t("Товар удалён из корзины"));
   }
 
   const cartKey = (line) => line.id + "::" + (line.size || "");
@@ -403,17 +431,17 @@
       if (!product) return "";
       return (
         '<div class="cart-item">' +
-          '<div class="cart-item-media"><img src="' + esc(product.image) + '" alt="' + esc(product.name) + '"></div>' +
+          '<div class="cart-item-media"><img src="' + esc(product.image) + '" alt="' + esc(pName(product)) + '"></div>' +
           '<div class="cart-item-info">' +
-            '<p class="cart-item-name">' + esc(product.name) + "</p>" +
-            '<p class="cart-item-meta">' + (line.size ? "Размер " + esc(line.size) + " · " : "") + esc(product.color || "") + "</p>" +
+            '<p class="cart-item-name">' + esc(pName(product)) + "</p>" +
+            '<p class="cart-item-meta">' + (line.size ? esc(t("Размер")) + " " + esc(line.size) + " · " : "") + esc(pUnit(product)) + "</p>" +
             '<div class="cart-item-controls">' +
               '<div class="qty-stepper">' +
                 '<button type="button" data-cart-minus="' + attrKey(line) + '" aria-label="Уменьшить количество"><svg class="icon"><use href="#i-minus"/></svg></button>' +
                 "<span>" + line.qty + "</span>" +
                 '<button type="button" data-cart-plus="' + attrKey(line) + '" aria-label="Увеличить количество"><svg class="icon"><use href="#i-plus"/></svg></button>' +
               "</div>" +
-              '<button class="cart-item-remove" type="button" data-cart-remove="' + attrKey(line) + '"><svg class="icon"><use href="#i-trash"/></svg> Удалить</button>' +
+              '<button class="cart-item-remove" type="button" data-cart-remove="' + attrKey(line) + '"><svg class="icon"><use href="#i-trash"/></svg> ' + esc(t("Удалить")) + '' +
             "</div>" +
           "</div>" +
           '<div class="cart-item-price">' + money(product.price * line.qty) + "</div>" +
@@ -424,15 +452,15 @@
     const subtotal = cartSubtotal();
     const delivery = deliveryFor("delivery");
     $("[data-cart-subtotal]").textContent = money(subtotal);
-    $("[data-cart-delivery]").textContent = delivery === 0 ? "Бесплатно" : money(delivery);
+    $("[data-cart-delivery]").textContent = delivery === 0 ? t("Бесплатно") : money(delivery);
     $("[data-cart-total]").textContent = money(subtotal + delivery);
 
     const threshold = Number(cfg.freeDeliveryFrom || 0);
     const remaining = threshold - subtotal;
     const free = threshold > 0 && remaining <= 0;
     $("[data-shipping-text]").textContent = free
-      ? "Доставка бесплатно — отличный выбор"
-      : "До бесплатной доставки — " + money(remaining);
+      ? t("Доставка бесплатно — отличный выбор")
+      : t("До бесплатной доставки — ") + money(remaining);
     $("[data-shipping-bar]").style.width = (free ? 100 : Math.min(100, Math.max(5, (subtotal / threshold) * 100))) + "%";
 
     if ($("[data-checkout-modal]").classList.contains("is-open")) {
@@ -508,16 +536,16 @@
     const container = $("[data-checkout-items]");
     if (!container) return;
     const count = cartCount();
-    $("[data-summary-count]").textContent = count + " " + plural(count, ["товар", "товара", "товаров"]);
+    $("[data-summary-count]").textContent = count + " " + itemWord(count);
 
     container.innerHTML = cart.map((line) => {
       const product = getProduct(line.id);
       return (
         '<div class="summary-item">' +
           '<img src="' + esc(product.image) + '" alt="">' +
-          '<div class="summary-item-info"><strong>' + esc(product.name) + "</strong><span>" +
-            (line.size ? "Размер " + esc(line.size) + " · " : "") +
-            (product.color ? esc(product.color) + " · " : "") + "× " + line.qty +
+          '<div class="summary-item-info"><strong>' + esc(pName(product)) + "</strong><span>" +
+            (line.size ? esc(t("Размер")) + " " + esc(line.size) + " · " : "") +
+            (pUnit(product) ? esc(pUnit(product)) + " · " : "") + "× " + line.qty +
           "</span></div>" +
           '<span class="summary-item-price">' + money(product.price * line.qty) + "</span>" +
         "</div>"
@@ -527,13 +555,13 @@
     const subtotal = cartSubtotal();
     const delivery = deliveryFor(checkoutMethod());
     $("[data-summary-subtotal]").textContent = money(subtotal);
-    $("[data-summary-delivery]").textContent = delivery === 0 ? "Бесплатно" : money(delivery);
+    $("[data-summary-delivery]").textContent = delivery === 0 ? t("Бесплатно") : money(delivery);
     $("[data-summary-total]").textContent = money(subtotal + delivery);
   }
 
   function openCheckout() {
     if (!cart.length) {
-      showToast("Сначала добавьте что-нибудь в корзину");
+      showToast(t("Сначала добавьте что-нибудь в корзину"));
       return;
     }
     hideToast();
@@ -590,15 +618,15 @@
     ["name", "phone", "address"].forEach(clearError);
 
     if (name.length < 2) {
-      setError("name", "Укажите имя");
+      setError("name", t("Укажите имя"));
       firstInvalid = firstInvalid || $("#customerName");
     }
     if (onlyDigits(phone).length < 10 || onlyDigits(phone).length > 15) {
-      setError("phone", "Введите телефон в формате +7 700 000 00 00");
+      setError("phone", t("Введите телефон в формате +7 700 000 00 00"));
       firstInvalid = firstInvalid || $("#customerPhone");
     }
     if (method === "delivery" && address.length < 5) {
-      setError("address", "Укажите улицу, дом и квартиру");
+      setError("address", t("Укажите улицу, дом и квартиру"));
       firstInvalid = firstInvalid || $("#customerAddress");
     }
     if (firstInvalid) {
@@ -687,6 +715,8 @@
           qty: line.qty,
           price: product.price,
           unit: product.color || "",
+          nameKz: pName(product),
+          unitKz: pUnit(product),
           image: product.image
         };
       });
@@ -758,7 +788,7 @@
       if (!message) return;
       try {
         await navigator.clipboard.writeText(message);
-        showToast("Текст заказа скопирован");
+        showToast(t("Текст заказа скопирован"));
       } catch (error) {
         const area = document.createElement("textarea");
         area.value = message;
@@ -768,7 +798,7 @@
         area.select();
         document.execCommand("copy");
         area.remove();
-        showToast("Текст заказа скопирован");
+        showToast(t("Текст заказа скопирован"));
       }
     });
   }
@@ -952,11 +982,23 @@
     });
   }
 
+  document.addEventListener("nisso:langchange", () => {
+    renderHeroProduct();
+    renderProducts();
+    updateCartUI();
+    refreshProductModalText();
+    if ($("[data-checkout-modal]").classList.contains("is-open")) {
+      updateDeliveryUI();
+      renderCheckoutSummary();
+    }
+  });
+
   /* ---------- Старт ---------- */
   document.addEventListener("DOMContentLoaded", async () => {
     await loadProductsFromApi();
     renderHeroProduct();
     setupConfigLinks();
+    if (window.NissoI18n) window.NissoI18n.apply();
     setupCatalog();
     setupCart();
     setupProductModal();

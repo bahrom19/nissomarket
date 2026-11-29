@@ -6,7 +6,7 @@
   <title>Мои заказы — Nissomarket</title>
   <meta name="description" content="История ваших заказов в Nissomarket. Повторите заказ в WhatsApp в один клик.">
   <meta name="theme-color" content="#F3EBDD">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23191713'/%3E%3Ctext x='32' y='45' font-family='Arial' font-size='34' font-weight='700' fill='%23F5F0E7' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="assets/img/favicon.png">
   <link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/styles.css">
@@ -32,7 +32,7 @@
   <header class="site-header">
     <div class="container header-inner">
       <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
-        <span class="logo-mark">N</span>
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
         <span class="logo-text">Nissomarket</span>
       </a>
       <nav class="main-nav" aria-label="Навигация">
@@ -41,6 +41,10 @@
         <a href="index.html#delivery">Доставка</a>
       </nav>
       <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Язык / Тіл">
+          <button class="is-active" type="button" data-lang="ru">RU</button>
+          <button type="button" data-lang="kz">KZ</button>
+        </div>
         <a class="btn btn-dark btn-sm" href="index.html#catalog">
           <svg class="icon"><use href="#i-bag"/></svg>
           В магазин
@@ -80,7 +84,7 @@
   <footer class="site-footer orders-footer">
     <div class="container orders-footer-inner">
       <a class="logo logo-light" href="index.html">
-        <span class="logo-mark">N</span>
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
         <span class="logo-text">Nissomarket</span>
       </a>
       <p>© <span data-year>2026</span> Nissomarket · Алматы</p>
@@ -98,6 +102,8 @@
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/product-translations.js"></script>
+  <script src="js/i18n.js"></script>
   <script src="js/orders.js"></script>
 </body>
 </html>

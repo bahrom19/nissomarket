@@ -10,7 +10,7 @@
   <meta property="og:title" content="Nissomarket — свежие продукты каждый день">
   <meta property="og:description" content="Продукты на каждый день с доставкой по Алматы. Заказ на сайте — подтверждение в WhatsApp.">
   <meta property="og:image" content="assets/img/hero.jpg">
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23191713'/%3E%3Ctext x='32' y='45' font-family='Arial' font-size='34' font-weight='700' fill='%23F5F0E7' text-anchor='middle'%3EN%3C/text%3E%3C/svg%3E">
+  <link rel="icon" href="assets/img/favicon.png">
   <link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/styles.css">
@@ -39,7 +39,7 @@
 
   <div class="topbar">
     <div class="container topbar-inner">
-      <p><span class="topbar-dot"></span> Бесплатная доставка по <span data-cfg-text="city">Алматы</span> от <span data-cfg-money="freeDeliveryFrom">15 000 ₸</span></p>
+      <p data-i18n-html="topbar"><span class="topbar-dot"></span> Бесплатная доставка по <span data-cfg-text="city">Алматы</span> от <span data-cfg-money="freeDeliveryFrom">15 000 ₸</span></p>
       <a class="topbar-link" data-wa-link data-wa-text="Здравствуйте! Пишу с сайта Nissomarket. Хочу задать вопрос." href="#" target="_blank" rel="noopener">
         Написать в WhatsApp
         <svg class="icon icon-sm"><use href="#i-arrow-up"/></svg>
@@ -50,7 +50,7 @@
   <header class="site-header" id="siteHeader">
     <div class="container header-inner">
       <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
-        <span class="logo-mark">N</span>
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
         <span class="logo-text">Nissomarket</span>
       </a>
 
@@ -62,6 +62,10 @@
       </nav>
 
       <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Язык / Тіл">
+          <button class="is-active" type="button" data-lang="ru">RU</button>
+          <button type="button" data-lang="kz">KZ</button>
+        </div>
         <a class="header-instagram" data-ig-link href="#" target="_blank" rel="noopener" aria-label="Nissomarket в Instagram">
           <svg class="icon"><use href="#i-instagram"/></svg>
           <span>Instagram</span>
@@ -83,7 +87,7 @@
       <div class="container hero-grid">
         <div class="hero-copy">
           <p class="eyebrow hero-eyebrow"><span class="pulse-dot"></span> Свежая доставка · каждый день</p>
-          <h1 class="hero-title">Свежие продукты <span class="serif-accent">каждый</span> день.</h1>
+          <h1 class="hero-title" data-i18n-html="heroTitle">Свежие продукты <span class="serif-accent">каждый</span> день.</h1>
           <p class="hero-lead">Овощи и фрукты, молочное, хлеб и бакалея — соберите корзину на сайте, а мы привезём за 1–2 часа. Подтверждение и связь — в WhatsApp.</p>
           <div class="hero-actions">
             <a class="btn btn-dark" href="#catalog">
@@ -192,7 +196,7 @@
         <div class="how-card">
           <div class="how-intro">
             <p class="eyebrow eyebrow-light">Как это работает</p>
-            <h2 class="section-title title-light">Три шага —<br>и заказ готов</h2>
+            <h2 class="section-title title-light" data-i18n-html="howTitle">Три шага —<br>и заказ готов</h2>
             <p>Без регистрации и звонков. Соберите корзину и оставьте контакты — остальное подтвердим в WhatsApp.</p>
             <a class="btn btn-light" data-wa-link data-wa-text="Здравствуйте! Пишу с сайта Nissomarket. Хочу сделать заказ." href="#" target="_blank" rel="noopener">
               <svg class="icon"><use href="#i-whatsapp"/></svg>
@@ -277,7 +281,7 @@
           <article class="delivery-card">
             <div class="delivery-icon"><svg class="icon"><use href="#i-truck"/></svg></div>
             <h3>Доставка</h3>
-            <p>По <span data-cfg-text="city">Алматы</span> — <strong data-cfg-money="deliveryFee">990 ₸</strong>, бесплатно от <strong data-cfg-money="freeDeliveryFrom">15 000 ₸</strong>. Заказ приедет за <span data-cfg-text="deliveryTime">1–2 часа</span>.</p>
+            <p data-i18n-html="deliveryText">По <span data-cfg-text="city">Алматы</span> — <strong data-cfg-money="deliveryFee">990 ₸</strong>, бесплатно от <strong data-cfg-money="freeDeliveryFrom">15 000 ₸</strong>. Заказ приедет за <span data-cfg-text="deliveryTime">1–2 часа</span>.</p>
             <span class="delivery-tag" data-cfg-text="deliveryTime">1–2 часа</span>
           </article>
           <article class="delivery-card">
@@ -332,7 +336,7 @@
     <div class="container footer-top">
       <div class="footer-brand">
         <a class="logo logo-light" href="index.html" aria-label="Nissomarket — на главную">
-          <span class="logo-mark">N</span>
+          <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
           <span class="logo-text">Nissomarket</span>
         </a>
         <p>Свежие продукты на каждый день. Овощи, фрукты, молочное, хлеб и бакалея с доставкой по Алматы.</p>
@@ -456,7 +460,7 @@
         <ul class="product-details" data-product-details></ul>
         <div class="product-note">
           <svg class="icon"><use href="#i-truck"/></svg>
-          <span>Доставка по городу <span data-cfg-text="deliveryTime">1–2 часа</span>. Бесплатно от <span data-cfg-money="freeDeliveryFrom">15 000 ₸</span>.</span>
+          <span data-i18n-html="productNote">Доставка по городу <span data-cfg-text="deliveryTime">1–2 часа</span>. Бесплатно от <span data-cfg-money="freeDeliveryFrom">15 000 ₸</span>.</span>
         </div>
       </div>
     </div>
@@ -515,7 +519,7 @@
 
             <div class="pickup-note" data-pickup-note hidden>
               <svg class="icon"><use href="#i-pin"/></svg>
-              <span>Заберите бесплатно: <b data-cfg-text="pickupAddress">Алматы, ул. Абая, 10 — Nissomarket</b><br><span data-cfg-text="workingHours">Ежедневно, 09:00–21:00</span>.</span>
+              <span data-i18n-html="pickupNote">Заберите бесплатно: <b data-cfg-text="pickupAddress">Алматы, ул. Абая, 10 — Nissomarket</b><br><span data-cfg-text="workingHours">Ежедневно, 09:00–21:00</span>.</span>
             </div>
 
             <fieldset class="field">
@@ -573,7 +577,7 @@
       </div>
       <p class="eyebrow">Заказ сформирован</p>
       <h2 id="successTitle">Остался один шаг</h2>
-      <p class="success-text">Мы подготовили сообщение с заказом. В открывшемся WhatsApp нажмите <strong>«Отправить»</strong> — и заказ сразу попадёт к нам. Если чат не открылся, используйте кнопку ниже.</p>
+      <p class="success-text" data-i18n-html="successText">Мы подготовили сообщение с заказом. В открывшемся WhatsApp нажмите <strong>«Отправить»</strong> — и заказ сразу попадёт к нам. Если чат не открылся, используйте кнопку ниже.</p>
       <div class="success-order">
         <span>Номер заказа</span>
         <b data-success-id>—</b>
@@ -595,7 +599,7 @@
   <div class="mobile-menu" data-mobile-menu aria-hidden="true">
     <div class="mobile-menu-head">
       <a class="logo" href="index.html">
-        <span class="logo-mark">N</span>
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
         <span class="logo-text">Nissomarket</span>
       </a>
       <button class="icon-button icon-button-lg" type="button" data-close-menu aria-label="Закрыть меню">
@@ -610,6 +614,10 @@
       <a href="orders.html"><span>05</span> Мои заказы</a>
     </nav>
     <div class="mobile-menu-foot">
+      <div class="lang-switch lang-switch-menu" role="group" aria-label="Язык / Тіл">
+        <button class="is-active" type="button" data-lang="ru">RU</button>
+        <button type="button" data-lang="kz">KZ</button>
+      </div>
       <a class="btn btn-whatsapp btn-full" data-wa-link data-wa-text="Здравствуйте! Пишу с сайта Nissomarket. Хочу сделать заказ." href="#" target="_blank" rel="noopener">
         <svg class="icon"><use href="#i-whatsapp"/></svg>
         Написать в WhatsApp
@@ -627,6 +635,8 @@
   </div>
 
   <script src="js/config.js"></script>
+  <script src="js/product-translations.js"></script>
+  <script src="js/i18n.js"></script>
   <script src="js/products.js"></script>
   <script src="js/app.js"></script>
 </body>
