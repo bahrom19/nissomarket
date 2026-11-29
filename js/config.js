@@ -20,9 +20,10 @@ window.STORE_CONFIG = {
   whatsappDisplay: "+7 700 123 45 67",
 
   // Город и адрес самовывоза
-  city: "Алматы",
-  pickupAddress: "Алматы, ул. Абая, 10 — Nissomarket",
-  workingHours: "Ежедневно, 09:00–21:00",
+  city: "Сатпаев",
+  pickupAddress: "Сатпаев, ул. Мангилик Ел, 17 — Nissomarket",
+  pickupShort: "Сатпаев, ул. Мангилик Ел, 17",
+  workingHours: "Без выходных, 09:00–21:00",
   hoursShort: "09:00–21:00",
 
   // Валюта
@@ -31,7 +32,7 @@ window.STORE_CONFIG = {
 
   // Доставка
   deliveryFee: 990,
-  freeDeliveryFrom: 15000,
+  freeDeliveryFrom: 20000,
   deliveryTime: "1–2 часа",
 
   // Текст-приветствие для кнопок «Написать в WhatsApp»

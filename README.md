@@ -84,11 +84,11 @@ whatsappDisplay: "+7 700 123 45 67",  // строка 20 — как показы
 ```js
 instagram: "nissomarket",
 name: "Nissomarket",
-city: "Алматы",
-pickupAddress: "Алматы, ул. Абая, 10 — Nissomarket",
-workingHours: "Ежедневно, 09:00–21:00",
+city: "Сатпаев",
+pickupAddress: "Сатпаев, ул. Мангилик Ел, 17 — Nissomarket",
+workingHours: "Без выходных, 09:00–21:00",
 deliveryFee: 990,
-freeDeliveryFrom: 15000,
+freeDeliveryFrom: 20000,
 deliveryTime: "1–2 часа",
 ```
 
@@ -156,8 +156,8 @@ deliveryTime: "1–2 часа",
    Клиент: Бахром
    Телефон: +7 700 111 22 33
    Получение: доставка
-   Адрес: Алматы, ул. Абая, 10, кв. 5
-   Оплата: Перевод
+   Адрес: Сатпаев, ул. Мангилик Ел, 17, кв. 5
+   Оплата: Наличные
    ```
 
 4. Покупатель нажимает «Отправить» в WhatsApp — сообщение приходит вам с его номера.

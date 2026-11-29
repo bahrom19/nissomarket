@@ -747,7 +747,7 @@
       const subtotal = cartSubtotal();
       const delivery = deliveryFor(customer.method);
       const paymentInput = $('input[name="payment"]:checked', form);
-      const payment = paymentInput ? paymentInput.value : "Перевод";
+      const payment = paymentInput ? paymentInput.value : "Наличные";
       const comment = $("#customerComment").value.trim();
 
       const order = {
