@@ -3,7 +3,7 @@
 Status: **DB-layer signed auth implemented and tested; overall task NOT READY** because individual-password backend authentication, rate limiting, session issuance/logout API and key provisioning automation are not implemented.
 
 Branch: `feature/postgresql-signed-auth-context`
-Implementation commit: `<to-be-filled-after-commit>`
+Implementation commit: `a2790d1` (this report is a follow-up documentation commit)
 
 ## 1. Architecture before / after
 
