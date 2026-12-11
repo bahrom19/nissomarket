@@ -3,7 +3,7 @@
 Status: **READY FOR LOCAL INTEGRATION TESTING**. Not staging/production ready.
 
 Branch: `feature/backend-individual-auth`
-Implementation commit: `<to-be-filled-after-commit>`
+Implementation commit: `232dee4` (this report is a follow-up documentation commit)
 
 ## 1. Architecture
 
