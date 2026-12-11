@@ -4,7 +4,7 @@ Status: **READY FOR STAGING REVALIDATION**. Not a production deployment claim.
 
 Branch: `feature/emergency-rate-limit-hardening`
 Base: `8c8ac402e3852357d542a33a3c5ed91bd4dd71f8`
-Commit: `<to-be-filled-after-commit>`
+Commit: `898363a` (this report is a follow-up documentation commit)
 
 ## 1. Original defect
 
