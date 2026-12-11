@@ -14,6 +14,8 @@ Do not commit values. Use the hosting secret manager and inject them at runtime.
 | `AUTH_DB_ROLE` | config | `nissomarket_auth` |
 | `AUTH_HMAC_SECRET` | secret manager | ≥32 random chars; staging only |
 | `AUTH_HMAC_KEY_ID` | config | e.g. `staging-2026-01`; not secret |
+| `AUTH_RATE_LIMIT_HMAC_SECRET` | secret manager | separate ≥32-char IP/account HMAC key; staging only |
+| `AUTH_RATE_LIMIT_KEY_ID` | config | rotate independently; stale buckets expire |
 | `PUBLIC_ORIGIN` | config | exact HTTPS staging origin |
 | `TRUSTED_PROXIES` | platform config | exact proxy IP/CIDR; empty means socket address |
 | `COOKIE_SECURE` | config | `1` in staging |

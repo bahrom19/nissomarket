@@ -1,0 +1,23 @@
+PASS five account failures are recorded
+PASS next account attempt locks independent of IP
+PASS account block does not globally block another account
+PASS successful login works after failures
+PASS successful login resets account failure bucket
+PASS trusted IP failure 1
+PASS trusted IP failure 2
+PASS trusted IP bucket blocks only that IP
+PASS IPv4-mapped IPv6 canonicalizes to same IP bucket
+PASS unknown mode keeps account lock
+PASS unknown shared IP does not globally block others
+PASS malformed XFF is not trusted
+PASS oversized XFF is not trusted
+PASS emergency limit has distinct reason
+PASS emergency lock expires
+PASS account lock activates
+PASS account lock expires
+PASS 100 parallel attempts do not bypass account limit
+PASS parallel account block does not block unrelated account
+PASS rate-limit identifiers are keyed hashes
+PASS unknown mode does not store shared proxy IP as client
+PASS bounded rate-limit cleanup removes old bucket
+RESULT PASS=22 FAIL=0

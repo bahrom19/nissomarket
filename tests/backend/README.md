@@ -23,3 +23,7 @@ No production passwords/secrets are used or stored here.
 ## Browser E2E
 
 `tests/e2e/admin-auth.e2e.js` uses Playwright Core with the local Chrome executable. Set `E2E_BASE`, `E2E_ADMIN_LOGIN`, `E2E_ADMIN_PASSWORD`, `ADMIN_DB_*` and optionally `CHROME_PATH`. It creates a second Super Admin and a normal manager through the authenticated API; no production accounts are used.
+
+## Rate limiting tests
+
+`rate-limit.test.js`, `rate-limit-failure.test.js` and `proxy.test.js` require the test server environment to include `AUTH_RATE_LIMIT_HMAC_SECRET` and `AUTH_RATE_LIMIT_KEY_ID`. They exercise account, trusted-IP, unknown/shared, emergency, parallel and fail-closed behavior against real PostgreSQL.

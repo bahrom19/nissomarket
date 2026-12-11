@@ -11,6 +11,10 @@ const LOGIN_WINDOW_SECONDS = Number(process.env.AUTH_LOGIN_WINDOW_SECONDS || 900
 const ACCOUNT_LIMIT = Number(process.env.AUTH_ACCOUNT_LIMIT || 5);
 const IP_LIMIT = Number(process.env.AUTH_IP_LIMIT || 30);
 const LOCK_SECONDS = Number(process.env.AUTH_LOCK_SECONDS || 900);
+const EMERGENCY_LIMIT = Number(process.env.AUTH_EMERGENCY_LIMIT || 300);
+const EMERGENCY_WINDOW_SECONDS = Number(process.env.AUTH_EMERGENCY_WINDOW_SECONDS || 300);
+const EMERGENCY_LOCK_SECONDS = Number(process.env.AUTH_EMERGENCY_LOCK_SECONDS || 60);
+const RATE_LIMIT_KEY_ID = process.env.AUTH_RATE_LIMIT_KEY_ID || "v1";
 const COOKIE_SECURE = process.env.COOKIE_SECURE === "1" || process.env.NODE_ENV === "production";
 const COOKIE_PATH = "/";
 const SESSION_COOKIE = "nissomarket_session";
@@ -83,8 +87,12 @@ class AuthService {
     this.dummyHash = null;
     this.hmacKey = process.env.AUTH_HMAC_SECRET || "";
     this.hmacKeyId = process.env.AUTH_HMAC_KEY_ID || "";
+    this.rateLimitKeySecret = process.env.AUTH_RATE_LIMIT_HMAC_SECRET || "";
     if (this.ready && (this.hmacKey.length < 32 || !this.hmacKeyId)) {
       throw new Error("AUTH_HMAC_SECRET (>=32 chars) and AUTH_HMAC_KEY_ID are required");
+    }
+    if (this.ready && this.rateLimitKeySecret.length < 32) {
+      throw new Error("AUTH_RATE_LIMIT_HMAC_SECRET (>=32 chars) is required");
     }
   }
 
@@ -98,11 +106,16 @@ class AuthService {
 
   async query(text, params) { return this.pool.query(text, params); }
 
-  async beginRateLimit(scope, identifier) {
-    const limit = scope === "account" ? ACCOUNT_LIMIT : IP_LIMIT;
+  rateLimitKey(scope, value) {
+    return crypto.createHmac("sha256", this.rateLimitKeySecret)
+      .update(`${RATE_LIMIT_KEY_ID}|${scope}|${value}`, "utf8")
+      .digest("hex");
+  }
+
+  async beginRateLimit(scope, identifier, limit, windowSeconds, lockSeconds) {
     const result = await this.query(
       "SELECT public.auth_rate_limit_begin($1,$2,$3,$4,$5) AS locked_until",
-      [scope, identifier, limit, LOGIN_WINDOW_SECONDS, LOCK_SECONDS]
+      [scope, identifier, limit, windowSeconds, lockSeconds]
     );
     const value = result.rows[0] && result.rows[0].locked_until;
     return value && new Date(value).getTime() > Date.now() ? new Date(value) : null;
@@ -110,6 +123,11 @@ class AuthService {
 
   async clearRateLimit(scope, identifier) {
     await this.query("SELECT public.auth_rate_limit_clear($1,$2)", [scope, identifier]);
+  }
+
+  async cleanupRateLimits() {
+    await this.query("SELECT public.auth_rate_limit_cleanup(30, 1000)");
+    await this.query("SELECT public.auth_event_cleanup(90, 1000)");
   }
 
   async event(event, { userId = null, login = null, ip = null, userAgent = null, requestId = null, detail = null } = {}) {
@@ -149,20 +167,29 @@ class AuthService {
     }
   }
 
-  async login({ login, password, ip, userAgent }) {
+  async login({ login, password, ip, ipMode, userAgent }) {
     if (!this.ready) throw Object.assign(new Error("AUTH_NOT_CONFIGURED"), { status: 503 });
     const identifier = normalizeLogin(login);
     if (!identifier || typeof password !== "string" || password.length < 1 || password.length > 4096) {
       return { ok: false, status: 401 };
     }
-    const accountKey = `${identifier}|${ip || "unknown"}`;
-    const [accountLocked, ipLocked] = await Promise.all([
-      this.beginRateLimit("account", accountKey),
-      this.beginRateLimit("ip", String(ip || "unknown"))
-    ]);
-    if (accountLocked || ipLocked) {
-      await this.event("login_rate_limited", { login: identifier, ip, userAgent });
-      return { ok: false, status: 429 };
+    const accountKey = this.rateLimitKey("account", identifier);
+    const trustedIp = ipMode === "trusted" && ip ? ip : null;
+    const ipKey = trustedIp ? this.rateLimitKey("ip", trustedIp) : null;
+    const emergencyKey = trustedIp ? null : this.rateLimitKey("emergency", "global");
+    const requests = [this.beginRateLimit("account", accountKey, ACCOUNT_LIMIT, LOGIN_WINDOW_SECONDS, LOCK_SECONDS)];
+    if (ipKey) requests.push(this.beginRateLimit("ip", ipKey, IP_LIMIT, LOGIN_WINDOW_SECONDS, LOCK_SECONDS));
+    if (emergencyKey) requests.push(this.beginRateLimit("emergency", emergencyKey, EMERGENCY_LIMIT, EMERGENCY_WINDOW_SECONDS, EMERGENCY_LOCK_SECONDS));
+    const locks = await Promise.all(requests);
+    const reason = locks[0] ? "account" : (ipKey && locks[1] ? "ip" : (emergencyKey && locks[locks.length - 1] ? "emergency" : null));
+    if (reason) {
+      await this.event("login_rate_limited", {
+        login: identifier,
+        ip: trustedIp,
+        userAgent,
+        detail: { reason, ip_mode: trustedIp ? "trusted" : "unknown" }
+      });
+      return { ok: false, status: 429, reason };
     }
 
     const client = await this.pool.connect();
@@ -183,7 +210,7 @@ class AuthService {
       }
       if (!user || !valid || user.status !== "active") {
         await client.query("ROLLBACK");
-        await this.event("login_failed", { userId: user ? user.id : null, login: identifier, ip, userAgent });
+        await this.event("login_failed", { userId: user ? user.id : null, login: identifier, ip: trustedIp, userAgent, detail: { ip_mode: trustedIp ? "trusted" : "unknown" } });
         return { ok: false, status: 401 };
       }
 
@@ -195,7 +222,7 @@ class AuthService {
       const store = storeResult.rows[0];
       if (!store) {
         await client.query("ROLLBACK");
-        await this.event("login_no_store", { userId: user.id, login: identifier, ip, userAgent });
+        await this.event("login_no_store", { userId: user.id, login: identifier, ip: trustedIp, userAgent, detail: { ip_mode: trustedIp ? "trusted" : "unknown" } });
         return { ok: false, status: 401 };
       }
 
@@ -205,17 +232,15 @@ class AuthService {
       await client.query(
         `INSERT INTO public.sessions(token_hash,user_id,store_id,csrf_secret,ip,user_agent,expires_at)
          VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [sha256(token), user.id, store.id, sha256(csrf), ip, String(userAgent || "").slice(0, 500), expiresAt]
+        [sha256(token), user.id, store.id, sha256(csrf), trustedIp, String(userAgent || "").slice(0, 500), expiresAt]
       );
-      await Promise.all([
-        this.clearRateLimitWith(client, "account", accountKey),
-        this.clearRateLimitWith(client, "ip", String(ip || "unknown"))
-      ]);
+      await this.clearRateLimitWith(client, "account", accountKey);
+      if (ipKey) await this.clearRateLimitWith(client, "ip", ipKey);
       await client.query(
         `UPDATE public.users SET failed_login_count=0, locked_until=NULL, last_login_at=now(), updated_at=now() WHERE id=$1`,
         [user.id]
       );
-      await this.eventWith(client, "login_succeeded", { userId: user.id, login: identifier, ip, userAgent, detail: { store_id: store.id } });
+      await this.eventWith(client, "login_succeeded", { userId: user.id, login: identifier, ip: trustedIp, userAgent, detail: { store_id: store.id, ip_mode: trustedIp ? "trusted" : "unknown" } });
       await client.query("COMMIT");
       return {
         ok: true,

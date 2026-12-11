@@ -1,6 +1,11 @@
-PASS untrusted proxy ignores X-Forwarded-For
-PASS trusted proxy uses X-Forwarded-For
-PASS trusted proxy direct request uses socket address
-PASS leftmost spoof not trusted
-PASS multi-proxy chain resolves client
-RESULT PASS=5 FAIL=0
+PASS untrusted/no-config mode ignores XFF
+PASS trusted proxy resolves client
+PASS trusted proxy without XFF is unknown
+PASS rightmost untrusted is client; left spoof ignored
+PASS IPv6 canonical normalization
+PASS IPv4-mapped IPv6 normalizes to IPv4
+PASS malformed XFF is unknown
+PASS oversized XFF is unknown
+PASS multi-proxy trusted chain resolves client
+PASS all-trusted chain is unknown/shared
+RESULT PASS=10 FAIL=0

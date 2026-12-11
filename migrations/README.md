@@ -72,3 +72,7 @@ grant `nissomarket_migrator_login`, `nissomarket_migrator` or
 - `nissomarket_app` remains unable to read sessions/users/password hashes/auth_keys.
 - The HMAC secret is provisioned separately (owner-only `auth_keys` + backend secret manager); never in a migration or repository.
 - `scripts/bootstrap-superadmin.js` is the only first-admin path; it refuses a second bootstrap.
+
+## Rate-limit keys
+
+`AUTH_RATE_LIMIT_HMAC_SECRET` is a separate keyed-hash secret for account/IP bucket identifiers; never reuse `AUTH_HMAC_SECRET`. `AUTH_RATE_LIMIT_KEY_ID` versions the namespace and may be rotated with a controlled bucket reset. Old buckets are removed by `auth_rate_limit_cleanup`; auth audit events by `auth_event_cleanup`.

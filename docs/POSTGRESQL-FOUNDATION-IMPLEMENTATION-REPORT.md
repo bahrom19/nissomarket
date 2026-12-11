@@ -6,7 +6,7 @@ Status: **Phase 1/2 database foundation implemented and tested on disposable Pos
 
 | Component | Status |
 |---|---|
-| Production migration directory | `migrations/` with 22 timestamped migrations |
+| Production migration directory | `migrations/` with 24 timestamped migrations |
 | Migration runner | `scripts/migrate.sh` |
 | Migration metadata | `schema_migrations` with version/name/checksum/applied_by |
 | Advisory lock | `pg_advisory_lock(hashtext('nissomarket:migrations'))` |
@@ -63,7 +63,7 @@ Updated documentation:
 
 ## 3. Migrations applied
 
-All 22 migrations applied successfully on a disposable PostgreSQL 16.15 database (`nissomarket_foundation`, Docker `postgres:16-alpine`). `schema_migrations` records all 22 production versions. The disposable test DB additionally contains two test-only migration rows from concurrency/crash tests.
+All 24 migrations applied successfully on a disposable PostgreSQL 16.15 database (`nissomarket_foundation`, Docker `postgres:16-alpine`). `schema_migrations` records all 24 production versions. The disposable test DB additionally contains two test-only migration rows from concurrency/crash tests.
 
 Production migration names are timestamped and distinct from `validation/postgres/migrations/`. The validation fixtures remain test-only.
 
@@ -131,7 +131,7 @@ Environment: PostgreSQL 16.15, UTF8, disposable Docker database, independent psq
 
 Key verified results:
 
-- Clean install: 22/22 migrations; clean DB bootstrap + login-role runner verified.
+- Clean install: 24/24 migrations; clean DB bootstrap + login-role runner verified.
 - Rerun: no duplicate application.
 - Tampered checksum: `MIGRATION_CHECKSUM_MISMATCH`; no migration applied.
 - Failed migration: transaction rolled back; no probe table; no metadata row.

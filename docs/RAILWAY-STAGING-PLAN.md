@@ -35,7 +35,7 @@ Railway's public ingress proxy addresses/CIDRs are not safely known from the ava
 
 Options until verified:
 
-1. Leave `TRUSTED_PROXIES` empty. This is spoof-safe but every request may appear from the proxy IP; DB rate limiting then treats clients as one IP.
+1. Leave `TRUSTED_PROXIES` empty. This is spoof-safe: there is **no shared client-IP bucket**; account limits remain active and only the separate emergency limit applies to unknown-source traffic. Do not treat the proxy socket as the client IP.
 2. Obtain the actual ingress proxy chain from Railway/observability and set exact IPs/CIDRs.
 3. Put a controlled reverse proxy in front of the backend with a known address and set that as the trusted proxy.
 
@@ -67,7 +67,7 @@ The second option is required before enabling per-client IP limiting through Rai
 - [ ] `PUBLIC_ORIGIN` exact
 - [ ] trusted proxy chain verified (BLOCKED until confirmed)
 - [ ] volume mounted and healthcheck passes
-- [ ] bootstrap and 22 migrations applied
+- [ ] bootstrap and 24 migrations applied
 - [ ] backup restored to a new DB
 - [ ] rollback rehearsal
 - [ ] no production secrets/data used

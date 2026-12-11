@@ -66,13 +66,13 @@ See [`RAILWAY-STAGING-PLAN.md`](RAILWAY-STAGING-PLAN.md).
 
 Railway's public ingress proxy addresses/CIDRs could not be reliably determined from the available project configuration. They must not be guessed.
 
-If `TRUSTED_PROXIES` is empty, XFF is ignored and rate limiting uses the socket/proxy IP; this is spoof-safe but coarse. If configured incorrectly, it can trust spoofed XFF. Exact proxy identities must be obtained from Railway/observability before enabling per-client IP limiting.
+If `TRUSTED_PROXIES` is empty, XFF is ignored; the new proxy-safe limiter uses account limits plus a separate emergency bucket and never treats the shared proxy socket as a client IP. This is spoof-safe, but cannot provide per-client IP limiting until the chain is confirmed. If configured incorrectly, it can trust spoofed XFF. Exact proxy identities must be obtained from Railway/observability before enabling per-client IP limiting.
 
 ## 5. Migration readiness
 
 Disposable staging DB, PostgreSQL 16.15:
 
-- clean install: 22/22 migrations;
+- clean install: 24/24 migrations;
 - rerun: exit 0, no duplicates;
 - tampered checksum: hard stop;
 - intentional failure: exit 3, transaction rollback, no partial probe table;
@@ -91,7 +91,7 @@ Actual results on the disposable staging DB:
 - `pg_restore -l` exit 0;
 - restore to a new empty DB exit 0, single transaction, ~1 second local;
 - source/restored counts equal:
-  - migrations 22/22;
+  - migrations 24/24;
   - public tables 40/40;
   - constraints 241/241;
   - users 8/8;
@@ -126,7 +126,7 @@ This is a **logical backup/restore test only**, not PITR/WAL or a production-sca
 | Health + no-fallback checks | 4 | 0 | 0 |
 | **Staging total** | **183** | **0** | **4** |
 
-Migration readiness (22 clean, rerun, checksum, failure, unknown, concurrent, crash, roles) was rerun as regression and passed.
+Migration readiness (24 clean, rerun, checksum, failure, unknown, concurrent, crash, roles) was rerun as regression and passed.
 
 ### BLOCKED
 
@@ -151,7 +151,7 @@ Migration readiness (22 clean, rerun, checksum, failure, unknown, concurrent, cr
 2. Inject staging-only DB/HMAC secrets through secret manager.
 3. Configure `PUBLIC_ORIGIN`, `COOKIE_SECURE=1`, `STORAGE_DIR=/app/storage`.
 4. Verify Railway ingress proxy chain; set exact `TRUSTED_PROXIES`; otherwise leave empty and accept coarse IP limits.
-5. Run DBA bootstrap, then 22 migrations as `nissomarket_migrator_login`.
+5. Run DBA bootstrap, then 24 migrations as `nissomarket_migrator_login`.
 6. Verify `/api/health` 200 and migration/role checks.
 7. Create encrypted backup, restore to a new DB, verify counts and login.
 8. Deploy staging service and run two-admin browser E2E plus smoke catalog/admin tests.

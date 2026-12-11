@@ -1,0 +1,8 @@
+PASS rate-limit SQL failure fails closed
+PASS failed limiter creates no session
+PASS corrupt TRUSTED_PROXIES is fail-safe
+PASS corrupt config never becomes trusted IP
+PASS corrupt config does not globally block others
+PASS invalid cleanup parameters fail closed
+PASS bounded auth-event retention cleanup
+RESULT PASS=7 FAIL=0

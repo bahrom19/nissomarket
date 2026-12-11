@@ -25,7 +25,7 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 2. **No application service implementation.** Checkout/order creation, provider worker, reconciliation and outbox are not implemented. Refund/status/idempotency DB functions exist, but no service invokes them end-to-end.
 3. **No real provider or Stockflow.** Provider timeout/retry/webhook/reconciliation and Stockflow mock/contract tests are not executed.
 4. **No inventory expiry/cancellation/return orchestration.**
-5. **No staging/production migration run.** The 22 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
+5. **No staging/production migration run.** The 24 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
 6. **Migration login credential provisioning and real role separation in staging are not tested.**
 7. **Railway volume/backup remains unverified.**
 8. **Owner/legal approvals outstanding** (see §4).

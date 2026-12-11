@@ -217,46 +217,118 @@ function parseCookies(req) {
   return result;
 }
 
-const TRUSTED_PROXIES = String(process.env.TRUSTED_PROXIES || "")
-  .split(",")
-  .map((value) => value.trim())
-  .filter(Boolean);
-
-function normalizeAddress(value) {
-  const address = String(value || "").trim();
-  return address.startsWith("::ffff:") ? address.slice(7) : address;
+function canonicalAddress(value) {
+  let address = String(value || "").trim().toLowerCase();
+  if (!address) return null;
+  if (address.startsWith("[")) address = address.replace(/^\[|\]$/g, "");
+  address = address.split("%")[0];
+  if (net.isIP(address) === 4) {
+    return address.split(".").map((part) => String(Number(part))).join(".");
+  }
+  if (net.isIP(address) !== 6) return null;
+  try {
+    const canonical = new URL(`http://[${address}]/`).hostname.slice(1, -1);
+    const parsed = ipv6ToBigInt(canonical);
+    if (parsed === null) return null;
+    if ((parsed >> 32n) === 0xffffn) {
+      const v4 = Number(parsed & 0xffffffffn);
+      return [24, 16, 8, 0].map((shift) => (v4 >>> shift) & 255).join(".");
+    }
+    return canonical;
+  } catch {
+    return null;
+  }
 }
 
-function ipv4ToInt(value) {
-  const parts = normalizeAddress(value).split(".");
-  if (parts.length !== 4) return null;
-  const nums = parts.map((part) => Number(part));
-  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
-  return ((nums[0] << 24) >>> 0) + (nums[1] << 16) + (nums[2] << 8) + nums[3];
+function ipv6ToBigInt(address) {
+  let normalized;
+  try { normalized = new URL(`http://[${address}]/`).hostname.slice(1, -1); } catch { return null; }
+  const [left, right] = normalized.split("::");
+  const leftParts = left ? left.split(":") : [];
+  const rightParts = right ? right.split(":") : [];
+  let parts;
+  if (normalized.includes("::")) {
+    const missing = 8 - leftParts.length - rightParts.length;
+    if (missing < 0) return null;
+    parts = [...leftParts, ...Array(missing).fill("0"), ...rightParts];
+  } else {
+    parts = normalized.split(":");
+  }
+  if (parts.length !== 8 || parts.some((part) => !/^[0-9a-f]{1,4}$/.test(part))) return null;
+  let value = 0n;
+  for (const part of parts) value = (value << 16n) + BigInt(`0x${part}`);
+  return value;
 }
+
+function ipToBigInt(value) {
+  let address = String(value || "").trim().toLowerCase();
+  if (address.startsWith("[")) address = address.replace(/^\[|\]$/g, "");
+  address = address.split("%")[0];
+  if (net.isIP(address) !== 4 && net.isIP(address) !== 6) return null;
+  if (net.isIP(address) === 6) {
+    try { address = new URL(`http://[${address}]/`).hostname.slice(1, -1); } catch { return null; }
+  }
+  if (net.isIP(address) === 4) {
+    const parts = address.split(".").map(Number);
+    return { version: 4, bits: 32, value: (BigInt(parts[0]) << 24n) | (BigInt(parts[1]) << 16n) | (BigInt(parts[2]) << 8n) | BigInt(parts[3]) };
+  }
+  const parsed = ipv6ToBigInt(address);
+  return parsed === null ? null : { version: 6, bits: 128, value: parsed };
+}
+
+function parseTrustedProxies(raw) {
+  const entries = String(raw || "").split(",").map((value) => value.trim()).filter(Boolean);
+  const parsed = [];
+  let invalid = false;
+  for (const entry of entries) {
+    const [networkRaw, bitsRaw] = entry.split("/");
+    const network = ipToBigInt(networkRaw);
+    if (!network) { invalid = true; continue; }
+    const bits = bitsRaw === undefined ? network.bits : Number(bitsRaw);
+    if (!Number.isInteger(bits) || bits < 0 || bits > network.bits) { invalid = true; continue; }
+    const hostBits = BigInt(network.bits - bits);
+    const mask = bits === 0 ? 0n : ((1n << BigInt(bits)) - 1n) << hostBits;
+    parsed.push({ version: network.version, bits, mask, network: network.value & mask });
+  }
+  return { entries: parsed, invalid };
+}
+
+const TRUSTED_PROXY_CONFIG = parseTrustedProxies(process.env.TRUSTED_PROXIES || "");
 
 function isTrustedProxy(value) {
-  const ip = normalizeAddress(value);
-  return TRUSTED_PROXIES.some((entry) => {
-    const [network, bitsRaw] = entry.split("/");
-    if (bitsRaw === undefined) return normalizeAddress(network) === ip;
-    if (net.isIP(network) !== 4 || net.isIP(ip) !== 4) return false;
-    const bits = Number(bitsRaw);
-    if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
-    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
-    return (ipv4ToInt(network) & mask) === (ipv4ToInt(ip) & mask);
-  });
+  const ip = ipToBigInt(value);
+  if (!ip || TRUSTED_PROXY_CONFIG.invalid) return false;
+  return TRUSTED_PROXY_CONFIG.entries.some((entry) =>
+    entry.version === ip.version && (ip.value & entry.mask) === entry.network
+  );
+}
+
+function resolveClientIp(req) {
+  if (!TRUSTED_PROXY_CONFIG.entries.length || TRUSTED_PROXY_CONFIG.invalid) {
+    return { ip: null, mode: "unknown", reason: "no_trusted_proxy" };
+  }
+  const remote = canonicalAddress(req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "");
+  if (!isTrustedProxy(remote)) {
+    return { ip: null, mode: "unknown", reason: "untrusted_peer" };
+  }
+  const header = req.headers["x-forwarded-for"];
+  if (!header) return { ip: null, mode: "unknown", reason: "missing_xff" };
+  const raw = String(header);
+  if (raw.length > 1024) return { ip: null, mode: "unknown", reason: "xff_too_long" };
+  const parts = raw.split(",").map((value) => value.trim());
+  if (!parts.length || parts.length > 20 || parts.some((part) => !part)) {
+    return { ip: null, mode: "unknown", reason: "xff_malformed" };
+  }
+  const chain = parts.map(canonicalAddress);
+  if (chain.some((value) => !value)) return { ip: null, mode: "unknown", reason: "xff_malformed" };
+  for (let i = chain.length - 1; i >= 0; i -= 1) {
+    if (!isTrustedProxy(chain[i])) return { ip: chain[i], mode: "trusted", reason: "trusted_chain" };
+  }
+  return { ip: null, mode: "unknown", reason: "only_trusted_proxies" };
 }
 
 function requestIp(req) {
-  const remote = normalizeAddress(req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "unknown");
-  if (!TRUSTED_PROXIES.length || !isTrustedProxy(remote)) return remote;
-  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((value) => normalizeAddress(value)).filter(Boolean);
-  for (let i = forwarded.length - 1; i >= 0; i -= 1) {
-    if (!net.isIP(forwarded[i])) return remote;
-    if (!isTrustedProxy(forwarded[i])) return forwarded[i];
-  }
-  return remote;
+  return resolveClientIp(req).ip;
 }
 
 function sameOrigin(req) {
@@ -489,11 +561,15 @@ async function handleApi(req, res, url) {
       const result = await auth.login({
         login: body.login,
         password: body.password,
-        ip: requestIp(req),
+        ip: resolveClientIp(req).ip,
+        ipMode: resolveClientIp(req).mode,
         userAgent: req.headers["user-agent"] || ""
       });
       if (!result.ok) {
-        if (result.status === 429) return sendJson(res, 429, { error: "Слишком много попыток. Попробуйте позже." });
+        if (result.status === 429) return sendJson(res, 429, {
+          error: "Слишком много попыток. Попробуйте позже.",
+          reason: result.reason || "rate_limited"
+        });
         return sendJson(res, 401, { error: "Неверный логин или пароль" });
       }
       setAuthCookies(res, result);
