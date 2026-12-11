@@ -1,0 +1,33 @@
+== secret / oracle exposure ==
+PASS app cannot read HMAC key table
+PASS app cannot read password hashes
+PASS app cannot read sessions
+PASS app cannot call verifier directly
+PASS app cannot call nonce consumer directly
+PASS no DB signing oracle exists
+== signed identity enforcement ==
+PASS legacy p_actor order function is not app-callable
+PASS forged signature rejected
+PASS store substitution rejected
+PASS actor substitution rejected
+PASS valid signed order transition
+PASS history uses signed actor
+PASS same signed request replays operation safely
+PASS same request id different payload conflicts
+== signed refund critical path ==
+PASS signed refund request
+PASS refund stores verified signed actor
+PASS signed refund request replay returns same id
+PASS signed refund approve
+PASS signed refund process
+PASS signed refund succeed
+PASS signed refund payment status
+== reservation + password storage ==
+PASS signed reservation transition
+PASS legacy p_actor refund function is not app-callable
+PASS non-Argon2 password hash rejected
+== expiry / revocation / rotation ==
+PASS expired signed context rejected
+PASS rotated key accepted
+PASS revoked session rejected
+RESULT PASS=27 FAIL=0

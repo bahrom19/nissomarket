@@ -52,3 +52,13 @@ grant `nissomarket_migrator_login`, `nissomarket_migrator` or
 3. Restore the pre-migration backup/PITR if data/schema is unsafe.
 4. Fix with a new migration (forward-fix); never edit the failed file if it was distributed.
 5. Re-run with an advisory lock; verify `schema_migrations`, constraints and smoke tests.
+
+## Signed auth keys
+
+`migrations/20261211171600__signed_auth_context.sql` creates `auth_keys`. It contains HMAC secrets and is owner-only.
+
+- Do not expose `auth_keys` to `nissomarket_app`.
+- Provision the secret through the same secret-management path used by the trusted backend; do not commit it.
+- Sign with the current `key_id`; keep old keys until `valid_until` for rotation.
+- Revoke sessions by setting `sessions.revoked_at`; the verifier checks it.
+- There is deliberately no signing function in PostgreSQL.

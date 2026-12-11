@@ -281,7 +281,7 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 Implemented and tested on disposable PostgreSQL 16.15:
 
-- Production `migrations/` with 17 timestamped migrations (separate from validation fixtures).
+- Production `migrations/` with 19 timestamped migrations (separate from validation fixtures).
 - `scripts/migrate.sh` with advisory lock, checksums, applied verification, per-migration transactions and rerun behavior.
 - Roles `nissomarket_owner`, `nissomarket_migrator`, `nissomarket_app`.
 - Status functions/triggers for orders, payments, refunds, reservations.
@@ -290,7 +290,7 @@ Implemented and tested on disposable PostgreSQL 16.15:
 - Idempotency begin/complete/cleanup functions with 7-day retention.
 
 Evidence: [`POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md`](POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md).
-Remaining: actor-binding architecture (critical blocker), checkout/outbox service, provider worker/reconciliation, inventory expiry, real provider/Stockflow, staging migration credentials.
+Remaining: backend individual-account auth/session issuance and key provisioning (DB HMAC verifier implemented), checkout/outbox service, provider worker/reconciliation, inventory expiry, real provider/Stockflow, staging migration credentials.
 
 ## 11.2 Remediation overlay (after validation FAIL)
 
@@ -298,7 +298,7 @@ The validation report remains FAIL until the remediation phases in [`IMPLEMENTAT
 
 | Overlay | Work | Dependency |
 |---|---|---|
-| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Implemented (17 migrations) |
+| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Implemented (19 migrations) |
 | R2 | App/migration/read-only roles; transition functions/triggers; immutable `order_items` | Implemented (DB) |
 | R3 | Persisted idempotency; real checkout service | Idempotency implemented; checkout service missing |
 | R4 | Refund accounting (requested/approved/processing reserve; succeeded consumes; failed/cancelled release), provider worker, reconciliation | DB accounting implemented; provider/reconciliation missing |
@@ -357,6 +357,6 @@ Only after a successful pilot does the DB checkout become default.
 9. Stockflow authority model: exclusive allocation with local reservations (offline-capable, no global guarantee) or strong synchronous reservations (fail closed).
 10. Privacy retention/anonymization periods and launch criteria/downtime window.
 11. Refund balance reservation at `requested` and approval limits.
-12. Hybrid DB status enforcement and separate app/migration roles; actor binding model is still unresolved.
+12. Hybrid DB status enforcement and separate app/migration roles; DB signed-auth context is implemented, but backend individual-account/session work remains.
 13. Forward-only migration policy and irreversible data backup/PITR.
 14. Immutable order snapshot/correction policy.

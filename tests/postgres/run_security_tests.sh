@@ -37,26 +37,26 @@ expect_error 'owner cannot mutate order snapshot' "UPDATE public.orders SET cust
 expect_error 'owner cannot delete orders' "DELETE FROM public.orders WHERE id='00000000-0000-0000-0000-00000000d001';" 'append-only table: orders'
 
 echo '== status transitions =='
-expect_ok 'valid order transition pending->confirmed' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_order('00000000-0000-0000-0000-00000000d001','confirmed','$ACTOR','ok','s1');"
-expect_error 'invalid order transition confirmed->completed' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_order('00000000-0000-0000-0000-00000000d001','completed','$ACTOR','bad','s2');" 'INVALID_TRANSITION'
-expect_error 'invalid payment transition paid->failed' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_payment('00000000-0000-0000-0000-00000000e001','failed','$ACTOR','bad','s3');" 'INVALID_TRANSITION'
-expect_ok 'valid reservation active->consumed' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_reservation('00000000-0000-0000-0000-00000000f001','consumed','$ACTOR','ok','s4');"
-expect_error 'terminal reservation cannot be released' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_reservation('00000000-0000-0000-0000-00000000f001','released','$ACTOR','bad','s5');" 'INVALID_TRANSITION'
+expect_ok 'valid order transition pending->confirmed' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_order('00000000-0000-0000-0000-00000000d001','confirmed','$ACTOR','ok','s1');"
+expect_error 'invalid order transition confirmed->completed' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_order('00000000-0000-0000-0000-00000000d001','completed','$ACTOR','bad','s2');" 'INVALID_TRANSITION'
+expect_error 'invalid payment transition paid->failed' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_payment('00000000-0000-0000-0000-00000000e001','failed','$ACTOR','bad','s3');" 'INVALID_TRANSITION'
+expect_ok 'valid reservation active->consumed' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_reservation('00000000-0000-0000-0000-00000000f001','consumed','$ACTOR','ok','s4');"
+expect_error 'terminal reservation cannot be released' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_reservation('00000000-0000-0000-0000-00000000f001','released','$ACTOR','bad','s5');" 'INVALID_TRANSITION'
 
 echo '== refund accounting =='
-RID=$("${PSQL[@]}" -Atc "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_request_refund('00000000-0000-0000-0000-00000000e007',50000,'security refund','security-refund-1','$ACTOR','r1');" | tail -1)
+RID=$("${PSQL[@]}" -Atc "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_request_refund('00000000-0000-0000-0000-00000000e007',50000,'security refund','security-refund-1','$ACTOR','r1');" | tail -1)
 query_eq 'requested reserves 50k' "SELECT remaining_minor FROM public.app_refundable_balance('00000000-0000-0000-0000-00000000e007')" '50000'
-expect_error 'requested cannot jump to succeeded' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_refund('$RID','succeeded','$ACTOR','bad','r2');" 'INVALID_TRANSITION'
+expect_error 'requested cannot jump to succeeded' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_refund('$RID','succeeded','$ACTOR','bad','r2');" 'INVALID_TRANSITION'
 expect_error 'owner direct over-refund is blocked' "INSERT INTO public.refunds(store_id,order_id,payment_id,amount_minor,currency,reason,status,idempotency_key) VALUES ('$STORE','00000000-0000-0000-0000-00000000d001','00000000-0000-0000-0000-00000000e007',120000,'KZT','over','requested','over-direct');" 'REFUND_EXCEEDS_PAYMENT'
 
 echo '== release paths =='
-CANCEL_ID=$("${PSQL[@]}" -Atc "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_request_refund('00000000-0000-0000-0000-00000000e001',60000,'cancel','security-cancel','$ACTOR','c1');" | tail -1)
-expect_ok 'cancel requested refund' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_refund('$CANCEL_ID','cancelled','$ACTOR','cancel','c2');"
+CANCEL_ID=$("${PSQL[@]}" -Atc "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_request_refund('00000000-0000-0000-0000-00000000e001',60000,'cancel','security-cancel','$ACTOR','c1');" | tail -1)
+expect_ok 'cancel requested refund' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_refund('$CANCEL_ID','cancelled','$ACTOR','cancel','c2');"
 query_eq 'cancel restores full balance' "SELECT remaining_minor FROM public.app_refundable_balance('00000000-0000-0000-0000-00000000e001')" '100000'
-FAIL_ID=$("${PSQL[@]}" -Atc "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_request_refund('00000000-0000-0000-0000-00000000e003',60000,'fail','security-fail','$ACTOR','f1');" | tail -1)
-expect_ok 'approve failed-path refund' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_refund('$FAIL_ID','approved','$ACTOR','ok','f2');"
-expect_ok 'process failed-path refund' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_refund('$FAIL_ID','processing','$ACTOR','ok','f3');"
-expect_ok 'fail processing refund' "SET SESSION AUTHORIZATION nissomarket_app; SELECT app_transition_refund('$FAIL_ID','failed','$ACTOR','provider failed','f4');"
+FAIL_ID=$("${PSQL[@]}" -Atc "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_request_refund('00000000-0000-0000-0000-00000000e003',60000,'fail','security-fail','$ACTOR','f1');" | tail -1)
+expect_ok 'approve failed-path refund' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_refund('$FAIL_ID','approved','$ACTOR','ok','f2');"
+expect_ok 'process failed-path refund' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_refund('$FAIL_ID','processing','$ACTOR','ok','f3');"
+expect_ok 'fail processing refund' "SET SESSION AUTHORIZATION nissomarket_owner; SELECT app_transition_refund('$FAIL_ID','failed','$ACTOR','provider failed','f4');"
 query_eq 'failed refund releases balance' "SELECT remaining_minor FROM public.app_refundable_balance('00000000-0000-0000-0000-00000000e003')" '100000'
 
 echo '== idempotency =='

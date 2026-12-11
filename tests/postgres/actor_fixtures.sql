@@ -1,5 +1,5 @@
 INSERT INTO users (id, email, full_name, password_hash, status, is_super_admin)
-VALUES ('00000000-0000-0000-0000-00000000a002', 'regular@example.invalid', 'Regular Staff', repeat('x',60), 'active', false)
+VALUES ('00000000-0000-0000-0000-00000000a002', 'regular@example.invalid', 'Regular Staff', '$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'active', false)
 ON CONFLICT (id) DO NOTHING;
 
 INSERT INTO orders (id, store_id, order_number, customer_id, status, payment_status,

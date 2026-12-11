@@ -1,6 +1,6 @@
 # NISSOMARKET — POSTGRESQL SECURITY HARDENING REPORT
 
-Status: **security hardening executed on disposable PostgreSQL 16.15**. The migration-role model was fixed; actor binding remains a **critical blocker**. No staging or production claim is made.
+Status: **security hardening executed on disposable PostgreSQL 16.15**. The migration-role model was fixed; actor binding was a **critical blocker** at that stage. It is now addressed at the DB layer by `SIGNED-AUTH-CONTEXT-IMPLEMENTATION-REPORT.md`; backend account/session work remains. No staging or production claim is made.
 
 ## 1. Scope
 

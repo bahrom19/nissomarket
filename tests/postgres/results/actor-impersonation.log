@@ -1,20 +1,12 @@
-== role isolation ==
+== legacy p_actor entry points are closed ==
 PASS app cannot SET ROLE owner
 PASS app cannot SET ROLE migrator
-PASS app is not owner member
-PASS app is not migrator member
 PASS app cannot call transition context directly
 PASS app cannot insert audit rows directly
-== actor impersonation ==
-PASS regular actor without permission is rejected
-FAIL app cannot transition order as superadmin: impersonation succeeded
-----------------------
- confirmed
-(1 row)
-FAIL app cannot request refund as superadmin: impersonation succeeded
---------------------------------------
- 68998bfc-3354-42fd-a050-66ab3dcbc67c
-(1 row)
-FAIL no audit rows attributed to forged superadmin expected=0 got=1
-FAIL no refund rows attributed to forged request key expected=0 got=1
-RESULT PASS=7 FAIL=4
+PASS app cannot use legacy order transition with superadmin UUID
+PASS app cannot use legacy refund request with superadmin UUID
+PASS app cannot use legacy refund transition
+PASS app cannot read auth keys
+PASS no audit row for legacy forged request
+PASS no refund row for legacy forged request
+RESULT PASS=10 FAIL=0

@@ -21,11 +21,11 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 
 ## 3. Unresolved findings / blockers
 
-1. **Actor binding is an unresolved critical blocker.** App functions still accept `p_actor` from the caller; an app-role session can pass a superadmin UUID and have the transition/refund accepted. The direct context setter was revoked, but that does not prove identity. See `POSTGRESQL-SECURITY-HARDENING-REPORT.md`.
+1. **Actor binding DB layer is implemented, but end-to-end identity is not complete.** Signed Auth Context (HMAC) now verifies actor/store/session/signature/expiry and binds audit/refund records to the verified actor. The app cannot read the key or call a signing oracle. Backend individual-password authentication, rate limiting, session issuance/logout API and key provisioning/rotation automation remain blocked; see `SIGNED-AUTH-CONTEXT-IMPLEMENTATION-REPORT.md`.
 2. **No application service implementation.** Checkout/order creation, provider worker, reconciliation and outbox are not implemented. Refund/status/idempotency DB functions exist, but no service invokes them end-to-end.
 3. **No real provider or Stockflow.** Provider timeout/retry/webhook/reconciliation and Stockflow mock/contract tests are not executed.
 4. **No inventory expiry/cancellation/return orchestration.**
-5. **No staging/production migration run.** The 17 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
+5. **No staging/production migration run.** The 19 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
 6. **Migration login credential provisioning and real role separation in staging are not tested.**
 7. **Railway volume/backup remains unverified.**
 8. **Owner/legal approvals outstanding** (see §4).
@@ -46,7 +46,7 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 | 8 | Stockflow mock-only boundary; integration remains disabled | No real contract; allocation/offline policy. |
 | 9 | Privacy retention/anonymization periods | Legal/regulatory review. |
 | 10 | Staging target, migration window and cutover plan | Operational scheduling and risk acceptance. |
-| 11 | **Actor binding model (critical)** | Choose per-staff DB identity, signed auth context or trusted backend session; current `p_actor` is impersonation-prone and blocks staging. |
+| 11 | **Actor binding end-to-end** | HMAC DB verifier is implemented; owner must still approve backend Argon2id login, session issuance/revocation and secret/key provisioning before staging. |
 
 ## 5. Required implementation phases
 

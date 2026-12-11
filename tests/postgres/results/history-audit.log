@@ -1,7 +1,17 @@
       kind       | count
 -----------------+-------
- order_history   |     2
- payment_history |     1
- refund_history  |    14
- audit           |    18
+ order_history   |     1
+ payment_history |     2
+ refund_history  |     4
+ audit           |     8
 (4 rows)
+
+ auth_ops
+----------
+        7
+(1 row)
+
+ nonces
+--------
+      7
+(1 row)

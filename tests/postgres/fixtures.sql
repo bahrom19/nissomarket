@@ -1,5 +1,5 @@
 INSERT INTO users (id, email, full_name, password_hash, status, is_super_admin)
-VALUES ('00000000-0000-0000-0000-00000000a001', 'app@example.invalid', 'App Actor', repeat('x',60), 'active', true);
+VALUES ('00000000-0000-0000-0000-00000000a001', 'app@example.invalid', 'App Actor', '$argon2id$v=19$m=65536,t=3,p=4$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'active', true);
 
 INSERT INTO customers (id, phone, full_name, locale)
 VALUES ('00000000-0000-0000-0000-00000000b001', '+77000000001', 'Test Customer', 'ru');

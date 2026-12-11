@@ -15,13 +15,12 @@ SET
 (1 row)
 
 RESET
-       status       
+       status
 --------------------
  partially_refunded
 (1 row)
 
- count 
+ count
 -------
      1
 (1 row)
-
