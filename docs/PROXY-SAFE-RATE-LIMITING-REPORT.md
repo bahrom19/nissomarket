@@ -4,7 +4,7 @@ Status: **READY FOR STAGING REVALIDATION**. Not a production deployment claim.
 
 Branch: `feature/proxy-safe-rate-limiting`
 Base: `4d7c12b320db2e9f80dbe2019135fa6d87feaa79`
-Commit: `<to-be-filled-after-commit>`
+Commit: `035b936` (this report is a follow-up documentation commit)
 
 ## 1. Original problem
 
