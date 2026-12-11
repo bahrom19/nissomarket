@@ -1,6 +1,6 @@
 # NISSOMARKET — SIGNED AUTH CONTEXT (HMAC) IMPLEMENTATION REPORT
 
-Status: **DB-layer signed auth implemented and tested; overall task NOT READY** because individual-password backend authentication, rate limiting, session issuance/logout API and key provisioning automation are not implemented.
+Status: **DB-layer signed auth implemented and tested; backend individual auth is now implemented in `BACKEND-INDIVIDUAL-AUTH-IMPLEMENTATION-REPORT.md`.** This report remains the DB-layer record; staging readiness is still not claimed.
 
 Branch: `feature/postgresql-signed-auth-context`
 Implementation commit: `a2790d1` (this report is a follow-up documentation commit)
@@ -101,7 +101,7 @@ New migrations:
 - `migrations/20261211171600__signed_auth_context.sql` — `auth_keys`, `auth_nonces`, `auth_operations`, verifier, nonce consumer, signed wrappers, revokes.
 - `migrations/20261211171700__argon2id_password_check.sql` — Argon2id prefix check (`NOT VALID` for legacy rows).
 
-Total production migrations: **19**.
+Total production migrations: **22**.
 
 Changed/added:
 
@@ -126,7 +126,7 @@ Disposable PostgreSQL 16.15, local only. No production/Railway connection.
 | Existing status/refund/idempotency/immutability tests (owner-level DB logic; legacy app p_actor entry revoked) | 31 | 0 | 0 |
 | Existing refund concurrency tests | 3 | 0 | 0 |
 | Legacy p_actor impersonation closure | 10 | 0 | 0 |
-| Migration/role tests (clean 19, rerun, checksum, failed, unknown, concurrent, crash, unauthorized login, role attrs) | 9 | 0 | 0 |
+| Migration/role tests (clean 22, rerun, checksum, failed, unknown, concurrent, crash, unauthorized login, role attrs) | 9 | 0 | 0 |
 | Blocked end-to-end items (not executed) | 0 | 0 | 6 |
 | **Total** | **80** | **0** | **6** |
 

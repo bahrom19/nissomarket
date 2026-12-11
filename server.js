@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
+const authModule = require("./auth");
 
 const ROOT = __dirname;
 const STORAGE_DIR = process.env.STORAGE_DIR ? path.resolve(process.env.STORAGE_DIR) : "";
@@ -15,9 +16,8 @@ let UPLOAD_DIR = process.env.UPLOAD_DIR
 let PRODUCTS_FILE = path.join(DATA_DIR, "products.json");
 const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || "0.0.0.0";
-// Пароль админки. Задайте свой через переменную ADMIN_PASSWORD или замените значение ниже.
-const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD || "nissomarket";
-const SESSION_TTL = 1000 * 60 * 60 * 12;
+const auth = authModule.authServiceFromEnv();
+const SESSION_TTL = 1000 * 60 * 60 * 8;
 const MAX_BODY = 12 * 1024 * 1024;
 const MAX_UPLOAD = 8 * 1024 * 1024;
 
@@ -65,8 +65,6 @@ function migrateCategories(products) {
   });
   return changed;
 }
-const sessions = new Map();
-const loginAttempts = new Map();
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -218,53 +216,82 @@ function parseCookies(req) {
   return result;
 }
 
-function sessionToken(req) {
-  return parseCookies(req).nissomarket_admin || "";
+function requestIp(req) {
+  return req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "unknown";
 }
 
-function isAuthenticated(req) {
-  const token = sessionToken(req);
-  if (!token) return false;
-  const session = sessions.get(token);
-  if (!session) return false;
-  if (session.expires < Date.now()) {
-    sessions.delete(token);
-    return false;
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  let expected = process.env.PUBLIC_ORIGIN;
+  if (!expected) {
+    const host = req.headers.host;
+    if (!host) return false;
+    expected = "http://" + host;
+    if (origin && origin.startsWith("https://")) expected = "https://" + host;
   }
-  return true;
+  return origin === expected;
 }
 
-function requireAdmin(req, res) {
-  if (isAuthenticated(req)) return true;
-  sendJson(res, 401, { error: "Нужно войти в админ-панель" });
-  return false;
+function setAuthCookies(res, result) {
+  res.setHeader("Set-Cookie", [
+    authModule.cookie(authModule.SESSION_COOKIE, result.token, {
+      httpOnly: true,
+      sameSite: "Lax",
+      maxAge: authModule.SESSION_TTL_SECONDS
+    }),
+    authModule.cookie(authModule.CSRF_COOKIE, result.csrf, {
+      httpOnly: false,
+      sameSite: "Strict",
+      maxAge: authModule.SESSION_TTL_SECONDS
+    })
+  ]);
 }
 
-function safeEqual(left, right) {
-  const a = Buffer.from(String(left));
-  const b = Buffer.from(String(right));
-  if (a.length !== b.length) return false;
-  return crypto.timingSafeEqual(a, b);
+function clearAuthCookies(res) {
+  res.setHeader("Set-Cookie", [
+    authModule.clearCookie(authModule.SESSION_COOKIE),
+    authModule.clearCookie(authModule.CSRF_COOKIE)
+  ]);
 }
 
-function cookieIsSecure(req) {
-  return req.headers["x-forwarded-proto"] === "https" || Boolean(req.socket.encrypted);
+async function requireAdmin(req, res, { csrf = true, superAdmin = false } = {}) {
+  if (!auth.ready) {
+    sendJson(res, 503, { error: "Авторизация не настроена" });
+    return null;
+  }
+  let session;
+  try {
+    session = await auth.getSession(req);
+  } catch (error) {
+    console.error("Ошибка проверки сессии:", error.message);
+    sendJson(res, 503, { error: "Сервис авторизации недоступен" });
+    return null;
+  }
+  if (!session) {
+    sendJson(res, 401, { error: "Нужно войти в админ-панель" });
+    return null;
+  }
+  if (csrf && !auth.verifyCsrf(session, req)) {
+    sendJson(res, 403, { error: "CSRF-токен недействителен" });
+    return null;
+  }
+  if (superAdmin && !session.user.is_super_admin) {
+    sendJson(res, 403, { error: "Недостаточно прав" });
+    return null;
+  }
+  return session;
 }
 
-function setSessionCookie(req, res, token) {
-  const parts = [
-    "nissomarket_admin=" + token,
-    "HttpOnly",
-    "Path=/",
-    "SameSite=Lax",
-    "Max-Age=" + Math.floor(SESSION_TTL / 1000)
-  ];
-  if (cookieIsSecure(req)) parts.push("Secure");
-  res.setHeader("Set-Cookie", parts.join("; "));
-}
-
-function clearSessionCookie(res) {
-  res.setHeader("Set-Cookie", "nissomarket_admin=; HttpOnly; Path=/; SameSite=Lax; Max-Age=0");
+function authMeResponse(session, csrfToken) {
+  return {
+    authenticated: true,
+    user: session.user,
+    storeId: session.storeId,
+    roles: session.roles,
+    expiresAt: session.expiresAt,
+    csrfToken: csrfToken || null
+  };
 }
 
 function text(value, max = 500) {
@@ -394,56 +421,167 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { products: readProducts() });
   }
 
-  if (pathname === "/api/admin/login" && method === "POST") {
-    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
-      return sendJson(res, 403, { error: "Запрос отклонён" });
-    }
-    const ip = req.socket.remoteAddress || "local";
-    const now = Date.now();
-    const attempts = loginAttempts.get(ip);
-    if (attempts && attempts.reset > now && attempts.count >= 6) {
-      return sendJson(res, 429, { error: "Слишком много попыток. Попробуйте через 10 минут." });
-    }
-
+  if ((pathname === "/api/auth/login" || pathname === "/api/admin/login") && method === "POST") {
+    if (!sameOrigin(req)) return sendJson(res, 403, { error: "Запрос отклонён" });
     let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (typeof body.login !== "string" || typeof body.password !== "string") {
+      return sendJson(res, 400, { error: "Укажите логин и пароль" });
+    }
     try {
-      body = await readJson(req);
+      const result = await auth.login({
+        login: body.login,
+        password: body.password,
+        ip: requestIp(req),
+        userAgent: req.headers["user-agent"] || ""
+      });
+      if (!result.ok) {
+        if (result.status === 429) return sendJson(res, 429, { error: "Слишком много попыток. Попробуйте позже." });
+        return sendJson(res, 401, { error: "Неверный логин или пароль" });
+      }
+      setAuthCookies(res, result);
+      return sendJson(res, 200, {
+        ok: true,
+        user: result.user,
+        storeId: result.storeId,
+        csrfToken: result.csrf,
+        expiresAt: result.expiresAt
+      });
     } catch (error) {
-      return sendJson(res, error.status || 400, { error: error.message });
+      if (error.status === 503) return sendJson(res, 503, { error: "Авторизация не настроена" });
+      console.error("Ошибка входа:", error.message);
+      return sendJson(res, 500, { error: "Не удалось выполнить вход" });
     }
-
-    if (typeof body.password === "string" && safeEqual(body.password, ADMIN_PASSWORD)) {
-      loginAttempts.delete(ip);
-      const token = crypto.randomBytes(32).toString("hex");
-      sessions.set(token, { expires: Date.now() + SESSION_TTL });
-      setSessionCookie(req, res, token);
-      return sendJson(res, 200, { ok: true });
-    }
-
-    const next = attempts && attempts.reset > now ? attempts : { count: 0, reset: now + 10 * 60 * 1000 };
-    next.count += 1;
-    loginAttempts.set(ip, next);
-    return sendJson(res, 401, { error: "Неверный пароль" });
   }
 
-  if (pathname === "/api/admin/logout" && method === "POST") {
-    const token = sessionToken(req);
-    if (token) sessions.delete(token);
-    clearSessionCookie(res);
+  if ((pathname === "/api/auth/logout" || pathname === "/api/admin/logout") && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session && res.writableEnded) return;
+    if (session) await auth.logout(session.tokenCookie);
+    clearAuthCookies(res);
     return sendJson(res, 200, { ok: true });
   }
 
-  if (pathname === "/api/admin/session" && method === "GET") {
-    return sendJson(res, 200, { authenticated: isAuthenticated(req) });
+  if ((pathname === "/api/auth/me" || pathname === "/api/admin/session") && method === "GET") {
+    if (!auth.ready) return sendJson(res, 503, { authenticated: false, error: "Авторизация не настроена" });
+    const session = await auth.getSession(req);
+    if (!session) return sendJson(res, 401, { authenticated: false });
+    const cookies = authModule.parseCookies(req);
+    return sendJson(res, 200, authMeResponse(session, cookies[authModule.CSRF_COOKIE] || null));
+  }
+
+  if (pathname === "/api/auth/password" && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (typeof body.currentPassword !== "string" || typeof body.newPassword !== "string" || body.newPassword.length < 12) {
+      return sendJson(res, 400, { error: "Новый пароль должен содержать минимум 12 символов" });
+    }
+    try {
+      const changed = await auth.changePassword(session, body.currentPassword, body.newPassword);
+      if (!changed) return sendJson(res, 401, { error: "Неверный текущий пароль" });
+      return sendJson(res, 200, { ok: true });
+    } catch (error) {
+      console.error("Ошибка смены пароля:", error.message);
+      return sendJson(res, 500, { error: "Не удалось сменить пароль" });
+    }
+  }
+
+  if (pathname === "/api/auth/sessions" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    const rows = process.env.AUTH_SESSION_LIST === "0" ? [] : await auth.query(
+      "SELECT id, created_at, last_seen_at, expires_at, revoked_at, ip, user_agent FROM public.sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50",
+      [session.actorId]
+    );
+    return sendJson(res, 200, { sessions: rows.rows });
+  }
+
+  const revokeMatch = pathname.match(/^\/api\/auth\/sessions\/([0-9a-f-]+)\/revoke$/);
+  if (revokeMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    const revoked = await auth.revokeSession(revokeMatch[1], session.actorId, session.user.is_super_admin);
+    if (!revoked) return sendJson(res, 404, { error: "Сессия не найдена" });
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (pathname === "/api/auth/users" && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true, superAdmin: true });
+    if (!session) return;
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (typeof body.email !== "string" || typeof body.fullName !== "string" || typeof body.password !== "string" || body.password.length < 12 || typeof body.storeId !== "string" || typeof body.roleCode !== "string") {
+      return sendJson(res, 400, { error: "Заполните email, имя, пароль (12+), магазин и роль" });
+    }
+    try {
+      const id = await auth.createUser({ ...body, actorId: session.actorId, ip: requestIp(req), userAgent: req.headers["user-agent"] || "" });
+      return sendJson(res, 201, { ok: true, id });
+    } catch (error) {
+      if (error.code === "23505") return sendJson(res, 409, { error: "Пользователь с таким email уже существует" });
+      console.error("Ошибка создания сотрудника:", error.message);
+      return sendJson(res, 500, { error: "Не удалось создать сотрудника" });
+    }
+  }
+
+  const statusMatch = pathname.match(/^\/api\/auth\/users\/([0-9a-f-]+)\/status$/);
+  if (statusMatch && method === "PATCH") {
+    const session = await requireAdmin(req, res, { csrf: true, superAdmin: true });
+    if (!session) return;
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (!["active", "suspended"].includes(body.status)) return sendJson(res, 400, { error: "Некорректный статус" });
+    if (statusMatch[1] === session.actorId && body.status !== "active") return sendJson(res, 400, { error: "Нельзя отключить собственную учётную запись" });
+    try {
+      await auth.setUserStatus(statusMatch[1], body.status, session.actorId, requestIp(req), req.headers["user-agent"] || "");
+      return sendJson(res, 200, { ok: true });
+    } catch (error) {
+      console.error("Ошибка изменения статуса:", error.message);
+      return sendJson(res, 500, { error: "Не удалось изменить статус" });
+    }
+  }
+
+  const resetMatch = pathname.match(/^\/api\/auth\/users\/([0-9a-f-]+)\/password$/);
+  if (resetMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true, superAdmin: true });
+    if (!session) return;
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (typeof body.password !== "string" || body.password.length < 12) return sendJson(res, 400, { error: "Пароль должен содержать минимум 12 символов" });
+    try {
+      await auth.resetUserPassword(resetMatch[1], body.password, session.actorId, requestIp(req), req.headers["user-agent"] || "");
+      return sendJson(res, 200, { ok: true });
+    } catch (error) {
+      console.error("Ошибка сброса пароля:", error.message);
+      return sendJson(res, 500, { error: "Не удалось сбросить пароль" });
+    }
+  }
+
+  const orderStatusMatch = pathname.match(/^\/api\/admin\/orders\/([0-9a-f-]+)\/status$/);
+  if (orderStatusMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (typeof body.status !== "string") return sendJson(res, 400, { error: "Укажите статус" });
+    try {
+      const result = await auth.signedOrderStatus(session, orderStatusMatch[1], body.status, text(body.reason, 500));
+      return sendJson(res, 200, { ok: true, status: result.rows[0].result });
+    } catch (error) {
+      const code = error.code || "AUTH_OPERATION_FAILED";
+      const status = /FORBIDDEN|INVALID_TRANSITION|AUTH_/.test(error.message) ? 403 : 400;
+      return sendJson(res, status, { error: code });
+    }
   }
 
   if (pathname === "/api/admin/products" && method === "GET") {
-    if (!requireAdmin(req, res)) return;
+    if (!(await requireAdmin(req, res, { csrf: false }))) return;
     return sendJson(res, 200, { products: readProducts() });
   }
 
   if (pathname === "/api/admin/products" && method === "POST") {
-    if (!requireAdmin(req, res)) return;
+    if (!(await requireAdmin(req, res, { csrf: true }))) return;
     if (req.headers["x-requested-with"] !== "nissomarket-admin") {
       return sendJson(res, 403, { error: "Запрос отклонён" });
     }
@@ -461,7 +599,7 @@ async function handleApi(req, res, url) {
 
   const productMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)$/);
   if (productMatch && (method === "PUT" || method === "DELETE")) {
-    if (!requireAdmin(req, res)) return;
+    if (!(await requireAdmin(req, res, { csrf: true }))) return;
     if (req.headers["x-requested-with"] !== "nissomarket-admin") {
       return sendJson(res, 403, { error: "Запрос отклонён" });
     }
@@ -488,7 +626,7 @@ async function handleApi(req, res, url) {
   }
 
   if (pathname === "/api/admin/upload" && method === "POST") {
-    if (!requireAdmin(req, res)) return;
+    if (!(await requireAdmin(req, res, { csrf: true }))) return;
     if (req.headers["x-requested-with"] !== "nissomarket-admin") {
       return sendJson(res, 403, { error: "Запрос отклонён" });
     }
@@ -597,22 +735,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-setInterval(() => {
-  const now = Date.now();
-  for (const [token, session] of sessions) {
-    if (session.expires < now) sessions.delete(token);
-  }
-  for (const [ip, attempt] of loginAttempts) {
-    if (attempt.reset < now) loginAttempts.delete(ip);
-  }
-}, 60 * 60 * 1000).unref();
-
 server.on("error", (error) => {
   console.error("Ошибка HTTP-сервера:", error);
 });
 
 process.on("SIGTERM", () => {
   console.warn("Получен SIGTERM: Railway останавливает контейнер.");
+  auth.close().catch(() => {});
 });
 
 console.log("Запуск Nissomarket:", {
@@ -624,11 +753,14 @@ console.log("Запуск Nissomarket:", {
   uploads: UPLOAD_DIR
 });
 
-server.listen(PORT, HOST, () => {
-  readProducts();
-  console.log(`Nissomarket: http://127.0.0.1:${PORT}`);
-  console.log(`Админ-панель: http://127.0.0.1:${PORT}/admin.html`);
-  if (ADMIN_PASSWORD === "nissomarket") {
-    console.warn("ВНИМАНИЕ: используется пароль админки по умолчанию. Задайте ADMIN_PASSWORD.");
-  }
+auth.init().then(() => {
+  server.listen(PORT, HOST, () => {
+    readProducts();
+    console.log(`Nissomarket: http://127.0.0.1:${PORT}`);
+    console.log(`Админ-панель: http://127.0.0.1:${PORT}/admin.html`);
+    console.log(`Индивидуальная авторизация: ${auth.ready ? "включена" : "не настроена"}`);
+  });
+}).catch((error) => {
+  console.error("Не удалось инициализировать auth service:", error.message);
+  process.exitCode = 1;
 });

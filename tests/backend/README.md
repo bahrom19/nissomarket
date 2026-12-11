@@ -1,0 +1,21 @@
+# Backend authentication tests
+
+These tests exercise the real local Node server against the disposable PostgreSQL auth database.
+
+Preconditions:
+
+- migrations 1–22 applied;
+- `nissomarket_auth_login` credentials and `AUTH_HMAC_*` provisioned in the server environment;
+- a Super Admin bootstrapped locally;
+- a local test product/order fixture loaded for the signed-operation test.
+
+Run the server with `AUTH_DB_*`, `AUTH_HMAC_KEY_ID`, `AUTH_HMAC_SECRET`, `PUBLIC_ORIGIN`, `COOKIE_SECURE`, then:
+
+```bash
+TEST_ADMIN_LOGIN=... TEST_ADMIN_PASSWORD=... AUTH_BASE=http://127.0.0.1:4174 \
+  node tests/backend/auth-integration.test.js
+```
+
+`session-auth.test.js` additionally uses `AUTH_DB_*` to expire a session and test a corrupt hash. `multi-instance.test.js` starts against two server instances. `store-isolation.test.js` expects a second test store in the DB.
+
+No production passwords/secrets are used or stored here.

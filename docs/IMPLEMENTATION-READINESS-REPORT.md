@@ -21,11 +21,11 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 
 ## 3. Unresolved findings / blockers
 
-1. **Actor binding DB layer is implemented, but end-to-end identity is not complete.** Signed Auth Context (HMAC) now verifies actor/store/session/signature/expiry and binds audit/refund records to the verified actor. The app cannot read the key or call a signing oracle. Backend individual-password authentication, rate limiting, session issuance/logout API and key provisioning/rotation automation remain blocked; see `SIGNED-AUTH-CONTEXT-IMPLEMENTATION-REPORT.md`.
+1. **Individual backend auth and DB actor binding are implemented for local integration.** HMAC Signed Auth Context, Argon2id login, DB-backed sessions, multi-instance rate limits, CSRF, worker-compatible auth role and Super Admin bootstrap are tested. Remaining blockers are staging secret separation, browser E2E, proxy/IP policy, explicit account-unlock/recovery, key provisioning automation and backup/restore; see `BACKEND-INDIVIDUAL-AUTH-IMPLEMENTATION-REPORT.md`.
 2. **No application service implementation.** Checkout/order creation, provider worker, reconciliation and outbox are not implemented. Refund/status/idempotency DB functions exist, but no service invokes them end-to-end.
 3. **No real provider or Stockflow.** Provider timeout/retry/webhook/reconciliation and Stockflow mock/contract tests are not executed.
 4. **No inventory expiry/cancellation/return orchestration.**
-5. **No staging/production migration run.** The 19 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
+5. **No staging/production migration run.** The 22 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
 6. **Migration login credential provisioning and real role separation in staging are not tested.**
 7. **Railway volume/backup remains unverified.**
 8. **Owner/legal approvals outstanding** (see §4).

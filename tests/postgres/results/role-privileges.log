@@ -1,0 +1,4 @@
+ app_users | app_sessions | app_keys | auth_users | auth_keys
+-----------+--------------+----------+------------+-----------
+ f         | f            | f        | t          | f
+(1 row)

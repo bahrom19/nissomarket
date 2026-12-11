@@ -17,25 +17,42 @@ npm start
 
 - Магазин: `http://127.0.0.1:4173`
 - Админ-панель: `http://127.0.0.1:4173/admin.html`
-- Пароль по умолчанию: `nissomarket`
+- Вход: индивидуальный email/телефон и пароль сотрудника.
+- Универсального пароля и fallback-значения больше нет.
 
 Остановить сервер — `Ctrl + C`.
 
-### Сразу смените пароль
+### Настройка авторизации
 
-Пароль задаётся переменной окружения `ADMIN_PASSWORD`:
+Нужны PostgreSQL с применёнными миграциями, отдельная роль `nissomarket_auth_login` и HMAC-ключ из secret manager. Переменные:
 
-```bash
-ADMIN_PASSWORD='ваш-надёжный-пароль' npm start
+```text
+AUTH_DB_HOST=...
+AUTH_DB_PORT=5432
+AUTH_DB_NAME=...
+AUTH_DB_USER=nissomarket_auth_login
+AUTH_DB_PASSWORD=...
+AUTH_DB_ROLE=nissomarket_auth
+AUTH_HMAC_KEY_ID=...
+AUTH_HMAC_SECRET=...
+COOKIE_SECURE=1
+PUBLIC_ORIGIN=https://ваш-домен
 ```
 
-Если ничего не задать, используется `nissomarket` — это только для локального запуска.
+Секреты не коммитятся и не выводятся в логи. Первый Super Admin создаётся только вручную:
+
+```bash
+BOOTSTRAP_ADMIN_EMAIL=... BOOTSTRAP_ADMIN_NAME=... BOOTSTRAP_ADMIN_PASSWORD=... \
+BOOTSTRAP_ADMIN_STORE_ID=... node scripts/bootstrap-superadmin.js
+```
+
+Повторный bootstrap запрещён. Пароль задаёт владелец; реальные данные владельца в репозиторий не добавляются.
 
 ---
 
 ## 2. Админ-панель
 
-Откройте `/admin.html`, войдите по паролю.
+Откройте `/admin.html`, войдите под индивидуальной учётной записью сотрудника.
 
 Что можно делать:
 
@@ -253,7 +270,16 @@ git push -u origin main
 В сервисе откройте **Variables** и добавьте:
 
 ```text
-ADMIN_PASSWORD=ваш-надёжный-пароль
+AUTH_DB_HOST=...
+AUTH_DB_PORT=5432
+AUTH_DB_NAME=...
+AUTH_DB_USER=nissomarket_auth_login
+AUTH_DB_PASSWORD=...
+AUTH_DB_ROLE=nissomarket_auth
+AUTH_HMAC_KEY_ID=...
+AUTH_HMAC_SECRET=...
+COOKIE_SECURE=1
+PUBLIC_ORIGIN=https://ваш-домен
 STORAGE_DIR=/app/storage
 RAILWAY_RUN_UID=0
 ```
@@ -277,7 +303,7 @@ RAILWAY_RUN_UID=0
 1. **Settings → Networking → Generate Domain**.
 2. Откройте выданный домен.
 3. Админка: `https://ваш-домен.up.railway.app/admin.html`.
-4. Войдите с паролем из `ADMIN_PASSWORD`.
+4. Войдите под индивидуальной учётной записью сотрудника.
 
 #### 6. Проверьте сохранность
 
@@ -300,7 +326,7 @@ railway up
 
 ### Другие Node.js-хостинги
 
-Подойдут Render, VPS, Hostinger и похожие. Команда запуска — `npm start`, переменная `ADMIN_PASSWORD`, постоянный диск для `data/` и `assets/uploads/`.
+Подойдут Render, VPS, Hostinger и похожие. Команда запуска — `npm start`; нужны PostgreSQL, auth-роль, HMAC-секрет, постоянный диск для `data/` и `assets/uploads/`.
 
 ### Вариант Б — статический хостинг (без админки)
 
@@ -356,7 +382,7 @@ My store/
 Убедитесь, что сервер запущен через `npm start`, а сайт открыт по `http://127.0.0.1:4173/admin.html`, а не как файл.
 
 **Забыл пароль.**
-Задайте новый через `ADMIN_PASSWORD` и перезапустите сервер. Пароль хранится не в файле, а в переменной окружения.
+Пароль сбрасывает Super Admin через административный endpoint; при потере доступа Super Admin нужен отдельный контролируемый recovery-процесс владельца. Универсального пароля больше нет.
 
 **Товары пропали после перезапуска хостинга.**
 Нужен постоянный диск для `data/` и `assets/uploads/`. На некоторых бесплатных тарифах диск не сохраняется.

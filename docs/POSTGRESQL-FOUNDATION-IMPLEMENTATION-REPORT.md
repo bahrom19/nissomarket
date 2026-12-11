@@ -6,7 +6,7 @@ Status: **Phase 1/2 database foundation implemented and tested on disposable Pos
 
 | Component | Status |
 |---|---|
-| Production migration directory | `migrations/` with 19 timestamped migrations |
+| Production migration directory | `migrations/` with 22 timestamped migrations |
 | Migration runner | `scripts/migrate.sh` |
 | Migration metadata | `schema_migrations` with version/name/checksum/applied_by |
 | Advisory lock | `pg_advisory_lock(hashtext('nissomarket:migrations'))` |
@@ -46,6 +46,9 @@ Created:
 - `migrations/20261211171500__least_privilege_app.sql`
 - `migrations/20261211171600__signed_auth_context.sql`
 - `migrations/20261211171700__argon2id_password_check.sql`
+- `migrations/20261211171800__auth_service.sql`
+- `migrations/20261211171900__auth_sequence_grants.sql`
+- `migrations/20261211171910__allow_auth_service_caller.sql`
 - `scripts/migrate.sh`
 - `tests/postgres/fixtures.sql`
 - `tests/postgres/concurrency_fixtures.sql`
@@ -60,7 +63,7 @@ Updated documentation:
 
 ## 3. Migrations applied
 
-All 19 migrations applied successfully on a disposable PostgreSQL 16.15 database (`nissomarket_foundation`, Docker `postgres:16-alpine`). `schema_migrations` records all 19 production versions. The disposable test DB additionally contains two test-only migration rows from concurrency/crash tests.
+All 22 migrations applied successfully on a disposable PostgreSQL 16.15 database (`nissomarket_foundation`, Docker `postgres:16-alpine`). `schema_migrations` records all 22 production versions. The disposable test DB additionally contains two test-only migration rows from concurrency/crash tests.
 
 Production migration names are timestamped and distinct from `validation/postgres/migrations/`. The validation fixtures remain test-only.
 
@@ -71,6 +74,8 @@ Production migration names are timestamped and distinct from `validation/postgre
 | `nissomarket_owner` | no | Owns schema/tables/functions; migration target |
 | `nissomarket_migrator` | no | Functional migration role; may `SET ROLE` owner |
 | `nissomarket_migrator_login` | yes | Separate login identity; member of `nissomarket_migrator`; provisioning credential external |
+| `nissomarket_auth` | no | Auth-service functional role: users/sessions only; no auth_keys |
+| `nissomarket_auth_login` | yes | Backend auth-service login; member of `nissomarket_auth` |
 | `nissomarket_app` | no | Application role: SELECT and function EXECUTE; no direct operational INSERT/UPDATE/DELETE |
 
 Privilege checks:
@@ -126,7 +131,7 @@ Environment: PostgreSQL 16.15, UTF8, disposable Docker database, independent psq
 
 Key verified results:
 
-- Clean install: 19/19 migrations; clean DB bootstrap + login-role runner verified.
+- Clean install: 22/22 migrations; clean DB bootstrap + login-role runner verified.
 - Rerun: no duplicate application.
 - Tampered checksum: `MIGRATION_CHECKSUM_MISMATCH`; no migration applied.
 - Failed migration: transaction rolled back; no probe table; no metadata row.
@@ -160,7 +165,7 @@ Key verified results:
 
 ## 8. Risks remaining
 
-- `nissomarket_app` can set transition context itself; a compromised app credential could choose an actor. Production should bind actor to an authenticated session at the service layer.
+- The app role cannot set transition context or read HMAC keys; actor binding is enforced through backend signed contexts. Staging/browser E2E and key provisioning remain pending.
 - The app role has broad SELECT; fine for a single service but needs review for least privilege.
 - Refund provider timeout/reconciliation is the largest financial risk; do not enable real provider refunds until implemented.
 - Checkout/order creation is not protected by a service function in this phase; app INSERT is limited but not a full checkout contract.

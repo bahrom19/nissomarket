@@ -13,4 +13,6 @@ INSERT 0 1
 DO
 NOTICE:  role "nissomarket_migrator_login" has already been granted membership in role "nissomarket_migrator" by role "postgres"
 GRANT ROLE
-Bootstrap complete. Run migrations as PGUSER=nissomarket_migrator_login.
+NOTICE:  role "nissomarket_auth_login" has already been granted membership in role "nissomarket_auth" by role "postgres"
+GRANT ROLE
+Bootstrap complete. Migrate as nissomarket_migrator_login; backend auth uses nissomarket_auth_login.

@@ -62,3 +62,13 @@ grant `nissomarket_migrator_login`, `nissomarket_migrator` or
 - Sign with the current `key_id`; keep old keys until `valid_until` for rotation.
 - Revoke sessions by setting `sessions.revoked_at`; the verifier checks it.
 - There is deliberately no signing function in PostgreSQL.
+
+## Auth-service identity
+
+`scripts/bootstrap.sh` also creates `nissomarket_auth` (NOLOGIN) and `nissomarket_auth_login` (LOGIN, credential external).
+
+- Backend auth service connects as `nissomarket_auth_login` with `-c role=nissomarket_auth`.
+- It may read users/sessions/password hashes and create/revoke sessions, but **not** read `auth_keys`.
+- `nissomarket_app` remains unable to read sessions/users/password hashes/auth_keys.
+- The HMAC secret is provisioned separately (owner-only `auth_keys` + backend secret manager); never in a migration or repository.
+- `scripts/bootstrap-superadmin.js` is the only first-admin path; it refuses a second bootstrap.

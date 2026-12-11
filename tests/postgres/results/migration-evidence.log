@@ -1,7 +1,7 @@
 == checksum ==
-Database: nissomarket_signed_clean
-Migrations: 19
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.FxhXTMAOIB:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_backend_clean
+Migrations: 22
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Mgiui0Pik3:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -13,13 +13,13 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.FxhXTMAOIB:8: NOTICE: 
 == 20261211170300 ==
 == 20261211170400 ==
 == 20261211170500 ==
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.FxhXTMAOIB:64: ERROR:  MIGRATION_CHECKSUM_MISMATCH: 20261211170500
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Mgiui0Pik3:64: ERROR:  MIGRATION_CHECKSUM_MISMATCH: 20261211170500
 CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
 CHECKSUM=3
 == failure ==
-Database: nissomarket_signed_clean
-Migrations: 20
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.SadjOWmfpl:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_backend_clean
+Migrations: 23
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.DzYyatrdYB:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -44,18 +44,21 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.SadjOWmfpl:8: NOTICE: 
 == 20261211171500 ==
 == 20261211171600 ==
 == 20261211171700 ==
-== 20261211179902 ==
-psql:/tmp/nisso-signed-bad/20261211179902__bad.sql:2: ERROR:  division by zero
+== 20261211171800 ==
+== 20261211171900 ==
+== 20261211171910 ==
+== 20261211179903 ==
+psql:/tmp/nisso-backend-bad/20261211179903__bad.sql:2: ERROR:  division by zero
 FAILED=3
 == unknown ==
-Database: nissomarket_signed_clean
-Migrations: 19
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.4d5ob96nrV:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_backend_clean
+Migrations: 22
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Eh1DKhbhXU:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
 (1 row)
 
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.4d5ob96nrV:10: ERROR:  UNKNOWN_APPLIED_MIGRATION
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Eh1DKhbhXU:10: ERROR:  UNKNOWN_APPLIED_MIGRATION
 CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
 UNKNOWN=3

@@ -33,7 +33,12 @@ else
 fi
 
 # Separate login identity from functional migration identity.
-"${PSQL[@]}" -c "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nissomarket_migrator_login') THEN CREATE ROLE nissomarket_migrator_login LOGIN; END IF; END \$\$;"
+"${PSQL[@]}" -c "DO \$\$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nissomarket_migrator_login') THEN CREATE ROLE nissomarket_migrator_login LOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nissomarket_auth') THEN CREATE ROLE nissomarket_auth NOLOGIN; END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='nissomarket_auth_login') THEN CREATE ROLE nissomarket_auth_login LOGIN; END IF;
+END \$\$;"
 "${PSQL[@]}" -c "GRANT nissomarket_migrator TO nissomarket_migrator_login WITH INHERIT FALSE, SET TRUE;"
+"${PSQL[@]}" -c "GRANT nissomarket_auth TO nissomarket_auth_login WITH INHERIT FALSE, SET TRUE;"
 
-echo "Bootstrap complete. Run migrations as PGUSER=nissomarket_migrator_login."
+echo "Bootstrap complete. Migrate as nissomarket_migrator_login; backend auth uses nissomarket_auth_login."

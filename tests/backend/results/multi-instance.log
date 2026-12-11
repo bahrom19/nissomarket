@@ -1,0 +1,4 @@
+PASS login on instance A
+PASS session valid on instance B
+PASS DB rate limit shared across instances
+RESULT PASS=3 FAIL=0

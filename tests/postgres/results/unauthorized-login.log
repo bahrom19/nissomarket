@@ -1,3 +1,3 @@
-Database: nissomarket_signed
-Migrations: 19
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.62RDdISIJa:3: ERROR:  permission denied to set role "nissomarket_migrator"
+Database: nissomarket_backend_clean
+Migrations: 22
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.ebHiJzXDVX:3: ERROR:  permission denied to set role "nissomarket_migrator"

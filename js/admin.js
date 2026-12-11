@@ -13,7 +13,8 @@
     filter: "all",
     query: "",
     editingId: null,
-    uploading: false
+    uploading: false,
+    csrfToken: ""
   };
 
   const esc = (value) =>
@@ -42,6 +43,7 @@
       Accept: "application/json",
       "X-Requested-With": "nissomarket-admin",
       ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...(state.csrfToken && options.method && options.method !== "GET" ? { "X-CSRF-Token": state.csrfToken } : {}),
       ...(options.headers || {})
     };
     let response;
@@ -59,7 +61,8 @@
     let data = {};
     try { data = await response.json(); } catch { /* ignore */ }
 
-    if (response.status === 401 && path !== "/api/admin/login") {
+    if (response.status === 401 && path !== "/api/auth/login" && path !== "/api/admin/login") {
+      state.csrfToken = "";
       showLogin();
       throw new Error("Сессия истекла. Войдите снова.");
     }
@@ -76,12 +79,15 @@
     document.body.classList.remove("has-dialog");
     const password = $("#adminPassword");
     if (password) password.value = "";
+    state.csrfToken = "";
     closeForm();
   }
 
-  function showAdmin() {
+  function showAdmin(user) {
     loginView.hidden = true;
     adminView.hidden = false;
+    const label = $("[data-current-user]");
+    if (label) label.textContent = user && (user.full_name || user.email || user.phone) ? (user.full_name || user.email || user.phone) : "";
   }
 
   function loginError(message) {
@@ -95,20 +101,22 @@
     const error = $("[data-login-error]");
     error.hidden = true;
     const button = $("[data-login-submit]");
+    const login = $("#adminLogin").value.trim();
     const password = $("#adminPassword").value;
-    if (!password) {
-      loginError("Введите пароль");
+    if (!login || !password) {
+      loginError("Введите логин и пароль");
       return;
     }
 
     button.disabled = true;
     button.style.opacity = ".7";
     try {
-      await api("/api/admin/login", {
+      const session = await api("/api/auth/login", {
         method: "POST",
-        body: JSON.stringify({ password })
+        body: JSON.stringify({ login, password })
       });
-      showAdmin();
+      state.csrfToken = session.csrfToken || "";
+      showAdmin(session.user);
       await loadProducts();
     } catch (err) {
       loginError(err.message);
@@ -126,7 +134,7 @@
   });
 
   $("[data-logout]").addEventListener("click", async () => {
-    try { await api("/api/admin/logout", { method: "POST" }); } catch { /* ignore */ }
+    try { await api("/api/auth/logout", { method: "POST" }); } catch { /* ignore */ }
     showLogin();
     showToast("Вы вышли из админ-панели");
   });
@@ -473,16 +481,17 @@
   /* ---------- Старт ---------- */
   async function init() {
     try {
-      const session = await api("/api/admin/session");
+      const session = await api("/api/auth/me");
       if (session.authenticated) {
-        showAdmin();
+        state.csrfToken = session.csrfToken || "";
+        showAdmin(session.user);
         await loadProducts();
       } else {
         showLogin();
       }
     } catch (error) {
       showLogin();
-      loginError(error.message);
+      if (!/Сессия истекла/.test(error.message)) loginError(error.message);
     }
   }
 
