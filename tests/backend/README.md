@@ -27,3 +27,5 @@ No production passwords/secrets are used or stored here.
 ## Rate limiting tests
 
 `rate-limit.test.js`, `rate-limit-failure.test.js` and `proxy.test.js` require the test server environment to include `AUTH_RATE_LIMIT_HMAC_SECRET` and `AUTH_RATE_LIMIT_KEY_ID`. They exercise account, trusted-IP, unknown/shared, emergency, parallel and fail-closed behavior against real PostgreSQL.
+
+`emergency-rate-limit.test.js` verifies that successes and locked-account requests do not consume emergency capacity, while real failures do. Test servers use distinct `AUTH_RATE_LIMIT_KEY_ID` values to isolate buckets. `AUTH_DB_POOL_MAX` may be raised for 100-way success tests.

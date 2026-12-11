@@ -108,7 +108,7 @@ The browser never receives the HMAC secret or the session token in JSON; the ses
 - `20261211171800__auth_service.sql` — `nissomarket_auth` grants, `auth_rate_limits`, `auth_events`, rate-limit functions.
 - `20261211171900__auth_sequence_grants.sql` — auth sequence grants.
 - `20261211171910__allow_auth_service_caller.sql` — auth login may call signed wrappers; app still cannot read closed tables.
-- Total production migrations: **24**.
+- Total production migrations: **26**.
 - Existing signed-auth wrapper/HMAC logic remains unchanged and is still verified.
 
 ## 10. Dependencies

@@ -101,7 +101,7 @@ New migrations:
 - `migrations/20261211171600__signed_auth_context.sql` — `auth_keys`, `auth_nonces`, `auth_operations`, verifier, nonce consumer, signed wrappers, revokes.
 - `migrations/20261211171700__argon2id_password_check.sql` — Argon2id prefix check (`NOT VALID` for legacy rows).
 
-Total production migrations: **24**.
+Total production migrations: **26**.
 
 Changed/added:
 

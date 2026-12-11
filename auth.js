@@ -72,9 +72,9 @@ function authConfigFromEnv() {
     database,
     user,
     password: process.env.AUTH_DB_PASSWORD,
-    max: 5,
+    max: Number(process.env.AUTH_DB_POOL_MAX || 20),
     idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
+    connectionTimeoutMillis: Number(process.env.AUTH_DB_CONNECT_TIMEOUT_MS || 15000),
     options: `-c role=${process.env.AUTH_DB_ROLE || "nissomarket_auth"}`
   };
 }
@@ -177,87 +177,173 @@ class AuthService {
     const trustedIp = ipMode === "trusted" && ip ? ip : null;
     const ipKey = trustedIp ? this.rateLimitKey("ip", trustedIp) : null;
     const emergencyKey = trustedIp ? null : this.rateLimitKey("emergency", "global");
-    const requests = [this.beginRateLimit("account", accountKey, ACCOUNT_LIMIT, LOGIN_WINDOW_SECONDS, LOCK_SECONDS)];
-    if (ipKey) requests.push(this.beginRateLimit("ip", ipKey, IP_LIMIT, LOGIN_WINDOW_SECONDS, LOCK_SECONDS));
-    if (emergencyKey) requests.push(this.beginRateLimit("emergency", emergencyKey, EMERGENCY_LIMIT, EMERGENCY_WINDOW_SECONDS, EMERGENCY_LOCK_SECONDS));
-    const locks = await Promise.all(requests);
-    const reason = locks[0] ? "account" : (ipKey && locks[1] ? "ip" : (emergencyKey && locks[locks.length - 1] ? "emergency" : null));
-    if (reason) {
-      await this.event("login_rate_limited", {
-        login: identifier,
-        ip: trustedIp,
-        userAgent,
-        detail: { reason, ip_mode: trustedIp ? "trusted" : "unknown" }
-      });
-      return { ok: false, status: 429, reason };
-    }
-
     const client = await this.pool.connect();
+    let rateAborted = false;
     try {
       await client.query("BEGIN");
-      const userResult = await client.query(
-        `SELECT u.id,u.email,u.phone,u.full_name,u.status,u.is_super_admin,u.password_hash
-         FROM public.users u WHERE u.email = $1 OR u.phone = $1 LIMIT 1 FOR UPDATE`,
-        [identifier]
+      // Serialize account attempts so parallel requests cannot all pass the
+      // account check and race the failure counter.
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [accountKey]);
+
+      const accountStatus = await client.query(
+        "SELECT locked_until, attempt_count FROM public.auth_rate_limit_status($1,$2)",
+        ["account", accountKey]
       );
-      const user = userResult.rows[0] || null;
-      const hash = user ? user.password_hash : this.dummyHash;
-      let valid = false;
-      try {
-        valid = await argon2.verify(hash, password);
-      } catch {
-        valid = false;
-      }
-      if (!user || !valid || user.status !== "active") {
+      const accountRow = accountStatus.rows[0];
+      if (accountRow && accountRow.locked_until && new Date(accountRow.locked_until).getTime() > Date.now()) {
+        rateAborted = true;
         await client.query("ROLLBACK");
-        await this.event("login_failed", { userId: user ? user.id : null, login: identifier, ip: trustedIp, userAgent, detail: { ip_mode: trustedIp ? "trusted" : "unknown" } });
-        return { ok: false, status: 401 };
+        await this.event("login_rate_limited", { login: identifier, ip: trustedIp, userAgent, detail: { reason: "account", ip_mode: trustedIp ? "trusted" : "unknown" } });
+        return { ok: false, status: 429, reason: "account" };
+      }
+      const accountReservation = await client.query(
+        "SELECT allowed, locked_until, attempt_count FROM public.auth_rate_limit_reserve($1,$2,$3,$4,$5)",
+        ["account", accountKey, ACCOUNT_LIMIT, LOGIN_WINDOW_SECONDS, LOCK_SECONDS]
+      );
+      if (!accountReservation.rows[0].allowed) {
+        rateAborted = true;
+        await client.query("ROLLBACK");
+        await this.event("login_rate_limited", { login: identifier, ip: trustedIp, userAgent, detail: { reason: "account", ip_mode: trustedIp ? "trusted" : "unknown" } });
+        return { ok: false, status: 429, reason: "account" };
       }
 
-      const storeResult = await client.query(
-        `SELECT s.id FROM public.user_store_roles usr JOIN public.stores s ON s.id = usr.store_id
-         WHERE usr.user_id = $1 AND s.is_active LIMIT 1`,
-        [user.id]
-      );
-      const store = storeResult.rows[0];
-      if (!store) {
-        await client.query("ROLLBACK");
-        await this.event("login_no_store", { userId: user.id, login: identifier, ip: trustedIp, userAgent, detail: { ip_mode: trustedIp ? "trusted" : "unknown" } });
-        return { ok: false, status: 401 };
-      }
-
-      const token = crypto.randomBytes(32).toString("base64url");
-      const csrf = crypto.randomBytes(32).toString("base64url");
-      const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
-      await client.query(
-        `INSERT INTO public.sessions(token_hash,user_id,store_id,csrf_secret,ip,user_agent,expires_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-        [sha256(token), user.id, store.id, sha256(csrf), trustedIp, String(userAgent || "").slice(0, 500), expiresAt]
-      );
-      await this.clearRateLimitWith(client, "account", accountKey);
-      if (ipKey) await this.clearRateLimitWith(client, "ip", ipKey);
-      await client.query(
-        `UPDATE public.users SET failed_login_count=0, locked_until=NULL, last_login_at=now(), updated_at=now() WHERE id=$1`,
-        [user.id]
-      );
-      await this.eventWith(client, "login_succeeded", { userId: user.id, login: identifier, ip: trustedIp, userAgent, detail: { store_id: store.id, ip_mode: trustedIp ? "trusted" : "unknown" } });
-      await client.query("COMMIT");
-      return {
-        ok: true,
-        token,
-        csrf,
-        expiresAt,
-        user: {
-          id: user.id,
-          email: user.email,
-          phone: user.phone,
-          full_name: user.full_name,
-          is_super_admin: user.is_super_admin
-        },
-        storeId: store.id
+      let ipReserved = false;
+      let emergencyReserved = false;
+      const releaseReservations = async () => {
+        await client.query("SELECT public.auth_rate_limit_release('account',$1)", [accountKey]);
+        if (ipReserved) await client.query("SELECT public.auth_rate_limit_release('ip',$1)", [ipKey]);
+        if (emergencyReserved) await client.query("SELECT public.auth_rate_limit_release('emergency',$1)", [emergencyKey]);
       };
+      try {
+        if (ipKey) {
+          const ipStatus = await client.query(
+            "SELECT locked_until FROM public.auth_rate_limit_status($1,$2)",
+            ["ip", ipKey]
+          );
+          const ipRow = ipStatus.rows[0];
+          if (ipRow && ipRow.locked_until && new Date(ipRow.locked_until).getTime() > Date.now()) {
+            await releaseReservations();
+            rateAborted = true;
+            await client.query("ROLLBACK");
+            await this.event("login_rate_limited", { login: identifier, ip: trustedIp, userAgent, detail: { reason: "ip", ip_mode: "trusted" } });
+            return { ok: false, status: 429, reason: "ip" };
+          }
+          const ipReservation = await client.query(
+            "SELECT allowed FROM public.auth_rate_limit_reserve($1,$2,$3,$4,$5)",
+            ["ip", ipKey, IP_LIMIT, LOGIN_WINDOW_SECONDS, LOCK_SECONDS]
+          );
+          if (!ipReservation.rows[0].allowed) {
+            await releaseReservations();
+            rateAborted = true;
+            await client.query("ROLLBACK");
+            await this.event("login_rate_limited", { login: identifier, ip: trustedIp, userAgent, detail: { reason: "ip", ip_mode: "trusted" } });
+            return { ok: false, status: 429, reason: "ip" };
+          }
+          ipReserved = true;
+        } else {
+          const emergencyStatus = await client.query(
+            "SELECT locked_until FROM public.auth_rate_limit_status($1,$2)",
+            ["emergency", emergencyKey]
+          );
+          const emergencyRow = emergencyStatus.rows[0];
+          if (emergencyRow && emergencyRow.locked_until && new Date(emergencyRow.locked_until).getTime() > Date.now()) {
+            await releaseReservations();
+            rateAborted = true;
+            await client.query("ROLLBACK");
+            await this.event("login_rate_limited", { login: identifier, ip: null, userAgent, detail: { reason: "emergency", ip_mode: "unknown" } });
+            return { ok: false, status: 429, reason: "emergency" };
+          }
+          const emergencyReservation = await client.query(
+            "SELECT allowed FROM public.auth_rate_limit_reserve($1,$2,$3,$4,$5)",
+            ["emergency", emergencyKey, EMERGENCY_LIMIT, EMERGENCY_WINDOW_SECONDS, EMERGENCY_LOCK_SECONDS]
+          );
+          if (!emergencyReservation.rows[0].allowed) {
+            await releaseReservations();
+            rateAborted = true;
+            await client.query("ROLLBACK");
+            await this.event("login_rate_limited", { login: identifier, ip: null, userAgent, detail: { reason: "emergency", ip_mode: "unknown" } });
+            return { ok: false, status: 429, reason: "emergency" };
+          }
+          emergencyReserved = true;
+        }
+
+        const userResult = await client.query(
+          `SELECT u.id,u.email,u.phone,u.full_name,u.status,u.is_super_admin,u.password_hash
+           FROM public.users u WHERE u.email = $1 OR u.phone = $1 LIMIT 1 FOR UPDATE`,
+          [identifier]
+        );
+        const user = userResult.rows[0] || null;
+        const hash = user ? user.password_hash : this.dummyHash;
+        let valid = false;
+        try {
+          valid = await argon2.verify(hash, password);
+        } catch {
+          valid = false;
+        }
+        const storeResult = user && valid && user.status === "active"
+          ? await client.query(
+            `SELECT s.id FROM public.user_store_roles usr JOIN public.stores s ON s.id = usr.store_id
+             WHERE usr.user_id = $1 AND s.is_active LIMIT 1`,
+            [user.id]
+          )
+          : { rows: [] };
+        const store = storeResult.rows[0];
+
+        if (!user || !valid || user.status !== "active" || !store) {
+          await client.query("SELECT public.auth_rate_limit_fail($1,$2,$3,$4)", ["account", accountKey, ACCOUNT_LIMIT, LOCK_SECONDS]);
+          if (ipKey) await client.query("SELECT public.auth_rate_limit_fail($1,$2,$3,$4)", ["ip", ipKey, IP_LIMIT, LOCK_SECONDS]);
+          if (emergencyKey) await client.query("SELECT public.auth_rate_limit_fail($1,$2,$3,$4)", ["emergency", emergencyKey, EMERGENCY_LIMIT, EMERGENCY_LOCK_SECONDS]);
+          await this.eventWith(client, user && valid ? "login_no_store" : "login_failed", {
+            userId: user ? user.id : null,
+            login: identifier,
+            ip: trustedIp,
+            userAgent,
+            detail: { ip_mode: trustedIp ? "trusted" : "unknown" }
+          });
+          await client.query("COMMIT");
+          return { ok: false, status: 401 };
+        }
+
+        // Success: clear account failures, release this attempt's IP/emergency
+        // reservation, and create the session only after all checks.
+        await client.query("SELECT public.auth_rate_limit_clear('account',$1)", [accountKey]);
+        if (ipReserved) await client.query("SELECT public.auth_rate_limit_release('ip',$1)", [ipKey]);
+        if (emergencyReserved) await client.query("SELECT public.auth_rate_limit_release('emergency',$1)", [emergencyKey]);
+
+        const token = crypto.randomBytes(32).toString("base64url");
+        const csrf = crypto.randomBytes(32).toString("base64url");
+        const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
+        await client.query(
+          `INSERT INTO public.sessions(token_hash,user_id,store_id,csrf_secret,ip,user_agent,expires_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [sha256(token), user.id, store.id, sha256(csrf), trustedIp, String(userAgent || "").slice(0, 500), expiresAt]
+        );
+        await client.query(
+          `UPDATE public.users SET failed_login_count=0, locked_until=NULL, last_login_at=now(), updated_at=now() WHERE id=$1`,
+          [user.id]
+        );
+        await this.eventWith(client, "login_succeeded", { userId: user.id, login: identifier, ip: trustedIp, userAgent, detail: { store_id: store.id, ip_mode: trustedIp ? "trusted" : "unknown" } });
+        await client.query("COMMIT");
+        return {
+          ok: true,
+          token,
+          csrf,
+          expiresAt,
+          user: {
+            id: user.id,
+            email: user.email,
+            phone: user.phone,
+            full_name: user.full_name,
+            is_super_admin: user.is_super_admin
+          },
+          storeId: store.id
+        };
+      } catch (error) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw error;
+      }
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => {});
+      if (!rateAborted) await client.query("ROLLBACK").catch(() => {});
       throw error;
     } finally {
       client.release();

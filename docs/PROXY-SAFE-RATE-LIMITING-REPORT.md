@@ -134,12 +134,14 @@ New migrations:
 
 - `20261211192000__proxy_safe_rate_limits.sql` — emergency scope, bounded cleanup functions, rate-limit function.
 - `20261211193000__rate_limit_lock_semantics.sql` — forward fix so the threshold attempt can be verified and the next attempt is blocked.
+- `20261211194000__emergency_rate_limit_semantics.sql` — reservation/status/release/fail functions for failure-only emergency accounting.
+- `20261211195000__fix_rate_limit_function_ambiguity.sql` — forward fix for qualified PL/pgSQL column references.
 
-Total production migrations: **24**.
+Total production migrations: **26**.
 
 Regression on disposable PostgreSQL 16.15:
 
-- clean install 24/24;
+- clean install 26/26;
 - rerun no duplicates;
 - checksum mismatch hard stop;
 - failed migration rollback;

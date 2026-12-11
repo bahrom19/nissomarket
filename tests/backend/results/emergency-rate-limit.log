@@ -1,0 +1,10 @@
+PASS wrong password increases emergency counter
+PASS successful login does not increase emergency counter
+PASS locked account does not consume emergency capacity
+PASS legitimate account still works through shared unknown proxy
+PASS emergency threshold reached only by real failures
+PASS emergency lock expires and success does not increase capacity
+PASS 100 parallel multi-account successes do not increase emergency counter
+PASS 100 parallel failures do not over-consume emergency
+PASS parallel account lock does not block second account
+RESULT PASS=9 FAIL=0

@@ -1,6 +1,6 @@
 "use strict";
 const { Pool } = require("pg");
-const admin = new Pool({ host: "127.0.0.1", port: Number(process.env.ADMIN_DB_PORT || 55439), database: "nissomarket_proxy_safe", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
+const admin = new Pool({ host: "127.0.0.1", port: Number(process.env.ADMIN_DB_PORT || 55439), database: process.env.ADMIN_DB_NAME || "nissomarket_proxy_safe", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
 const OWNER = process.env.TEST_ADMIN_LOGIN || "owner@example.invalid";
 const OWNER_PASSWORD = process.env.TEST_ADMIN_PASSWORD;
 let pass = 0;
@@ -15,12 +15,12 @@ async function login(base, login, password = "wrong-password", xff) {
 }
 (async () => {
   if (!OWNER_PASSWORD) { console.error("TEST_ADMIN_PASSWORD required"); process.exit(2); }
-  const A = "http://127.0.0.1:4200";
-  const IP = "http://127.0.0.1:4201";
-  const UNKNOWN = "http://127.0.0.1:4202";
-  const EMERGENCY = "http://127.0.0.1:4203";
-  const M1 = "http://127.0.0.1:4204";
-  const M2 = "http://127.0.0.1:4205";
+  const A = process.env.AUTH_BASE_ACCOUNT || "http://127.0.0.1:4200";
+  const IP = process.env.AUTH_BASE_IP || "http://127.0.0.1:4201";
+  const UNKNOWN = process.env.AUTH_BASE_UNKNOWN || "http://127.0.0.1:4202";
+  const EMERGENCY = process.env.AUTH_BASE_EMERGENCY || "http://127.0.0.1:4203";
+  const M1 = process.env.AUTH_BASE_MULTI_A || "http://127.0.0.1:4204";
+  const M2 = process.env.AUTH_BASE_MULTI_B || "http://127.0.0.1:4205";
 
   const account = `account-${Date.now()}@example.invalid`;
   let r;

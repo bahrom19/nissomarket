@@ -3,6 +3,8 @@ PASS failed limiter creates no session
 PASS corrupt TRUSTED_PROXIES is fail-safe
 PASS corrupt config never becomes trusted IP
 PASS corrupt config does not globally block others
+PASS session creation failure fails closed
+PASS audit failure rolls back rate-limit counters
 PASS invalid cleanup parameters fail closed
 PASS bounded auth-event retention cleanup
-RESULT PASS=7 FAIL=0
+RESULT PASS=9 FAIL=0

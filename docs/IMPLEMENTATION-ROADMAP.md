@@ -281,7 +281,7 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 Implemented and tested on disposable PostgreSQL 16.15:
 
-- Production `migrations/` with 24 timestamped migrations (separate from validation fixtures).
+- Production `migrations/` with 26 timestamped migrations (separate from validation fixtures).
 - `scripts/migrate.sh` with advisory lock, checksums, applied verification, per-migration transactions and rerun behavior.
 - Roles `nissomarket_owner`, `nissomarket_migrator`, `nissomarket_app`.
 - Status functions/triggers for orders, payments, refunds, reservations.
@@ -298,7 +298,7 @@ The validation report remains FAIL until the remediation phases in [`IMPLEMENTAT
 
 | Overlay | Work | Dependency |
 |---|---|---|
-| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Implemented (24 migrations) |
+| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Implemented (26 migrations) |
 | R2 | App/migration/read-only roles; transition functions/triggers; immutable `order_items` | Implemented (DB) |
 | R3 | Persisted idempotency; real checkout service | Idempotency implemented; checkout service missing |
 | R4 | Refund accounting (requested/approved/processing reserve; succeeded consumes; failed/cancelled release), provider worker, reconciliation | DB accounting implemented; provider/reconciliation missing |
