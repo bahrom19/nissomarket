@@ -6,7 +6,7 @@ Status: **architecture remediation documented; not implemented**. This report do
 
 This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md) and prepares a safe staging implementation sequence. No application code, database, Railway setting, production migration or Stockflow integration was changed.
 
-## 2. Resolved findings (design level)
+## 2. Resolved findings
 
 | Validation finding | Resolution | Where defined | Status |
 |---|---|---|---|
@@ -21,15 +21,16 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 
 ## 3. Unresolved findings / blockers
 
-1. **No application service implementation.** Checkout/order creation, provider worker, reconciliation and outbox are not implemented. Refund/status/idempotency DB functions exist, but no service invokes them end-to-end.
-2. **No real provider or Stockflow.** Provider timeout/retry/webhook/reconciliation and Stockflow mock/contract tests are not executed.
-3. **No inventory expiry/cancellation/return orchestration.**
-4. **No staging/production migration run.** The 15 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
-5. **Migration runner concurrent contention, real credential separation and staging restore were not tested.**
-6. **Railway volume/backup remains unverified.**
-7. **Owner/legal approvals outstanding** (see §4).
-8. **No production data migration** has been authorized or performed.
-9. **The historical validation report remains FAIL.** The foundation tests pass, but they do not constitute staging readiness.
+1. **Actor binding is an unresolved critical blocker.** App functions still accept `p_actor` from the caller; an app-role session can pass a superadmin UUID and have the transition/refund accepted. The direct context setter was revoked, but that does not prove identity. See `POSTGRESQL-SECURITY-HARDENING-REPORT.md`.
+2. **No application service implementation.** Checkout/order creation, provider worker, reconciliation and outbox are not implemented. Refund/status/idempotency DB functions exist, but no service invokes them end-to-end.
+3. **No real provider or Stockflow.** Provider timeout/retry/webhook/reconciliation and Stockflow mock/contract tests are not executed.
+4. **No inventory expiry/cancellation/return orchestration.**
+5. **No staging/production migration run.** The 17 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
+6. **Migration login credential provisioning and real role separation in staging are not tested.**
+7. **Railway volume/backup remains unverified.**
+8. **Owner/legal approvals outstanding** (see §4).
+9. **No production data migration** has been authorized or performed.
+10. **The historical validation report remains FAIL.** The foundation tests pass, but they do not constitute staging readiness.
 
 ## 4. Architecture decisions requiring owner approval
 
@@ -45,6 +46,7 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 | 8 | Stockflow mock-only boundary; integration remains disabled | No real contract; allocation/offline policy. |
 | 9 | Privacy retention/anonymization periods | Legal/regulatory review. |
 | 10 | Staging target, migration window and cutover plan | Operational scheduling and risk acceptance. |
+| 11 | **Actor binding model (critical)** | Choose per-staff DB identity, signed auth context or trusted backend session; current `p_actor` is impersonation-prone and blocks staging. |
 
 ## 5. Required implementation phases
 

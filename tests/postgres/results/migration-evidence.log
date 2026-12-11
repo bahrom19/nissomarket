@@ -1,37 +1,7 @@
-== rerun ==
-Database: nissomarket_foundation
-Migrations: 15
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.aATJcuOJcD:6: NOTICE:  relation "schema_migrations" already exists, skipping
- pg_advisory_lock
-------------------
-
-(1 row)
-
-== 20261211170000 ==
-== 20261211170100 ==
-== 20261211170200 ==
-== 20261211170300 ==
-== 20261211170400 ==
-== 20261211170500 ==
-== 20261211170600 ==
-== 20261211170700 ==
-== 20261211170800 ==
-== 20261211170900 ==
-== 20261211171000 ==
-== 20261211171010 ==
-== 20261211171100 ==
-== 20261211171200 ==
-== 20261211171300 ==
- pg_advisory_unlock
---------------------
- t
-(1 row)
-
-RERUN=0
 == checksum ==
-Database: nissomarket_foundation
-Migrations: 15
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.QR5syew79r:6: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_hardening_clean
+Migrations: 17
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.PuV3JOdlFp:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -43,13 +13,13 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.QR5syew79r:6: NOTICE: 
 == 20261211170300 ==
 == 20261211170400 ==
 == 20261211170500 ==
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.QR5syew79r:63: ERROR:  MIGRATION_CHECKSUM_MISMATCH: 20261211170500
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.PuV3JOdlFp:64: ERROR:  MIGRATION_CHECKSUM_MISMATCH: 20261211170500
 CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
 CHECKSUM=3
 == failure ==
-Database: nissomarket_foundation
-Migrations: 16
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.mUiBp3m3Ex:6: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_hardening_clean
+Migrations: 18
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.jWeNuMXW09:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -71,17 +41,19 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.mUiBp3m3Ex:6: NOTICE: 
 == 20261211171200 ==
 == 20261211171300 ==
 == 20261211171400 ==
-psql:/tmp/nisso-migrations-bad-final2/20261211171400__intentional_failure.sql:2: ERROR:  division by zero
+== 20261211171500 ==
+== 20261211179902 ==
+psql:/tmp/nisso-hardening-bad-final/20261211179902__bad.sql:2: ERROR:  division by zero
 FAILED=3
 == unknown ==
-Database: nissomarket_foundation
-Migrations: 15
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.fh4UNEiFxB:6: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_hardening_clean
+Migrations: 17
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Pk7wSMZLYU:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
 (1 row)
 
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.fh4UNEiFxB:8: ERROR:  UNKNOWN_APPLIED_MIGRATION
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Pk7wSMZLYU:10: ERROR:  UNKNOWN_APPLIED_MIGRATION
 CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
 UNKNOWN=3

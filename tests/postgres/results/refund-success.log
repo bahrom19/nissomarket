@@ -15,5 +15,13 @@ SET
 (1 row)
 
 RESET
-partially_refunded
-1
+       status       
+--------------------
+ partially_refunded
+(1 row)
+
+ count 
+-------
+     1
+(1 row)
+

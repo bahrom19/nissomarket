@@ -1,0 +1,13 @@
+          rolname           | rolsuper | rolcreaterole | rolcanlogin
+----------------------------+----------+---------------+-------------
+ nissomarket_app            | f        | f             | f
+ nissomarket_migrator       | f        | f             | f
+ nissomarket_migrator_login | f        | f             | t
+ nissomarket_owner          | f        | f             | f
+(4 rows)
+
+         member_of          |         role
+----------------------------+----------------------
+ nissomarket_migrator       | nissomarket_owner
+ nissomarket_migrator_login | nissomarket_migrator
+(2 rows)

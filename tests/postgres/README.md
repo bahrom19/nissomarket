@@ -12,13 +12,17 @@ Disposable-database tests for the Phase 1/2 foundation.
 ## Run
 
 ```bash
-PGPASSWORD='<disposable-only>' PGHOST=... PGPORT=... PGUSER=postgres \
+PGPASSWORD='<disposable-only>' PGHOST=... PGPORT=... PGUSER=<provisioning-role> \
+  PGDATABASE=nissomarket_foundation scripts/bootstrap.sh
+PGPASSWORD='<disposable-only>' PGHOST=... PGPORT=... PGUSER=nissomarket_migrator_login \
   PGDATABASE=nissomarket_foundation scripts/migrate.sh
 
 PGPASSWORD='<disposable-only>' ... psql ... -f tests/postgres/fixtures.sql
 PGPASSWORD='<disposable-only>' ... psql ... -f tests/postgres/concurrency_fixtures.sql
 PGPASSWORD='<disposable-only>' ... tests/postgres/run_security_tests.sh
+PGPASSWORD='<disposable-only>' ... tests/postgres/run_actor_tests.sh
 PGPASSWORD='<disposable-only>' ... tests/postgres/run_concurrency.sh
+PGPASSWORD='<disposable-only>' ... tests/postgres/run_migration_concurrency.sh
 ```
 
 The scripts use superuser `SET SESSION AUTHORIZATION` to exercise `nissomarket_app`; production must use separate login credentials. No credentials are stored here.

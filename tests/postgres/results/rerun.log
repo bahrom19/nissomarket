@@ -1,6 +1,6 @@
-Database: nissomarket_foundation
-Migrations: 15
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.ztRqn1yzS1:6: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_hardening_clean
+Migrations: 17
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.xx71yZI0LM:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -21,6 +21,8 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.ztRqn1yzS1:6: NOTICE: 
 == 20261211171100 ==
 == 20261211171200 ==
 == 20261211171300 ==
+== 20261211171400 ==
+== 20261211171500 ==
  pg_advisory_unlock
 --------------------
  t

@@ -4,19 +4,36 @@ These are the Phase 1 production migrations. They are separate from `validation/
 
 ## Run
 
+One-time DBA bootstrap (provisioning role with `CREATEROLE`; not the app role):
+
 ```bash
-PGHOST=... PGPORT=... PGUSER=nissomarket_migrator PGDATABASE=... \
+PGHOST=... PGPORT=... PGUSER=<provisioning-role> PGDATABASE=... \
+  scripts/bootstrap.sh
+```
+
+The bootstrap creates the functional roles and the separate login identity
+`nissomarket_migrator_login`. Set its password/credential through your secret
+manager; no password is stored in this repository. Then run migrations as the
+login identity:
+
+```bash
+PGHOST=... PGPORT=... PGUSER=nissomarket_migrator_login PGDATABASE=... \
   scripts/migrate.sh
 ```
 
 The runner:
 
-1. Creates `public.schema_migrations` if absent.
-2. Takes `pg_advisory_lock(hashtext('nissomarket:migrations'))`.
-3. Verifies applied versions/checksums.
-4. Applies pending files in lexical timestamp order, each in a transaction.
-5. Records version/name/checksum metadata.
-6. Releases the lock.
+1. `SET ROLE nissomarket_migrator` then `SET ROLE nissomarket_owner`.
+2. Creates `public.schema_migrations` if absent.
+3. Takes `pg_advisory_lock(hashtext('nissomarket:migrations'))`.
+4. Verifies applied versions/checksums.
+5. Applies pending files in lexical timestamp order, each in a transaction.
+6. Records version/name/checksum metadata.
+7. Releases the lock.
+
+Do not connect as `nissomarket_migrator` directly: it is `NOLOGIN`. Do not
+grant `nissomarket_migrator_login`, `nissomarket_migrator` or
+`nissomarket_owner` to the app role.
 
 ## Rules
 

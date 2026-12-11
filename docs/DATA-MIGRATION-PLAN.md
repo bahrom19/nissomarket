@@ -283,7 +283,7 @@ A JSON diff tool should report zero unexpected differences.
 
 ## 8.1 Production migration architecture
 
-The validation files in `validation/postgres/migrations/` are **not** approved production migrations. They were reconstructed to test the design. The production foundation now has `migrations/` (15 timestamped migrations) and `scripts/migrate.sh` (checksum/advisory lock); see `POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md`. Staging/production credentials and migration application remain unperformed.
+The validation files in `validation/postgres/migrations/` are **not** approved production migrations. They were reconstructed to test the design. The production foundation now has `migrations/` (17 timestamped migrations) and `scripts/migrate.sh` (checksum/advisory lock); see `POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md`. Staging/production credentials and migration application remain unperformed.
 
 ### 8.1.1 Naming and ordering
 

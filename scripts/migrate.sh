@@ -39,6 +39,8 @@ name_of() { basename "$1" | sed -E 's/^[^_]+__//; s/\.sql$//; s/_/ /g'; }
 {
   echo '\set ON_ERROR_STOP on'
   echo '\set QUIET on'
+  echo 'SET ROLE nissomarket_migrator;'
+  echo 'SET ROLE nissomarket_owner;'
   echo "CREATE TABLE IF NOT EXISTS public.schema_migrations ("
   echo "  version text PRIMARY KEY, name text NOT NULL, checksum_sha256 char(64) NOT NULL,"
   echo "  applied_at timestamptz NOT NULL DEFAULT now(), applied_by text NOT NULL DEFAULT session_user,"
@@ -61,9 +63,6 @@ name_of() { basename "$1" | sed -E 's/^[^_]+__//; s/\.sql$//; s/_/ /g'; }
     echo "INSERT INTO public.schema_migrations(version, name, checksum_sha256) VALUES ('$v', '$n', '$c');"
     echo "COMMIT;"
     echo "\\endif"
-    if [ "$v" = "20261211170000" ]; then
-      echo "SET ROLE nissomarket_owner;"
-    fi
   done
   echo "RESET ROLE;"
   echo "SELECT pg_advisory_unlock(hashtext('nissomarket:migrations'));"

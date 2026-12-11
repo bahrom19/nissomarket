@@ -3,6 +3,9 @@ PASS app cannot update orders directly
 PASS app cannot update order_items directly
 PASS app cannot delete order_items
 PASS app cannot read schema_migrations
+PASS app cannot insert orders directly
+PASS app cannot insert order_items directly
+PASS app cannot insert inventory movements directly
 PASS app cannot insert refunds directly
 PASS owner cannot update order_items
 PASS owner cannot mutate order snapshot
@@ -31,4 +34,4 @@ PASS same key replay
 PASS different payload conflicts
 PASS idempotency cleanup
 PASS expired key removed
-RESULT PASS=28 FAIL=0
+RESULT PASS=31 FAIL=0

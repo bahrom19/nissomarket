@@ -1,13 +1,12 @@
-Database: nissomarket_foundation
-Migrations: 15
+Database: nissomarket_hardening_clean
+Migrations: 17
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.pgDCuoqDry:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
 (1 row)
 
 == 20261211170000 ==
-psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211170000__extensions_metadata_roles.sql:19: NOTICE:  role "nissomarket_migrator" has already been granted membership in role "nissomarket_owner" by role "postgres"
-psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211170000__extensions_metadata_roles.sql:29: NOTICE:  relation "schema_migrations" already exists, skipping
 == 20261211170100 ==
 == 20261211170200 ==
 == 20261211170300 ==
@@ -39,6 +38,8 @@ psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-p
 psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:294: NOTICE:  trigger "refunds_after_insert" for relation "public.refunds" does not exist, skipping
 psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:297: NOTICE:  trigger "refunds_after_status" for relation "public.refunds" does not exist, skipping
 == 20261211171300 ==
+== 20261211171400 ==
+== 20261211171500 ==
  pg_advisory_unlock
 --------------------
  t

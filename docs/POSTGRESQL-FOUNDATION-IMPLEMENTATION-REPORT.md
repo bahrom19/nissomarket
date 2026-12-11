@@ -6,12 +6,12 @@ Status: **Phase 1/2 database foundation implemented and tested on disposable Pos
 
 | Component | Status |
 |---|---|
-| Production migration directory | `migrations/` with 15 timestamped migrations |
+| Production migration directory | `migrations/` with 17 timestamped migrations |
 | Migration runner | `scripts/migrate.sh` |
 | Migration metadata | `schema_migrations` with version/name/checksum/applied_by |
 | Advisory lock | `pg_advisory_lock(hashtext('nissomarket:migrations'))` |
 | Checksums | SHA-256 verified on every applied migration |
-| Database roles | `nissomarket_owner`, `nissomarket_migrator`, `nissomarket_app` |
+| Database roles | `nissomarket_owner`, `nissomarket_migrator`, `nissomarket_migrator_login`, `nissomarket_app` |
 | Status functions | Orders, payments, refunds, reservations |
 | Status triggers | Matrix enforcement, history/audit |
 | Immutable order lines | `order_items` update/delete blocked |
@@ -42,6 +42,8 @@ Created:
 - `migrations/20261211171100__status_transition_security.sql`
 - `migrations/20261211171200__refund_accounting_security.sql`
 - `migrations/20261211171300__idempotency_and_privileges.sql`
+- `migrations/20261211171400__security_hardening.sql`
+- `migrations/20261211171500__least_privilege_app.sql`
 - `scripts/migrate.sh`
 - `tests/postgres/fixtures.sql`
 - `tests/postgres/concurrency_fixtures.sql`
@@ -56,7 +58,7 @@ Updated documentation:
 
 ## 3. Migrations applied
 
-All 15 migrations applied successfully on a disposable PostgreSQL 16.15 database (`nissomarket_foundation`, Docker `postgres:16-alpine`). `schema_migrations` records all 15 versions.
+All 17 migrations applied successfully on a disposable PostgreSQL 16.15 database (`nissomarket_foundation`, Docker `postgres:16-alpine`). `schema_migrations` records all 17 production versions. The disposable test DB additionally contains two test-only migration rows from concurrency/crash tests.
 
 Production migration names are timestamped and distinct from `validation/postgres/migrations/`. The validation fixtures remain test-only.
 
@@ -65,8 +67,9 @@ Production migration names are timestamped and distinct from `validation/postgre
 | Role | Login | Purpose |
 |---|---|---|
 | `nissomarket_owner` | no | Owns schema/tables/functions; migration target |
-| `nissomarket_migrator` | no | May `SET ROLE` owner; intended for migration runner |
-| `nissomarket_app` | no | Application role: SELECT and limited INSERT/EXECUTE |
+| `nissomarket_migrator` | no | Functional migration role; may `SET ROLE` owner |
+| `nissomarket_migrator_login` | yes | Separate login identity; member of `nissomarket_migrator`; provisioning credential external |
+| `nissomarket_app` | no | Application role: SELECT and function EXECUTE; no direct operational INSERT/UPDATE/DELETE |
 
 Privilege checks:
 
@@ -97,13 +100,13 @@ Environment: PostgreSQL 16.15, UTF8, disposable Docker database, independent psq
 
 | Category | PASS | FAIL | BLOCKED |
 |---|---:|---:|---:|
-| Migration foundation (clean install, rerun, checksum mismatch, failed migration, unknown applied version) | 5 | 0 | 0 |
-| Roles/privileges and status transitions (`run_security_tests.sh`) | 28 | 0 | 0 |
+| Migration foundation (clean install, rerun, checksum mismatch, failed migration, unknown applied version, concurrent runners, crash recovery) | 7 | 0 | 0 |
+| Roles/privileges and status transitions (`run_security_tests.sh`) | 31 | 0 | 0 |
 | Refund concurrency (`run_concurrency.sh`: request race, approval race, idempotency race) | 3 | 0 | 0 |
 | Successful refund/payment status history | 1 | 0 | 0 |
 | Migrator role `SET ROLE owner` | 1 | 0 | 0 |
 | History/audit presence check | 1 | 0 | 0 |
-| **Executed total** | **39** | **0** | **0** |
+| **Executed total (foundation)** | **44** | **0** | **0** |
 
 ### 6.1 Blocked / not executed
 
@@ -121,7 +124,7 @@ Environment: PostgreSQL 16.15, UTF8, disposable Docker database, independent psq
 
 Key verified results:
 
-- Clean install: 15/15 migrations.
+- Clean install: 17/17 migrations; clean DB bootstrap + login-role runner verified.
 - Rerun: no duplicate application.
 - Tampered checksum: `MIGRATION_CHECKSUM_MISMATCH`; no migration applied.
 - Failed migration: transaction rolled back; no probe table; no metadata row.
@@ -172,5 +175,7 @@ Key verified results:
 4. Test migration runner under concurrent runners and staging-like credentials.
 5. Run the full integration plan against the service and then update readiness.
 6. Keep Stockflow disabled.
+
+Actor binding remains a critical blocker: application functions accept `p_actor` from the caller, and the app role can pass a superadmin UUID. The direct context setter was revoked, but impersonation is not fixed. See `POSTGRESQL-SECURITY-HARDENING-REPORT.md`.
 
 No claim is made that the architecture is staging/production ready.

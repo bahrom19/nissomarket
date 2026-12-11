@@ -3,7 +3,7 @@ request A exit=0
 SET
           app_request_refund
 --------------------------------------
- 5bb2aacd-71fe-4495-a3e8-9ebc00a415b9
+ 0f27799d-8c5a-49a1-a8b6-9c13ce8e7bff
 (1 row)
 
 RESET
@@ -17,7 +17,7 @@ CONTEXT:  PL/pgSQL function public.app_request_refund(uuid,bigint,text,text,uuid
 (1 row)
 
 == concurrent approval of one refund (e006) ==
-refund=4398a10e-c58d-4f8e-9a59-dd3cd0488fc8
+refund=468ae8aa-6541-420d-b5c7-74d4aa3db223
 approval A exit=0
 BEGIN
 SET
