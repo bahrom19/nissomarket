@@ -3,7 +3,7 @@
 Status: **READY FOR STAGING PREPARATION**. Not staging or production ready.
 
 Branch: `feature/authentication-hardening`
-Implementation commit: `<to-be-filled-after-commit>`
+Implementation commit: `702bccc` (this report is a follow-up documentation commit)
 
 ## 1. Fixed problems
 
