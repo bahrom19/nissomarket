@@ -204,7 +204,7 @@ Future zones can be represented in `stores.settings` or a `delivery_zones` table
 - Sum line totals; subtotal = sum.
 - Discount per line or order-level; use one documented policy.
 - Total = subtotal - discount + delivery; enforce with DB check.
-- Never calculate money with JavaScript `Number` floats on the server; use integer minor units and a small helper. If `numeric` is used for intermediate quantity multiplication, round explicitly at the line boundary.
+- Never calculate money with JavaScript `Number` floats on the server; use integer minor units and a small helper. `1 KZT = 100 tiyn`, so `1 290 ₸ = 129000` minor units. If `numeric` is used for intermediate quantity multiplication, round explicitly at the line boundary.
 
 ## 4. Transactional order creation
 
@@ -257,7 +257,7 @@ For the MVP, `store_inventory` is the **only** authority for on-hand, reserved a
 
 When Stockflow is introduced:
 
-- Stockflow owns **physical stock**: receipts, transfers, waste, stocktakes and the physical `on_hand` ledger.
+- Stockflow owns **physical stock**: receipts, transfers, waste, stocktakes and the physical `physical_on_hand` ledger.
 - Nissomarket owns **checkout reservations** against an allocated sellable quantity for its store.
 - An asynchronous Stockflow event cannot by itself guarantee global oversell prevention across other sales channels. Nissomarket can guarantee only that it will not reserve more than its locally allocated quantity while offline.
 - If Stockflow is offline, checkout may continue only from the last confirmed allocation/quota; when it is exhausted, checkout blocks (or a separately approved backorder policy applies). Events queue in the outbox.

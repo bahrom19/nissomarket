@@ -40,7 +40,7 @@ The local snapshot audited on 2026-12-11 had 12 products in 7 active categories.
 | `details` | `product_translations(locale='ru').details` | JSON array of strings; cap 10 entries, 200 chars each |
 | `nameKz`/descriptionKz/detailsKz from `product-translations.js` | `product_translations(locale='kk')` | Merge by product id; report missing |
 | `category` | `categories` + `products.category_id` | Exact match against 16 category codes; apply legacy aliases only if explicitly listed |
-| `price` (integer tenge) | `products.base_price_minor` | Multiply by 100; reject non-integers |
+| `price` (integer tenge) | `products.base_price_minor` | Multiply by 100 (`1 KZT = 100 tiyn`); reject non-integers |
 | `oldPrice` | `products.compare_at_price_minor` | Multiply by 100; nullable |
 | `badge` | `products.badge_code` | Map `Хит→hit`, `New→new`, `Сезон→season`, `Свежее→fresh`, unknown → null + report |
 | `color` (unit label) | `products.package_label` / `net_content_*` | Parse labels such as `500 г`, `1 л`, `10 шт`, `20 пакетиков` |

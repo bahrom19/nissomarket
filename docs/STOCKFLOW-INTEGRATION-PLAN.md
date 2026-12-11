@@ -28,7 +28,7 @@ Any of these must be confirmed in writing before implementation.
 | Product identity, names, descriptions, translations | Nissomarket | Nissomarket → Stockflow (reference sync) |
 | Categories | Nissomarket | Nissomarket → Stockflow |
 | Prices, promotions, currency | Nissomarket | Not editable by Stockflow |
-| Physical stock (`on_hand`) | Stockflow (future) | Stockflow → Nissomarket (allocation + reconciliation) |
+| Physical stock (`physical_on_hand`) | Stockflow (future) | Stockflow → Nissomarket (allocation + reconciliation) |
 | Receipts, transfers, waste, stocktake | Stockflow | Stockflow → Nissomarket (allocation adjustments) |
 | Available-to-sell for Nissomarket checkout | **Nissomarket `store_inventory`** | Stockflow grants allocation → Nissomarket; Nissomarket owns local available/reservations |
 | Reservations during checkout | Nissomarket | Nissomarket → Stockflow (reservation events) |
@@ -44,7 +44,7 @@ Do not ask “who owns stock?” without naming the question:
 
 | Question | Authority in MVP | Authority after Stockflow |
 |---|---|---|
-| How much physical product exists? | Nissomarket `store_inventory.on_hand` | **Stockflow** |
+| How much physical product exists? | Nissomarket `store_inventory.on_hand` | **Stockflow `physical_on_hand`** |
 | How much may Nissomarket sell right now? | Nissomarket `store_inventory.available` | **Nissomarket `store_inventory`**, limited by the last Stockflow allocation |
 | Which checkout holds a unit? | Nissomarket `stock_reservations` | **Nissomarket `stock_reservations`** |
 | Can another sales channel sell the same unit? | Not applicable (one channel) | Requires an atomic Stockflow reservation or exclusive allocation; otherwise **no global guarantee** |
@@ -64,27 +64,64 @@ Base URL and auth to be agreed. Recommended: HTTPS, service-to-service credentia
 { "status": "ok", "version": "1.0", "capabilities": ["stock", "reservations", "movements", "webhooks"] }
 ```
 
-`GET /v1/capabilities` — feature discovery; the integration must not assume reservation or allocation support until advertised. For the allocation model, Stockflow must expose an allocation/grant endpoint or an `allocated_available` field with a monotonic `allocation_version`.
+`GET /v1/capabilities` — feature discovery; the integration must not assume reservation or allocation support until advertised. For the allocation model, Stockflow must expose an allocation/grant endpoint or an `allocated_to_nissomarket` field with a monotonic `allocation_version`, plus the unambiguous physical/reservation fields above.
 
 ### 4.2 Stock lookup
 
-`GET /v1/stock/{sku}?store=...`
+Field names are intentionally unambiguous. Nissomarket must not consume a generic `available` field.
 
 ```json
 {
   "sku": "NS-tomatoes-cherry",
   "store": "satpayev",
-  "on_hand": "12.000",
-  "reserved": "2.000",
-  "available": "10.000",
-  "allocated_available": "8.000",
-  "safety_stock": "0.000",
   "unit": "package",
+  "physical_on_hand": "12.000",
+  "physical_reserved_total": "4.000",
+  "physical_reserved_by_channel": {
+    "nissomarket": "2.000",
+    "other_channels": "2.000"
+  },
+  "allocated_to_nissomarket": "8.000",
+  "nissomarket_local_reserved": "2.000",
+  "nissomarket_safety_stock": "0.000",
+  "nissomarket_available_to_sell": "6.000",
   "allocation_version": 17,
-  "version": 42,
+  "physical_version": 42,
   "updated_at": "2026-12-11T09:00:00Z"
 }
 ```
+
+Semantics:
+
+| Field | Meaning |
+|---|---|
+| `physical_on_hand` | Physical stock in Stockflow for this SKU/store, across all channels |
+| `physical_reserved_total` | Active reservations known to Stockflow, all channels |
+| `physical_reserved_by_channel` | Breakdown. `nissomarket` is Stockflow’s view of Nissomarket reservations (may lag); `other_channels` is everything else |
+| `allocated_to_nissomarket` | Exclusive cap granted to Nissomarket; **not** reduced by Nissomarket local reservations |
+| `nissomarket_local_reserved` | Nissomarket’s authoritative local reservation total |
+| `nissomarket_safety_stock` | Local safety buffer |
+| `nissomarket_available_to_sell` | `allocated_to_nissomarket - nissomarket_local_reserved - nissomarket_safety_stock`; authoritative for Nissomarket checkout |
+| `allocation_version` | Monotonic version of the allocation |
+| `physical_version` | Monotonic version of Stockflow physical data |
+
+**Does Stockflow `reserved` include other channels?**
+
+The contract requires `physical_reserved_total` to include **all channels Stockflow knows about**, and `physical_reserved_by_channel` to expose the breakdown. If Stockflow only tracks its own reservation system, it must not call the field a total: the integration is not eligible for allocation mode, because Nissomarket cannot distinguish other-channel holds. In that case, Stockflow may expose `stockflow_reserved_only`, and the owner must either use strong mode or keep Stockflow out of checkout availability.
+
+Nissomarket never uses `physical_reserved_total` to calculate its local available-to-sell. It uses `nissomarket_local_reserved` against the exclusive allocation. The physical reserved figure is for reconciliation and allocation safety.
+
+Mapping to the MVP table:
+
+| Nissomarket field | Stockflow field |
+|---|---|
+| `store_inventory.on_hand` (integrated mode) | `allocated_to_nissomarket` (the local allocation cap) |
+| `store_inventory.reserved` | `nissomarket_local_reserved` (local authority; Stockflow’s copy may lag) |
+| `store_inventory.safety_stock` | `nissomarket_safety_stock` |
+| computed `available` | `nissomarket_available_to_sell` |
+| — | `physical_on_hand` (reconciliation only; never copied as local on-hand) |
+
+The allocation is applied as an `allocation` movement so `on_hand` changes around existing local reservations. `physical_reserved_total` and its channel breakdown are not local fields.
 
 Batch:
 
@@ -94,7 +131,7 @@ Batch:
 { "store": "satpayev", "skus": ["NS-...", "NS-..."] }
 ```
 
-Response includes per-SKU result and errors; never fails the whole batch for one unknown SKU.
+Response includes the same unambiguous fields per SKU and per-item errors; never fails the whole batch for one unknown SKU. If a field is missing, Nissomarket treats it as a contract violation, not as zero.
 
 ### 4.3 Reservations
 
@@ -188,17 +225,17 @@ Headers: `Idempotency-Key`.
   "store": "satpayev",
   "allocation_version": 18,
   "items": [
-    { "sku": "NS-tomatoes-cherry", "allocated_available": "8.000" }
+    { "sku": "NS-tomatoes-cherry", "allocated_to_nissomarket": "8.000" }
   ]
 }
 ```
 
 Rules:
 
-- Allocation is the maximum Nissomarket may sell; it is not physical `on_hand`.
+- `allocated_to_nissomarket` is the maximum Nissomarket may sell; it is not physical `physical_on_hand`.
 - `allocation_version` is monotonic; older versions are ignored.
 - The allocation must be exclusive to Nissomarket for the covered SKUs. Overlapping allocations with another channel are a contract violation and can oversell.
-- Applying an allocation must not overwrite local `reserved`; it adjusts sellable quantity around active reservations.
+- Applying an allocation must not overwrite local `nissomarket_local_reserved`; it adjusts sellable quantity around active reservations.
 - If Stockflow cannot guarantee exclusivity, it must not claim global oversell prevention; use strong mode instead.
 
 ### 4.7 Product reference sync
@@ -225,8 +262,8 @@ Stockflow must not create products in Nissomarket. Unknown SKUs are quarantined 
 
 Chosen mode for a future launch: **allocation mode with local Nissomarket reservations.**
 
-- Stockflow grants/updates a sellable allocation per store and variant (`allocated_available`, `allocation_version`).
-- Nissomarket applies the allocation through an an `allocation` movement, not by blindly overwriting a live `on_hand` that has reservations.
+- Stockflow grants/updates an exclusive allocation per store and variant (`allocated_to_nissomarket`, `allocation_version`).
+- Nissomarket applies the allocation through an `allocation` movement, not by blindly overwriting a live local `on_hand` that has reservations.
 - Checkout locks `store_inventory`, checks local `available`, and reserves locally. It does not wait for Stockflow.
 - Nissomarket sends reservation/release/consume events asynchronously to Stockflow with idempotency keys.
 - Stockflow confirms physical movements and may reduce future allocations if physical stock is lower.
@@ -234,8 +271,8 @@ Chosen mode for a future launch: **allocation mode with local Nissomarket reserv
 
 What this guarantees:
 
-- **Within Nissomarket:** no oversell beyond the local allocation, because checkout uses one transactional row.
-- **Across all channels:** no guarantee unless Stockflow provides an atomic reservation API or exclusive allocation that no other channel can consume. Allocation can still oversell if two channels receive overlapping quotas; the allocation contract must guarantee exclusivity.
+- **Within Nissomarket:** no oversell beyond the local allocation, because checkout uses one transactional row and `nissomarket_local_reserved`.
+- **Across all channels:** no guarantee unless Stockflow provides an atomic reservation API or an exclusive allocation that no other channel can consume. Allocation can still oversell if two channels receive overlapping quotas; the allocation contract must guarantee exclusivity and `physical_reserved_by_channel.other_channels` must be accurate.
 - **When Stockflow is offline:** checkout may continue within the last confirmed allocation, then must block. No new allocation is invented. Events queue and replay.
 
 ### 5.3 Strong mode (optional, not default)
@@ -251,10 +288,10 @@ Do not mix the two modes per order.
 | Stock snapshot arrives twice | Idempotent by `event_id` + `version`; ignore older version |
 | Snapshot version older than local | Reject/ignore, log; never regress local stock blindly |
 | Reservation accepted locally but rejected by Stockflow | Mark order `stock_conflict`, alert staff, do not silently cancel; offer substitution/refund; future allocations are reduced |
-| Stockflow says 0, local allocation positive | Freeze new sales for that SKU, alert staff, let existing reservations finish; do not overwrite local available without an allocation adjustment |
+| `physical_on_hand` is 0 but local allocation is positive | Freeze new sales for that SKU, alert staff, let existing reservations finish; do not overwrite local available without an allocation adjustment |
 | Two channels receive overlapping allocations | Contract bug; freeze SKU, reconcile, require exclusive allocation or atomic reservations |
 | Stockflow allocation version older than local | Ignore; do not regress a newer allocation |
-| Allocation applies while reservations active | Apply as an allocation delta that preserves `reserved`; if a reduction would make `on_hand < reserved`, reject/defer and alert |
+| Allocation applies while reservations active | Apply as an allocation delta that preserves `nissomarket_local_reserved`; if a reduction would make local `on_hand < reserved`, reject/defer and alert |
 | Reservation release after consume | Reject; no stock change |
 | Duplicate sale movement | Idempotency key per order item; second is no-op |
 | Unknown SKU | Quarantine; do not create a product automatically |

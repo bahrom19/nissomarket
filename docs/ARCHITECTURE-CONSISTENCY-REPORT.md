@@ -190,7 +190,32 @@ Legend: ✅ has a documented constraint; ⚠️ service-only invariant or requir
 | Guest token hash pair/unique | Check + partial unique | ✅ |
 | One primary image | Partial unique | ✅ |
 
-### 3.1 Referential-integrity caveats
+### 3.1 Composite FK parent uniqueness check
+
+| Child FK | Parent unique key required | Documented? |
+|---|---|---|
+| `categories(parent_id, store_id)` | `categories(id, store_id)` | Yes |
+| `products(category_id, store_id)` | `categories(id, store_id)` | Yes |
+| `product_variants(product_id, store_id)` | `products(id, store_id)` | Yes |
+| `product_translations(product_id, store_id)` | `products(id, store_id)` | Yes |
+| `order_items(order_id, store_id)` | `orders(id, store_id)` | Yes |
+| `order_items(product_id, store_id)` | `products(id, store_id)` | Yes |
+| `order_items(variant_id, store_id)` | `product_variants(id, store_id)` | Yes |
+| `stock_reservations(order_id, store_id)` | `orders(id, store_id)` | Yes |
+| `stock_reservations(order_item_id, order_id, store_id)` | `order_items(id, order_id, store_id)` | Yes |
+| `stock_reservations(variant_id, store_id)` | `product_variants(id, store_id)` | Yes |
+| `inventory_movements(variant_id, store_id)` | `product_variants(id, store_id)` | Yes |
+| `inventory_movements(order_id, store_id)` | `orders(id, store_id)` | Yes (nullable order) |
+| `store_inventory(variant_id, store_id)` | `product_variants(id, store_id)` | Yes |
+| `payments(order_id, store_id)` | `orders(id, store_id)` | Yes |
+| `refunds(order_id, store_id)` | `orders(id, store_id)` | Yes |
+| `refunds(payment_id, order_id, store_id)` | `payments(id, order_id, store_id)` | Yes |
+| `refund_items(refund_id, order_id, store_id)` | `refunds(id, order_id, store_id)` | Yes |
+| `refund_items(order_item_id, order_id, store_id)` | `order_items(id, order_id, store_id)` | Yes |
+
+All parent keys are documented as unique in `DATABASE-SCHEMA.md`; the actual DDL must be executed to prove PostgreSQL accepts them.
+
+### 3.2 Referential-integrity caveats
 
 - Composite FKs require the referenced columns to have a unique constraint. The schema now adds these, but the actual DDL must be tested; PostgreSQL will reject the migration if any `(id, store_id)` duplicate exists (unlikely with UUID PKs).
 - A nullable `categories.parent_id` with a composite `(parent_id, store_id)` FK passes when parent is null; when set, it must match the same store.
@@ -283,6 +308,44 @@ Gaps closed: refund idempotency, payment idempotency, stock movement idempotency
 9. **Privacy retention periods** are proposals, not legal advice.
 10. **Railway volume configuration remains unverified**; see BACKUP audit. The docs describe code behavior, not the live mount.
 
+## 6.1 ER diagram audit
+
+The MVP ER diagram was replaced and checked mechanically against schema table headings:
+
+- 34 entities in the diagram; 34 table definitions in the document.
+- No entity in the diagram is missing from the schema.
+- No schema table is missing from the diagram.
+- The obsolete `INVENTORY` entity was removed; `STORE_INVENTORY` is the only stock entity.
+- Relationships match the documented parent/child FKs: products/categories/variants, order items, payments/refunds, reservations/movements, customers/privacy and staff/RBAC.
+- `OUTBOX_EVENTS` is intentionally standalone (polymorphic aggregate, no FK).
+- Optional actor links are shown as optional; full columns are in the table definitions.
+
+The diagram is a design artifact, not proof that PostgreSQL accepts the DDL. Constraint execution is covered by `POSTGRESQL-VALIDATION-PLAN.md`.
+
+## 6.2 Money precision audit
+
+Decision: **1 KZT = 100 tiyn**, all money columns are integer minor units (`bigint`). Checked:
+
+- `DATABASE-SCHEMA.md`: convention and `products.base_price_minor`, `orders.*_minor`, `payments.amount_minor`, `refunds.amount_minor`.
+- `DATA-MIGRATION-PLAN.md`: tenge values multiply by 100.
+- `ORDER-FLOW.md`: 990 ₸ → 99 000; 20 000 ₸ → 2 000 000.
+- `API-DESIGN.md`: `*_minor` fields and no float.
+- `INVENTORY-DESIGN.md`: unit price example 1 290 ₸ → 129 000 minor units.
+
+No remaining document proposes whole-tenge storage. The only remaining precision work is to implement and test the exact DDL/rounding rules.
+
+## 6.3 Stockflow quantity semantics audit
+
+`STOCKFLOW-INTEGRATION-PLAN.md` now uses explicit fields:
+
+- `physical_on_hand` — all physical stock in Stockflow.
+- `physical_reserved_total` + `physical_reserved_by_channel` — all known channel reservations, with Nissomarket/other breakdown.
+- `allocated_to_nissomarket` — exclusive sellable cap; not reduced by local reservations.
+- `nissomarket_local_reserved` — authoritative local reservations.
+- `nissomarket_available_to_sell` — local available-to-sell.
+
+The doc states that Stockflow’s “reserved” must include all integrated channels and expose a breakdown; if it only knows its own system, it cannot be used for allocation-mode availability. Nissomarket never subtracts `physical_reserved_total` from local availability. No global oversell guarantee is claimed.
+
 ## 7. Blockers before implementation
 
 1. **Verify production storage** (Railway `STORAGE_DIR`, volume mount, live `products.json`/uploads) and take a verified backup. Do not migrate based on Git seed data.
@@ -290,8 +353,8 @@ Gaps closed: refund idempotency, payment idempotency, stock movement idempotency
 3. **Approve the inventory/Stockflow mode**: exclusive allocation with offline capability or strong synchronous reservations. Confirm Stockflow contract or defer integration.
 4. **Approve refund/payment policy**: approval limits, provider, manual vs API, return/restock, reconciliation owner.
 5. **Approve privacy/retention** with legal review, including guest-token lifetime and anonymization triggers.
-6. **Approve launch scope**: guest checkout only vs accounts, KZT minor units, multi-store timing.
-7. **Implement and test the schema DDL** in a scratch PostgreSQL (no production DB yet), including all composite FKs, checks and concurrency tests.
+6. **Approve launch scope**: guest checkout only vs accounts, and multi-store timing.
+7. **Implement and test the schema DDL** in a scratch PostgreSQL (no production DB yet), following [POSTGRESQL-VALIDATION-PLAN.md](POSTGRESQL-VALIDATION-PLAN.md). The schema is not validated until those tests actually run.
 8. **Establish feature flags and rollback**: catalog source, checkout mode, auth mode, notifications, Stockflow.
 9. **Replace shared admin password** with staff accounts/RBAC before order/payment data is exposed.
 10. **No production migration or deployment** until the above are signed off.
@@ -300,4 +363,4 @@ Gaps closed: refund idempotency, payment idempotency, stock movement idempotency
 
 The revised documents are internally consistent on the major architecture questions: one MVP stock authority, variant-level SKU uniqueness, separated physical/reservation ownership, first-class refunds, cursor pagination, and privacy/token rules.
 
-The design is **not yet implementation-ready** until the DDL is executed against a test database and the owner decisions/blockers in §7 are resolved.
+The design is **not yet implementation-ready** until the DDL is executed against a test database using `POSTGRESQL-VALIDATION-PLAN.md` and the owner decisions/blockers in §7 are resolved. The ER diagram and document-level relationships are consistent; they are not a substitute for executed constraint tests.

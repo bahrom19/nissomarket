@@ -33,7 +33,7 @@ This file records the decisions that resolve conflicts found in the first docume
 
 - **Stockflow owns physical stock** (`on_hand`, receipts, transfers, waste, stocktake).
 - **Nissomarket owns checkout reservations** (`store_inventory.reserved`, `stock_reservations`).
-- Stockflow grants an **exclusive allocation** (`allocated_available`, monotonic `allocation_version`) to the store.
+- Stockflow grants an **exclusive allocation** (`allocated_to_nissomarket`, monotonic `allocation_version`) to the store.
 - Nissomarket’s `store_inventory` is the single authority for **Nissomarket available-to-sell**, limited by that allocation.
 - Checkout does not wait for Stockflow. Reservation events are sent asynchronously via the outbox.
 - If Stockflow is offline, checkout can continue only within the last confirmed allocation; when exhausted it blocks, unless a separately approved backorder policy exists.
@@ -85,6 +85,12 @@ The service still enforces business invariants (totals, refund sums, transitions
 
 Order state never encodes “refunded”; refunds live on payment/refund records. Invalid transitions return `409 INVALID_TRANSITION`.
 
+### D9 — Currency precision is fixed
+
+**Decision:** KZT is stored as integer minor units, where `1 KZT = 100 tiyn`. All `*_minor` columns are tiyn; UI/API input in tenge is multiplied by 100 exactly once. No floating point is used.
+
+**Why:** the schema already defines this convention and the migration/order examples use it. Leaving it as an owner decision caused contradictory “whole tenge” wording and risked a 100× pricing error. Whole-tenge storage is rejected.
+
 ## 2. Rejected alternatives and reasons
 
 | Rejected alternative | Reason |
@@ -99,6 +105,7 @@ Order state never encodes “refunded”; refunds live on payment/refund records
 | One `payment_status` field for refunds | Cannot represent partial refunds, multiple payments, provider references or audit history. |
 | Refund by editing/deleting the original payment | Destroys financial history; blocks reconciliation. |
 | Page-based pagination | Mixed with cursor in draft; unstable with live inserts; inconsistent envelopes. |
+| Whole-tenge money storage | A 100× precision/rounding error risk; conflicts with existing `*_minor` semantics and migration ×100. |
 | Storing raw guest order tokens | A database/log leak would allow order access; only hashes should be stored. |
 | Hard-deleting customers with orders | Breaks accounting/audit and foreign keys; anonymize instead. |
 | Sending customer PII to Stockflow | Unnecessary for stock; expands privacy/security scope. |
@@ -120,12 +127,11 @@ These are not resolved by engineering and must be approved before implementation
 9. **Multi-store timing:** whether Satpayev is the only store at launch and how staff roles are assigned.
 10. **Legacy orders:** whether browser-local order history must be imported (recommended: no, unless the owner accepts it as unverified data).
 11. **Maintenance/rollback window:** acceptable downtime for final migration and how long JSON/uploads remain available.
-12. **Currency precision:** KZT stored as tiyn (×100) or whole tenge; the technical proposal is minor units.
 
 ## 4. Explicit assumptions
 
 - PostgreSQL 15+ is available before any server-side order implementation.
-- The first deployment has one store (`satpayev`) and one currency (`KZT`).
+- The first deployment has one store (`satpayev`) and one currency (`KZT`), stored as tiyn (`×100`).
 - Products are sold as variants; a product with no size gets one default variant.
 - Existing product IDs remain available through `products.legacy_id`; internal UUIDs are new.
 - The current JSON catalog contains 12 seed products; production may contain more and must be exported from the volume.
@@ -160,7 +166,7 @@ These are not resolved by engineering and must be approved before implementation
 
 ## 6. Decision status
 
-Adopted for design: D1–D8.
+Adopted for design: D1–D9.
 Not implemented: all of them.
 Not approved: items in §3.
 No production data, database or Railway setting was changed.

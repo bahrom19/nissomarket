@@ -68,7 +68,7 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 - Add transactional helpers and repository base.
 - Add CI test database.
 
-**Files likely to change:** `package.json`, `src/db/*`, `migrations/*`, `server.js`, `docs/`.
+**Files likely to change:** `package.json`, `src/db/*`, `migrations/*`, `server.js`, `docs/POSTGRESQL-VALIDATION-PLAN.md`, tests.
 
 **Acceptance criteria**
 

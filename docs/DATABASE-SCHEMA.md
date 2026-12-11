@@ -1,6 +1,6 @@
 # NISSOMARKET — PHASE 2: DATABASE SCHEMA
 
-Status: **design only**. Nothing in this document has been executed. No application code, Railway service, database or production data was changed.
+Status: **design only**. Nothing in this document has been executed. No application code, Railway service, database or production data was changed. DDL/constraint/concurrency validation must follow [POSTGRESQL-VALIDATION-PLAN.md](POSTGRESQL-VALIDATION-PLAN.md); the schema is not PostgreSQL-validated until those tests run.
 
 ## 1. Scope and assumptions
 
@@ -47,33 +47,60 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;    -- optional search indexes
 
 ```mermaid
 erDiagram
-  STORES ||--o{ CATEGORIES : has
-  STORES ||--o{ PRODUCTS : sells
-  STORES ||--o{ ORDERS : receives
-  STORES ||--o{ STORE_INVENTORY : holds
+  STORES ||--o{ CATEGORIES : owns
   CATEGORIES ||--o{ CATEGORIES : parent_of
   CATEGORIES ||--o{ CATEGORY_TRANSLATIONS : translated
+  STORES ||--o{ PRODUCTS : sells
+  CATEGORIES ||--o{ PRODUCTS : classifies
   PRODUCTS ||--o{ PRODUCT_TRANSLATIONS : translated
   PRODUCTS ||--o{ PRODUCT_IMAGES : has
   PRODUCTS ||--o{ PRODUCT_VARIANTS : has
-  PRODUCT_VARIANTS ||--|| INVENTORY : stock
-  PRODUCT_VARIANTS ||--o{ STORE_INVENTORY : allocated
+  PRODUCT_VARIANTS ||--o{ STORE_INVENTORY : stocked_as
+  STORES ||--o{ STORE_INVENTORY : holds
   PRODUCT_VARIANTS ||--o{ INVENTORY_MOVEMENTS : moves
-  PRODUCT_VARIANTS ||--o{ STOCK_RESERVATIONS : reserved
+  STORES ||--o{ INVENTORY_MOVEMENTS : records
+  ORDERS |o--o{ INVENTORY_MOVEMENTS : references
   CUSTOMERS ||--o{ CUSTOMER_ADDRESSES : has
+  CUSTOMERS ||--o{ CUSTOMER_CONSENTS : consents
+  CUSTOMERS |o--o{ PRIVACY_REQUESTS : requests
   CUSTOMERS ||--o{ ORDERS : places
   ORDERS ||--|{ ORDER_ITEMS : contains
+  PRODUCTS ||--o{ ORDER_ITEMS : sold_as
+  PRODUCT_VARIANTS ||--o{ ORDER_ITEMS : sold_as
   ORDERS ||--o{ ORDER_STATUS_HISTORY : transitions
   ORDERS ||--o{ PAYMENTS : paid_by
+  PAYMENTS ||--o{ PAYMENT_STATUS_HISTORY : transitions
+  ORDERS ||--o{ REFUNDS : refunded_by
+  PAYMENTS ||--o{ REFUNDS : refunds
+  REFUNDS ||--o{ REFUND_ITEMS : itemized_by
+  ORDER_ITEMS ||--o{ REFUND_ITEMS : returned_as
+  REFUNDS ||--o{ REFUND_STATUS_HISTORY : transitions
   ORDERS ||--o{ STOCK_RESERVATIONS : holds
+  ORDER_ITEMS ||--o| STOCK_RESERVATIONS : reserves
+  PRODUCT_VARIANTS ||--o{ STOCK_RESERVATIONS : reserved
+  STORES ||--o{ STOCK_RESERVATIONS : scopes
+  STORES ||--o{ PROMOTIONS : offers
   PROMOTIONS ||--o{ PROMOTION_REDEMPTIONS : redeemed
+  ORDERS ||--o{ PROMOTION_REDEMPTIONS : applies
+  CUSTOMERS ||--o{ PROMOTION_REDEMPTIONS : receives
+  STORES ||--o{ ORDER_COUNTERS : sequences
   USERS ||--o{ USER_STORE_ROLES : assigned
-  ROLES ||--o{ USER_STORE_ROLES : grants
+  STORES ||--o{ USER_STORE_ROLES : grants
+  ROLES ||--o{ USER_STORE_ROLES : granted
   ROLES ||--o{ ROLE_PERMISSIONS : contains
   PERMISSIONS ||--o{ ROLE_PERMISSIONS : granted
   USERS ||--o{ SESSIONS : authenticates
+  STORES |o--o{ SESSIONS : active_store
   USERS ||--o{ AUDIT_LOGS : acts
+  STORES |o--o{ AUDIT_LOGS : scopes
+  USERS |o--o{ PRIVACY_REQUESTS : handles
+  USERS |o--o{ REFUNDS : requests
+  USERS |o--o{ REFUNDS : approves
+  STORES ||--o{ IDEMPOTENCY_KEYS : scopes
+  OUTBOX_EVENTS
 ```
+
+The diagram contains exactly the MVP tables defined in this document. There is no `INVENTORY` entity: `STORE_INVENTORY` is the single stock authority. `OUTBOX_EVENTS` is intentionally standalone (polymorphic aggregate, no FK); `IDEMPOTENCY_KEYS` is store-scoped. Optional actor links (`USERS` to history/refund/privacy rows) are shown where the FK exists.
 
 ## 4. Tenancy, staff and access control
 
@@ -782,7 +809,6 @@ Index `(status, available_at)`.
 
 - Whether product prices live only on variants (cleaner) or product base + variant overrides (current proposal).
 - Whether sizes are real variants or a display array; current proposal treats sizes as variants.
-- Whether KZT minor units should be 1/100 (tiyn) or whole tenge; proposal is 1/100.
 - Whether order statuses include payment-specific states or use a separate payment status (current proposal separates them).
 - Refund approval policy: who may approve, and whether provider refunds are manual or API-driven.
 - Privacy retention periods and the anonymization policy (see `API-DESIGN.md` and `BACKUP-AND-RECOVERY.md`).

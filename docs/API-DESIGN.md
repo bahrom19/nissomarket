@@ -17,7 +17,7 @@ Status: **design only**. No endpoint in this document is implemented. The curren
 | Base path | `/api/v1` |
 | Format | JSON UTF-8; `Content-Type: application/json` |
 | IDs | UUID for internal entities; legacy product ID accepted during transition |
-| Money | integer minor units (`*_minor`), currency `KZT` |
+| Money | integer minor units (`*_minor`); `1 KZT = 100 tiyn`; currency `KZT` |
 | Quantities | numbers with up to 3 decimals; piece/package integers |
 | Dates | ISO-8601 UTC |
 | Auth | HttpOnly session cookie for staff/customers; CSRF header for mutations |
@@ -187,7 +187,6 @@ Response:
       "stock_status": "in_stock"
     }
   ],
-  "limit": 24,
   "has_more": false,
   "next_cursor": null
 }

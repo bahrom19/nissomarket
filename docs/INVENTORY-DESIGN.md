@@ -252,7 +252,7 @@ The MVP has no Stockflow dependency: `store_inventory` is the single authority f
 
 When Stockflow is introduced:
 
-- **Stockflow owns physical stock**: receipts, transfers, waste, stocktakes and the physical `on_hand` ledger.
+- **Stockflow owns physical stock**: receipts, transfers, waste, stocktakes and the physical `physical_on_hand` ledger.
 - **Nissomarket owns checkout reservations**: `store_inventory.reserved` and `stock_reservations` for its store.
 - Stockflow publishes an allocated sellable quantity/quota per store. Nissomarket reserves only within that local allocation.
 - Nissomarket sends reservation/release/consume events to Stockflow; Stockflow confirms physical movements.
