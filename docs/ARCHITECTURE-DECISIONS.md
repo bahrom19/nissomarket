@@ -91,6 +91,48 @@ Order state never encodes “refunded”; refunds live on payment/refund records
 
 **Why:** the schema already defines this convention and the migration/order examples use it. Leaving it as an owner decision caused contradictory “whole tenge” wording and risked a 100× pricing error. Whole-tenge storage is rejected.
 
+### D10 — Refundable balance is reserved at request time
+
+**Decision:** `requested`, `approved` and `processing` refunds reserve refundable balance; `succeeded` consumes it; `failed` and `cancelled` release it. Every refund mutation locks the payment row and computes `payment.amount - SUM(status IN requested,approved,processing,succeeded)` before proceeding. Payment status changes to `partially_refunded`/`refunded` only after `succeeded`.
+
+**Why:** reservation at request time prevents two staff members from requesting/approving the same remaining amount. Keeping `processing` reserved through provider timeouts avoids releasing money that may already have been paid out. The rule has one formula and one status set across all documents.
+
+**Owner approval:** required for the business choice to reserve at `requested`; see §3.
+
+### D11 — Hybrid status-transition enforcement
+
+**Decision:** application services validate transitions, but ordinary application DB credentials cannot update status columns directly. Status changes go through `SECURITY DEFINER` transition functions; database triggers enforce the same matrix and write history/audit atomically. The migration/owner role is separate.
+
+**Comparison:**
+
+| Strategy | Security | Maintainability | Testing | Operational complexity |
+|---|---|---|---|---|
+| A. App-only + restricted privileges | Medium; depends on every code path and DB grants | Simple code, but transitions duplicated | Good unit tests; direct SQL bypass possible if grants slip | Low |
+| B. Trigger-only | High at DB layer | Harder to evolve; PL/pgSQL logic and error mapping | DB tests good; service errors need mapping | Medium/high |
+| C. Hybrid (selected) | High: service + DB defence | Two layers to keep in sync; shared transition table/reference tests | Service tests + DB tests; supports `409` mapping | Medium |
+
+**Why selected:** pure application validation can be bypassed by SQL/ad-hoc admin access; pure triggers are harder to evolve and produce poor API errors. The hybrid gives defense in depth, testable service behavior and atomic history.
+
+**Rejected:** app-only with broad UPDATE privileges; trigger-only with no service validation.
+
+### D12 — Order snapshots are immutable
+
+**Decision:** `order_items` is append-only (no UPDATE/DELETE); order customer/address/price/total snapshots are immutable. Only status/payment status, timestamps, cancellation reason, version and updated_at may change on `orders`. Corrections use cancellation/return plus a new order; refunds/returns reference original `order_item_id`.
+
+**Enforcement:** restricted app privileges + immutability trigger; integration tests must attempt direct updates/deletes and expect rejection.
+
+### D13 — Forward-only production migrations by default
+
+**Decision:** production migrations are versioned, checksummed and locked with an advisory lock. Reversible schema changes may have tested down migrations; irreversible data transformations are forward-fix only and require backup/PITR. Destructive down migrations are not required when reversal is unsafe.
+
+**Why:** a down migration that drops a column cannot restore data; pretending it is reversible is dangerous. Staging and CI must run clean migrations, checksums and failure recovery.
+
+### D14 — Idempotency is persisted, not best-effort
+
+**Decision:** `idempotency_keys` stores state, request hash and response in the same transaction as the effect. Same key + same hash replays; same key + different hash conflicts; concurrent same-key requests wait on the row. Retention is 7 days; cleanup only expired non-in-use rows. Orders/payments/refunds also have unique idempotency constraints.
+
+**Why:** in-memory or client-only deduplication cannot survive retries, restarts or multiple instances.
+
 ## 2. Rejected alternatives and reasons
 
 | Rejected alternative | Reason |
@@ -106,6 +148,13 @@ Order state never encodes “refunded”; refunds live on payment/refund records
 | Refund by editing/deleting the original payment | Destroys financial history; blocks reconciliation. |
 | Page-based pagination | Mixed with cursor in draft; unstable with live inserts; inconsistent envelopes. |
 | Whole-tenge money storage | A 100× precision/rounding error risk; conflicts with existing `*_minor` semantics and migration ×100. |
+| Reserve refund balance only at approval | Two simultaneous 60 000 approvals on a 100 000 payment can both pass if the check is not serialized; request-time reservation is safer. |
+| Release balance on provider timeout | Provider may have already paid; releasing would permit over-refund. Keep `processing` reserved until reconciliation. |
+| Application-only status enforcement with broad UPDATE grants | Any direct SQL/admin path can bypass transitions. |
+| Trigger-only status enforcement without service validation | Poor error messages, harder to test, and history/actor context is awkward; hybrid is preferable. |
+| Mutable order_items with audit correction | Historical prices/names would change; refunds/returns need immutable original lines. |
+| Requiring destructive down migrations for every change | Cannot restore deleted data; creates false rollback safety. |
+| In-memory idempotency cache | Lost on restart/multiple replicas; cannot prevent duplicate orders/refunds. |
 | Storing raw guest order tokens | A database/log leak would allow order access; only hashes should be stored. |
 | Hard-deleting customers with orders | Breaks accounting/audit and foreign keys; anonymize instead. |
 | Sending customer PII to Stockflow | Unnecessary for stock; expands privacy/security scope. |
@@ -127,6 +176,11 @@ These are not resolved by engineering and must be approved before implementation
 9. **Multi-store timing:** whether Satpayev is the only store at launch and how staff roles are assigned.
 10. **Legacy orders:** whether browser-local order history must be imported (recommended: no, unless the owner accepts it as unverified data).
 11. **Maintenance/rollback window:** acceptable downtime for final migration and how long JSON/uploads remain available.
+12. **Refund reservation at request:** approve reserving balance at `requested` (selected) vs only at `approved`.
+13. **Status enforcement privileges:** approve hybrid D11 and the separate app/migration DB roles.
+14. **Order correction policy:** confirm cancellation/return + new order, with no order-item edits.
+15. **Migration tooling:** approve the forward-only migration runner and advisory-lock behavior.
+16. **Idempotency retention:** approve 7 days (or a different period) and cleanup policy.
 
 ## 4. Explicit assumptions
 
@@ -166,7 +220,7 @@ These are not resolved by engineering and must be approved before implementation
 
 ## 6. Decision status
 
-Adopted for design: D1–D9.
+Adopted for design: D1–D14.
 Not implemented: all of them.
 Not approved: items in §3.
 No production data, database or Railway setting was changed.

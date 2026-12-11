@@ -277,10 +277,26 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 **Complexity:** XL, external dependency.
 
+## 11.1 Remediation overlay (after validation FAIL)
+
+The validation report remains FAIL until the remediation phases in [`IMPLEMENTATION-READINESS-REPORT.md`](IMPLEMENTATION-READINESS-REPORT.md) are implemented and re-tested.
+
+| Overlay | Work | Dependency |
+|---|---|---|
+| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Owner approval; Phase 1 |
+| R2 | App/migration/read-only roles; transition functions/triggers; immutable `order_items` | R1 |
+| R3 | Persisted idempotency and real checkout service | R1, R2 |
+| R4 | Refund accounting (requested/approved/processing reserve; succeeded consumes; failed/cancelled release), provider worker, reconciliation | R2, R3 |
+| R5 | Service-level integration suite from `IMPLEMENTATION-INTEGRATION-TEST-PLAN.md` | R3, R4 |
+| R6 | Staging pilot, backup/restore drill, owner sign-off | R5 |
+
+Do not promote `validation/postgres/migrations/`; it is reconstructed test DDL.
+
 ## 12. Cross-cutting testing strategy
 
 - Unit tests for money, units, delivery, stock rules, status transitions.
 - Integration tests with real Postgres (not mocks) for transactions/constraints.
+- Service-level tests from [`IMPLEMENTATION-INTEGRATION-TEST-PLAN.md`](IMPLEMENTATION-INTEGRATION-TEST-PLAN.md), including concurrent checkout/refund, status transitions, idempotency, immutability, expiry, outbox and authz.
 - Contract tests for public/admin APIs.
 - Playwright E2E for storefront/admin flows.
 - Migration replay from live export (anonymized) on staging.
@@ -325,3 +341,7 @@ Only after a successful pilot does the DB checkout become default.
 8. Whether migration of device-local order history is required.
 9. Stockflow authority model: exclusive allocation with local reservations (offline-capable, no global guarantee) or strong synchronous reservations (fail closed).
 10. Privacy retention/anonymization periods and launch criteria/downtime window.
+11. Refund balance reservation at `requested` and approval limits.
+12. Hybrid DB status enforcement and separate app/migration roles.
+13. Forward-only migration policy and irreversible data backup/PITR.
+14. Immutable order snapshot/correction policy.

@@ -630,7 +630,8 @@ Refunds are separate financial records; they do not mutate or delete the origina
 | `status` | `text` | no | `requested`, `approved`, `processing`, `succeeded`, `failed`, `cancelled` |
 | `provider` | `text` | yes | `manual`, `kaspi`, future PSP |
 | `provider_reference` | `text` | yes | Provider refund/transaction ID |
-| `idempotency_key` | `text` | no | Unique per store |
+| `idempotency_key` | `text` | no | Client request key, unique per store |
+| `provider_idempotency_key` | `text` | yes | Stable key sent to the provider; unique per store/provider when present |
 | `requested_by` | `uuid` | yes | FK `users.id`; null for system |
 | `approved_by` | `uuid` | yes | FK `users.id`; required before processing |
 | `failure_reason` | `text` | yes |  |
@@ -639,9 +640,9 @@ Refunds are separate financial records; they do not mutate or delete the origina
 | `updated_at` | `timestamptz` | no |  |
 | `processed_at` | `timestamptz` | yes |  |
 
-Constraints/indexes: `CHECK (amount_minor > 0)`, `CHECK (status IN ('requested','approved','processing','succeeded','failed','cancelled'))`, `UNIQUE(store_id, idempotency_key)`, `UNIQUE(id, store_id)`, `UNIQUE(id, order_id, store_id)`, partial unique `(store_id, provider, provider_reference) WHERE provider_reference IS NOT NULL`, `(order_id, status)`, `(payment_id, created_at)`.
+Constraints/indexes: `CHECK (amount_minor > 0)`, `CHECK (status IN ('requested','approved','processing','succeeded','failed','cancelled'))`, `UNIQUE(store_id, idempotency_key)`, partial unique `(store_id, provider, provider_idempotency_key) WHERE provider_idempotency_key IS NOT NULL`, `UNIQUE(id, store_id)`, `UNIQUE(id, order_id, store_id)`, partial unique `(store_id, provider, provider_reference) WHERE provider_reference IS NOT NULL`, `(order_id, status)`, `(payment_id, created_at)`.
 
-Business invariants enforced transactionally: sum of non-cancelled/non-failed refunds for a payment ≤ payment.amount; refund cannot be approved twice; provider refund is idempotent; refund currency matches payment.
+Refund accounting is authoritative and defined in §8.10. The service must lock the payment row before checking the balance. Provider refunds use `provider_idempotency_key`; the same key is reused on every retry. Refund currency must match payment.
 
 ### 8.8 `refund_items`
 
@@ -675,26 +676,106 @@ Optional line-level allocation for partial refunds. A refund may be amount-only 
 
 Index `(refund_id, created_at)`.
 
-### 8.10 Payment/refund lifecycle
+### 8.10 Payment/refund lifecycle and refundable balance
 
-Payment status transitions:
+#### Authoritative refundable-balance rule
 
-```
-pending → authorized → paid
-   │           │         │
-   └→ failed   └→ failed  ├→ partially_refunded → refunded
-                          └→ cancelled
-```
-
-Refund transitions:
+For each payment, the service computes under a payment-row lock:
 
 ```
-requested → approved → processing → succeeded
-     │           │            │
-     └→ cancelled└→ cancelled  └→ failed (retry or new refund)
+reserved_or_consumed = SUM(refund.amount_minor)
+  WHERE payment_id = :payment
+    AND status IN ('requested','approved','processing','succeeded')
+
+remaining_refundable = payment.amount_minor - reserved_or_consumed
 ```
 
-Only `succeeded` refunds reduce the refundable balance. A failed refund may be retried with the same idempotency key; a new amount requires a new refund record. Every transition writes history and `audit_logs`.
+Which statuses reserve balance:
+
+| Refund status | Refundable balance effect |
+|---|---|
+| `requested` | **Reserved** (prevents over-requesting while staff reviews) |
+| `approved` | Reserved (no second reservation) |
+| `processing` | Reserved (provider may be acting; do not release on timeout) |
+| `succeeded` | **Consumed permanently** (stays in the sum) |
+| `failed` | Released (excluded from sum) |
+| `cancelled` | Released (excluded from sum) |
+
+A new refund request must lock the payment row and reject if `amount_minor > remaining_refundable`. A request, approval, processing, success, failure or cancellation that changes this set must run in one transaction and lock the payment row. Two concurrent requests/approvals cannot reserve the same balance.
+
+#### Payment status derivation
+
+Payment `status` and order `payment_status` reflect **succeeded** money only:
+
+- `paid` while no refund succeeded (even if requested/approved/processing refunds exist);
+- `partially_refunded` when `sum(succeeded refunds) > 0` and less than the payment amount;
+- `refunded` when `sum(succeeded refunds) = payment.amount`.
+
+`requested`/`approved`/`processing` refunds are shown separately and remain reserved but do not change the payment to `partially_refunded` until money actually succeeds.
+
+#### Payment status transitions
+
+```
+pending -> authorized | paid | failed | cancelled
+authorized -> paid | failed | cancelled
+paid -> partially_refunded | refunded
+partially_refunded -> partially_refunded | refunded
+failed | cancelled | refunded -> (terminal)
+```
+
+`paid -> partially_refunded/refunded` is performed by the refund reconciliation service after a `succeeded` refund, not by a free-form admin edit.
+
+#### Refund status transitions
+
+```
+requested -> approved | cancelled
+approved -> processing | cancelled
+processing -> succeeded | failed
+succeeded | failed | cancelled -> (terminal)
+```
+
+- `requested` reserves balance. `cancelled` releases.
+- `approved` does not reserve again.
+- `processing` keeps the reservation; provider timeout is **not** a failure.
+- `succeeded` consumes; it is terminal.
+- `failed` releases; retry requires a new refund request (or an explicitly designed new attempt), not a silent status reuse.
+- `cancelled` releases only before the provider may have processed money. If provider state is ambiguous, cancellation is rejected; reconcile first.
+
+#### Locking and isolation
+
+- Checkout/refund operations use `READ COMMITTED` plus explicit `SELECT ... FOR UPDATE` on the payment row (and refund row for transitions).
+- Lock order: payment first, then refunds sorted by `id`; never lock a refund then a payment in a different order.
+- `SERIALIZABLE` may be used as an alternative, with bounded retries on `40001`; it must not replace the payment lock for financial sums unless proven.
+- Provider network calls are **outside** the database transaction. The transaction records `processing` and an outbox event; a worker performs the call and records success/failure.
+- Reconciliation locks payment then refund, recalculates both the reserved/consumed set and payment status, and writes history/audit.
+
+#### Provider timeout and retry
+
+- A timeout after dispatch leaves the refund `processing` (reserved). Do not mark `failed` or release balance without provider evidence.
+- Retries use the same `provider_idempotency_key`; a duplicate provider request is a no-op or returns the original result.
+- A definitive provider failure moves `processing -> failed` and releases balance.
+- A success webhook/poll moves `processing -> succeeded` and consumes balance.
+- An ambiguous timeout stays `processing` and raises an alert; reconciliation is required.
+
+#### Refund idempotency
+
+- `refunds.idempotency_key` is unique per store.
+- Same key + same canonical request → return the existing refund (same response), never create another.
+- Same key + different request → `409 IDEMPOTENCY_CONFLICT`.
+- Provider webhook replay is deduplicated by `provider` + `provider_reference` (and/or `provider` + event ID stored through idempotency keys); a replay can only move a refund according to the same transition matrix and must not create a second financial row.
+
+#### Reconciliation
+
+A periodic job must:
+
+1. Lock payment and refunds.
+2. Recompute `reserved_or_consumed` and `remaining_refundable`.
+3. Compare provider state with local `processing` refunds.
+4. Move only through allowed transitions; write `refund_status_history`, `payment_status_history`, and `audit_logs`.
+5. Recompute payment `status`; alert on mismatch.
+6. Emit metrics for pending/processing age and over-reservation attempts.
+
+Every transition writes the corresponding history/audit row in the same transaction. The service must reject transitions that would make the sum exceed the payment amount.
 
 ## 9. Promotions, audit and integration support
 
@@ -771,13 +852,56 @@ Index `(status, available_at)`.
 | `scope` | `text` | no | `checkout`, `payment`, `refund`, `stockflow` |
 | `key` | `text` | no | Client/provider idempotency key |
 | `request_hash` | `char(64)` | no | SHA-256 of canonical request |
+| `state` | `text` | no | `in_progress`, `completed`, `failed` |
 | `response_status` | `integer` | yes |  |
 | `response_body` | `jsonb` | yes |  |
+| `error_code` | `text` | yes | Stable error for replay |
 | `order_id` | `uuid` | yes |  |
+| `locked_at` | `timestamptz` | yes | Request lock timestamp |
+| `completed_at` | `timestamptz` | yes |  |
 | `created_at` | `timestamptz` | no |  |
 | `expires_at` | `timestamptz` | no |  |
 
-`UNIQUE(store_id, scope, key)`; index `(expires_at)`. This allows returning the same response to retried requests before a full order lookup. All keys are store-scoped; there is no nullable store in a primary key.
+`UNIQUE(store_id, scope, key)`; `CHECK (state IN ('in_progress','completed','failed'))`; index `(expires_at)`, `(state, expires_at)`. The row is inserted in the same transaction as the effect; concurrent same-key requests lock the row and replay the stored response. All keys are store-scoped. Retention and cleanup are defined in `ORDER-FLOW.md`.
+
+## 9.6 Status-transition and snapshot enforcement (design)
+
+The final strategy is a **hybrid**:
+
+- Application service validates transitions before calling the database.
+- Restricted application role has no direct `UPDATE` on mutable status columns; it calls `SECURITY DEFINER` transition functions.
+- Database triggers enforce the same transition matrix and write the corresponding history/audit row atomically, so ordinary SQL cannot bypass validation.
+- Migration/owner role is separate; it is not used by the app.
+
+This is documented in `ARCHITECTURE-DECISIONS.md` (D11) and `ORDER-FLOW.md`. The schema's status `CHECK` constraints are necessary but not sufficient; they remain.
+
+### 9.6.1 Allowed transitions
+
+Order statuses:
+
+```
+pending -> confirmed | cancelled | expired (system)
+confirmed -> preparing | cancelled
+preparing -> ready | cancelled
+ready -> out_for_delivery | completed (pickup) | cancelled
+out_for_delivery -> completed | cancelled
+completed | cancelled | expired -> terminal
+```
+
+Payment statuses: see §8.10. Refund statuses: see §8.10. Reservation statuses:
+
+```
+active -> released | consumed | expired
+released | consumed | expired -> terminal
+```
+
+Each successful transition inserts `order_status_history`, `payment_status_history`, `refund_status_history` or an inventory movement/audit row in the same transaction. Transition triggers/functions must reject `409`-equivalent invalid transitions.
+
+### 9.6.2 Immutable order snapshots
+
+`order_items` is **append-only**: no UPDATE or DELETE after insert. All columns (`product_id`, `variant_id`, `sku`, names, unit label, quantity, prices, line totals) are immutable. A correction is a cancellation/return plus a new order; a refund/return references the original `order_item_id`. Direct application-role updates/deletes are revoked; a trigger blocks privileged bypass.
+
+`orders` immutable snapshot fields: `order_number`, `customer_id`, `customer_name`, `customer_phone`, `delivery_address`, `fulfillment_type`, `locale`, `currency`, subtotal/discount/delivery/total, item_count, idempotency key, placed_at. Mutable fields are limited to status/payment_status, reservation/confirmation/completion/cancellation timestamps, cancellation reason, updated_at and version. Status changes must use the transition functions.
 
 ## 10. Important constraints and behaviors
 
@@ -787,12 +911,14 @@ Index `(status, available_at)`.
 4. **Order snapshots are immutable.** Product name/price changes must not alter historical orders.
 5. **Legacy IDs are preserved.** `products.legacy_id` is the bridge for current URLs/admin/API; new UUIDs are internal.
 6. **Deletion policy:** categories/products use archive/soft delete; orders/payments/refunds/audit are retained; customers are anonymized, not hard-deleted while financial records exist. Consent and privacy-request rows are retained as evidence.
-7. **Refunds are separate records.** A refund never mutates or deletes a payment. Multiple payments and multiple partial refunds are allowed; the service validates the remaining refundable balance under a transaction.
-8. **Guest order token:** generate at least 256 bits of CSPRNG randomness, return it once, and store only a SHA-256/HMAC hash plus expiry. Never log or store the raw token.
-9. **Multi-store safety:** every query must include `store_id`; staff access is checked through `user_store_roles`.
-10. **Translations are per locale with fallback:** RU is required, KK preferred; missing KK falls back to RU in the API, but the migration reports missing translations.
-11. **Search:** `pg_trgm` for initial substring/name search; full-text can be added later with language-specific dictionaries.
-12. **Updated-at:** one trigger function applied to mutable tables.
+7. **Refunds are separate records.** A refund never mutates or deletes a payment. Multiple payments and multiple partial refunds are allowed. `requested`, `approved` and `processing` reserve refundable balance; `succeeded` consumes it; `failed`/`cancelled` release it. The service locks the payment row before checking the balance (§8.10).
+8. **Status transitions are enforced twice.** Service validation plus database transition functions/triggers; ordinary app SQL cannot directly change status columns.
+9. **Order items are immutable.** Corrections use cancellation/return plus a new order; refunds/returns reference original order items.
+10. **Guest order token:** generate at least 256 bits of CSPRNG randomness, return it once, and store only a SHA-256/HMAC hash plus expiry. Never log or store the raw token.
+11. **Multi-store safety:** every query must include `store_id`; staff access is checked through `user_store_roles`.
+12. **Translations are per locale with fallback:** RU is required, KK preferred; missing KK falls back to RU in the API, but the migration reports missing translations.
+13. **Search:** `pg_trgm` for initial substring/name search; full-text can be added later with language-specific dictionaries.
+14. **Updated-at:** one trigger function applied to mutable tables.
 
 ## 11. Validation and schema tests
 
@@ -800,7 +926,9 @@ Index `(status, available_at)`.
 - Constraint tests: negative prices, zero quantities, invalid status, over-reservation, oversell, totals mismatch.
 - Payment/refund tests: multiple payments, partial refunds, refund overpayment rejected, refund idempotency, duplicate provider reference.
 - Privacy tests: raw guest token not stored/logged; hash lookup; expiry/revocation; anonymization retains financial totals.
-- Concurrent tests: two checkouts for the last unit; exactly one succeeds; two refund approvals do not exceed remaining balance.
+- Concurrent tests: two checkouts for the last unit; exactly one succeeds; two refund requests/approvals cannot reserve more than the payment balance.
+- Transition/immutability tests: status matrix and transaction history atomicity; direct app-role status/order-item mutations rejected.
+- Idempotency tests: same-key replay, different-payload conflict, concurrent same key, retention cleanup.
 - FK tests: cannot delete a product referenced by an order item.
 - Index existence and query plans for product list/order list.
 - RLS is not enabled in Phase 2; service-layer authorization plus store-scoped queries. RLS can be added later.

@@ -1,6 +1,6 @@
 # NISSOMARKET — PHASE 2: POSTGRESQL VALIDATION PLAN
 
-Status: **executed in a disposable database on 2026-12-11**. Results are in [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md). The tested DDL was reconstructed because the repository had no SQL migration files; this does not validate a production migration set.
+Status: **executed in a disposable database on 2026-12-11**. Results are in [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md). The tested DDL was reconstructed because the repository had no SQL migration files; this does not validate a production migration set. Post-remediation service/refund/transition tests are planned in [`IMPLEMENTATION-INTEGRATION-TEST-PLAN.md`](IMPLEMENTATION-INTEGRATION-TEST-PLAN.md) and have **not** been executed.
 
 This plan validates the design in `DATABASE-SCHEMA.md` and the migration approach in `DATA-MIGRATION-PLAN.md`. It does not authorize a production migration.
 

@@ -264,6 +264,48 @@ When Stockflow is introduced:
 - A future atomic reservation API on the Stockflow side is required if the owner wants a global guarantee across all channels. Until then, the documentation must not claim global oversell prevention.
 - See `INVENTORY-DESIGN.md` and `STOCKFLOW-INTEGRATION-PLAN.md` for the exact protocol.
 
+### 4.5 Service contract: `CheckoutService`
+
+```text
+checkout(command, idempotencyKey) -> OrderConfirmation
+```
+
+Command contains store, locale, item variant IDs/quantities, fulfillment, customer, payment method, promo and consent. It never contains trusted prices or totals.
+
+Transaction boundary (one transaction):
+
+1. Insert/lock the idempotency row; same key + same hash returns the stored response.
+2. Load active products/variants/prices from DB.
+3. Upsert customer by normalized phone.
+4. Lock `store_inventory` rows in ascending `variant_id` order.
+5. Validate availability; reject all-or-nothing.
+6. Compute totals, delivery, discount server-side.
+7. Insert order and immutable `order_items`.
+8. Increment reserved stock, insert `stock_reservations` and inventory movement.
+9. Insert payment row(s) with `pending`/`unpaid` status and `payments.idempotency_key`.
+10. Insert order/payment history, audit and `order.created` outbox event.
+11. Store the completed response on the idempotency row.
+12. Commit.
+
+No WhatsApp/provider call runs inside this transaction.
+
+Error codes:
+
+| Code | HTTP | Meaning |
+|---|---|---|
+| `VALIDATION_ERROR` | 400 | Malformed/unsupported request |
+| `UNKNOWN_VARIANT` | 404 | Product/variant missing, inactive or foreign store |
+| `PRICE_CHANGED` | 409 | Displayed price no longer current |
+| `OUT_OF_STOCK` | 409 | Available stock insufficient |
+| `DELIVERY_UNAVAILABLE` | 422 | Address outside zone/closed |
+| `MIN_ORDER_NOT_MET` | 422 | Business minimum |
+| `PROMO_INVALID` | 422 | Promotion invalid/expired |
+| `IDEMPOTENCY_CONFLICT` | 409 | Same key, different payload |
+| `RATE_LIMITED` | 429 | Abuse/latency guard |
+| `INTERNAL_ERROR` | 500 | Transaction failed; nothing committed |
+
+A failure at any step rolls back the entire transaction: no order, no reservation, no payment, no movement, no outbox event.
+
 ## 5. Reservation, expiry and oversell prevention (Nissomarket-local)
 
 These guarantees apply while `store_inventory` is the sole stock authority. They do not guarantee global consistency across other sales channels; see §4.4.
@@ -357,7 +399,7 @@ Pickup orders skip `out_for_delivery`.
 
 `unpaid`, `pending`, `partially_paid`, `paid`, `partially_refunded`, `refunded`, `failed`.
 
-Order status and payment status are independent. A cash order can be `confirmed` + `unpaid` until handover.
+Order status and payment status are independent. A cash order can be `confirmed` + `unpaid` until handover. Requested/approved/processing refunds reserve balance but leave the payment `paid`; only succeeded refunds change it to `partially_refunded`/`refunded`.
 
 ### 7.3 Allowed transitions
 
@@ -386,15 +428,133 @@ The server rejects invalid transitions with `409 INVALID_TRANSITION`.
 
 The checkout creates the order; payments may be recorded immediately or later by staff. An order can have multiple payment rows (cash, remote, QR, future card), each with its own status and provider reference.
 
-- A payment is never a free-text field on the order.
-- `payments` rows have their own idempotency key and status history.
-- A refund is a separate `refunds` row against one payment; it never edits/deletes the payment.
-- Partial refunds are allowed, including multiple refunds per payment. The sum of `succeeded` refunds cannot exceed the payment amount.
-- Refund items can allocate a quantity to an order item; restocking requires an explicit return movement.
-- Refund transitions: `requested -> approved -> processing -> succeeded`, with `failed`/`cancelled` branches; every transition is audited.
-- The order `payment_status` is derived from successful payments minus successful refunds and is not a substitute for the payment ledger.
-- Provider references are stored; no card numbers or credentials are stored.
-- A refund after handover is allowed only with the owner-approved return policy; it does not roll back the order status silently.
+### 9.1 Authoritative refundable balance
+
+Every refund operation locks the payment row first and computes:
+
+```
+reserved_or_consumed = SUM(refund.amount_minor)
+  WHERE payment_id = :payment
+    AND status IN ('requested','approved','processing','succeeded')
+
+remaining_refundable = payment.amount_minor - reserved_or_consumed
+```
+
+| Refund status | Effect on refundable balance |
+|---|---|
+| `requested` | Reserves |
+| `approved` | Reserves (no double count) |
+| `processing` | Reserves (provider may be acting) |
+| `succeeded` | Consumed permanently |
+| `failed` | Released |
+| `cancelled` | Released |
+
+A new refund request is rejected if `amount_minor > remaining_refundable`. Two concurrent request/approval transactions cannot reserve the same balance because both lock the same payment row.
+
+**Payment status reflects succeeded money only:** `paid` while nothing succeeded; `partially_refunded` after a succeeded partial refund; `refunded` when succeeded total equals payment amount. Requested/approved/processing refunds remain reserved but do not change payment status.
+
+### 9.2 Locking and transaction isolation
+
+- Default isolation: `READ COMMITTED` plus explicit row locks.
+- Lock order: **payment first**, then refund rows sorted by `id`. Never lock a refund and then its payment.
+- Refund request: lock payment; validate/insert `requested`; write history/audit; commit.
+- Approval: lock payment, then refund; validate `requested`; update to `approved`; history/audit; commit.
+- Processing: lock payment, then refund; validate `approved`; update to `processing`; write outbox event; commit. The provider call happens **outside** the transaction.
+- Success/failure/cancel: lock payment, then refund; validate transition; update; history/audit; commit.
+- `SERIALIZABLE` is optional with bounded retries (`40001`), but must not replace the payment lock for financial sums unless proven.
+- Provider network calls must never run while holding a database transaction.
+
+### 9.3 Status transitions
+
+Refund:
+
+```
+requested -> approved | cancelled
+approved -> processing | cancelled
+processing -> succeeded | failed
+succeeded | failed | cancelled -> terminal
+```
+
+Payment:
+
+```
+pending -> authorized | paid | failed | cancelled
+authorized -> paid | failed | cancelled
+paid -> partially_refunded | refunded
+partially_refunded -> partially_refunded | refunded
+failed | cancelled | refunded -> terminal
+```
+
+The database triggers/functions and service enforce these transitions; direct SQL status edits are not a supported path. Every success writes the matching history and `audit_logs` in the same transaction.
+
+### 9.4 Provider timeout, retry and webhook replay
+
+- A provider timeout after dispatch leaves the refund `processing` and **keeps the balance reserved**. It is not `failed`.
+- Retries use the same `provider_idempotency_key`; the provider must return the original result or be a no-op.
+- A definitive provider failure → `processing -> failed`, releasing the reservation.
+- A success webhook/poll → `processing -> succeeded`, consuming balance.
+- Duplicate webhook delivery is deduplicated by `provider + provider_reference` and/or a recorded provider event key; it may only move through an allowed transition and must not create another refund.
+- Ambiguous state stays `processing` and raises an operator alert; reconciliation resolves it.
+- A refund cannot be `cancelled` after the provider may have processed money; reconcile first.
+
+### 9.5 Refund idempotency
+
+- `refunds.idempotency_key` unique per store.
+- Same key + same canonical payload → return the existing refund and response; no new row.
+- Same key + different payload → `409 IDEMPOTENCY_CONFLICT`.
+- Provider retries use `provider_idempotency_key`; a retry never creates a second provider refund.
+- A refund may have at most one active provider attempt; attempts are recorded as events/outbox retries.
+
+### 9.6 Service contract: `RefundService`
+
+```text
+request(command, idempotencyKey) -> RefundResult
+approve(refundId, actor, expectedVersion) -> RefundResult
+process(refundId, actor, expectedVersion) -> 202 Accepted
+cancel(refundId, actor, reason, expectedVersion) -> RefundResult
+markSucceeded(refundId, providerReference, providerEventId) -> RefundResult
+markFailed(refundId, failureReason, providerEventId) -> RefundResult
+reconcile(paymentId) -> ReconciliationResult
+```
+
+Transaction boundaries:
+
+- `request`: one transaction; payment lock, balance check, refund + history/audit + idempotency row.
+- `approve`, `cancel`, `markSucceeded`, `markFailed`: one transaction; payment/refund lock, transition check, history/audit.
+- `process`: one short transaction recording `processing` and an outbox event; no provider call inside.
+- Provider worker: claims outbox, calls provider, then invokes `markSucceeded`/`markFailed` in a separate transaction.
+- `reconcile`: one transaction; payment/refund locks, provider state comparison, allowed transitions, status recalculation.
+
+Error codes:
+
+| Code | HTTP | Meaning |
+|---|---|---|
+| `REFUND_NOT_FOUND` | 404 | No refund for store |
+| `PAYMENT_NOT_FOUND` | 404 | No payment for store |
+| `REFUND_EXCEEDS_PAYMENT` | 422 | Amount exceeds remaining refundable |
+| `INVALID_TRANSITION` | 409 | Status transition not allowed |
+| `REFUND_ALREADY_PROCESSED` | 409 | Refund is terminal/approved already |
+| `IDEMPOTENCY_CONFLICT` | 409 | Same key, different payload |
+| `PROVIDER_TIMEOUT` | 202 | Provider result unknown; remains processing |
+| `FORBIDDEN` | 403 | Missing `refunds.approve`/`refunds.write` |
+| `VERSION_CONFLICT` | 409 | Optimistic concurrency mismatch |
+
+### 9.7 Reconciliation
+
+A scheduled job must:
+
+1. Find payments with `requested`/`approved`/`processing` refunds or a provider mismatch.
+2. Lock payment, then refunds.
+3. Recompute the reserved/consumed total and remaining balance.
+4. Query provider state by `provider_idempotency_key`/`provider_reference`.
+5. Apply only allowed transitions; write history/audit.
+6. Recompute payment/order payment status from succeeded refunds.
+7. Alert on any total > payment amount or ambiguous processing age.
+8. Never create a duplicate refund to "fix" a mismatch.
+
+### 9.8 Immutable order snapshots
+
+`order_items` is append-only. After insert, no field may be updated or deleted. A correction is a cancellation/return plus a new order; refunds and returns reference the original `order_item_id`. `orders` allows only status/payment_status/timestamps/cancellation reason/version/updated_at to change; the customer, address, item, price and total snapshots are immutable. Enforcement is described in `DATABASE-SCHEMA.md` §9.6.2 and `ARCHITECTURE-DECISIONS.md` (D12).
 
 ## 10. WhatsApp notification
 

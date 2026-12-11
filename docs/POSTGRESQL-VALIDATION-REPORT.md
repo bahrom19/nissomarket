@@ -148,7 +148,7 @@ Result:
 
 ### D.2 Refund approval
 
-The documented refund rules were implemented in a **validation-only** function (`validation_approve_refund`). It locks the refund row and the payment row, sums `approved`/`processing`/`succeeded` refunds, rejects overpayment, and writes status history/audit.
+The documented refund rules at validation time were implemented in a **validation-only** function (`validation_approve_refund`). It locks the refund row and the payment row, sums `approved`/`processing`/`succeeded` refunds, rejects overpayment, and writes status history/audit. After validation, the architecture was tightened so `requested` also reserves balance; the historical harness did not test that newer rule (see §I).
 
 Scenario:
 
@@ -317,3 +317,31 @@ Therefore the architecture is **not ready for staging implementation** as-is. It
 - `validation/postgres/results/checkout/race-*.log`
 - `validation/postgres/results/refund/refund-*.log`
 - Disposable database name: `nissomarket_validation` (not production)
+
+## I. Post-validation remediation (documentation only)
+
+This section was added after the validation run. It does not change the historical test results above. The validation remains **FAIL** because no new application/migration code was implemented or re-tested.
+
+### Resolved in architecture documents
+
+| Finding | Resolution | Status |
+|---|---|---|
+| Refund over-reservation (#4) | One authoritative refundable-balance rule: `requested`/`approved`/`processing` reserve; `succeeded` consumes; `failed`/`cancelled` release. Payment row lock; no release on provider timeout. See `DATABASE-SCHEMA.md` §8.10, `ORDER-FLOW.md` §9, `ARCHITECTURE-DECISIONS.md` D10. | Design resolved; implementation pending |
+| Status transitions bypassed by SQL (#3) | Hybrid enforcement selected: service validation + restricted app role + SECURITY DEFINER transition functions + triggers/history. See `ARCHITECTURE-DECISIONS.md` D11 and `DATABASE-SCHEMA.md` §9.6. | Design resolved; implementation pending |
+| Mutable `order_items` (#5) | Append-only `order_items`; immutable order snapshots; corrections via cancellation/return + new order. See D12 and `DATABASE-SCHEMA.md` §9.6.2. | Design resolved; implementation pending |
+| Missing production migration system (#1) | Versioned, checksummed, advisory-locked, forward-only-by-default migration architecture with CI/staging procedure. See `DATA-MIGRATION-PLAN.md` §8.1 and D13. | Design resolved; real migrations still missing |
+| Missing service contracts (#2) | `CheckoutService`/`RefundService` interfaces, transaction boundaries and error codes added to `ORDER-FLOW.md` §4.5/§9.6. | Design resolved; implementation pending |
+| Idempotency ambiguity (#6) | Persisted idempotency contract with state/hash/response, same-key replay, conflict, retention and cleanup. See `API-DESIGN.md` §3.5 and D14. | Design resolved; implementation pending |
+| Missing test plan | Added `IMPLEMENTATION-INTEGRATION-TEST-PLAN.md`. | Plan added; tests not executed |
+| Stockflow uncertainty (#8) | Stockflow remains disabled; mock-only contract and offline behavior retained. | Blocked pending contract |
+
+### Still unresolved
+
+- The repository still has no approved production up/down migrations or production runner.
+- No application checkout/refund service, transition functions/triggers, restricted roles or idempotency implementation exists.
+- The validation-only harness has not been replaced by service-level integration tests.
+- Real payment/QR provider and Stockflow APIs are unavailable.
+- Owner approvals listed in `IMPLEMENTATION-READINESS-REPORT.md` are outstanding.
+- The architecture is **not** ready for staging until the above are implemented and revalidated.
+
+The next validation run must target the real migrations and service implementation, not `validation/postgres/migrations/`.

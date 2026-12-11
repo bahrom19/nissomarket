@@ -281,6 +281,98 @@ A JSON diff tool should report zero unexpected differences.
 9. Keep JSON/uploads unchanged for the agreed rollback window.
 10. Monitor errors, order creation and stock for at least 48 hours.
 
+## 8.1 Production migration architecture
+
+The validation files in `validation/postgres/migrations/` are **not** approved production migrations. They were reconstructed to test the design. The production system must use reviewed, versioned migrations and a real runner.
+
+### 8.1.1 Naming and ordering
+
+- File: `YYYYMMDDHHMMSS__short_description.sql` (UTC timestamp, lowercase snake case).
+- One concern per migration; never edit an applied migration.
+- Ordering is lexical by timestamp; timestamps must be unique.
+- Include a paired `*.down.sql` only where the change is safely reversible.
+- Mark irreversible/data migrations with a header comment and a forward-fix plan.
+
+### 8.1.2 Metadata
+
+Production `schema_migrations` should record:
+
+| Column | Purpose |
+|---|---|
+| `version` | Timestamp/name; PK |
+| `name` | Human-readable description |
+| `checksum_sha256` | Hash of the exact file |
+| `applied_at` | Commit time |
+| `execution_ms` | Duration |
+| `applied_by` | Migration runner/operator |
+| `success` | Must be true for an applied migration |
+
+Applied migration verification compares the checksum of every file to metadata. A mismatch is a hard stop; do not auto-repair.
+
+### 8.1.3 Locking and concurrency
+
+Before reading pending migrations, the runner acquires a session-level advisory lock:
+
+```sql
+SELECT pg_advisory_lock(hashtext('nissomarket:migrations'));
+```
+
+Only one runner may hold the lock. Use `pg_try_advisory_lock` for a fail-fast CI/staging run. Always release in `finally`/connection close. Do not use a table-row lock that is lost on crash without cleanup.
+
+### 8.1.4 Transactions
+
+- Each migration runs in its own transaction by default, including its metadata insert.
+- Statements that cannot run inside a transaction (`CREATE INDEX CONCURRENTLY`, some extension/operational changes) must be a separate migration marked `-- migrate:no-transaction`, with idempotent guards and explicit failure handling.
+- If a migration fails, its transaction rolls back; no success row is written; the runner stops.
+- DDL and metadata are committed atomically where possible.
+
+### 8.1.5 Failure and recovery
+
+- Fail fast; never continue after a failed migration.
+- Record the failure outside the transaction (operator log/alert) with version, checksum, SQLSTATE and request ID.
+- For a failed reversible migration: fix forward with a new migration or restore the pre-migration backup.
+- For an irreversible data migration: stop writes, restore the pre-migration backup/PITR, fix the transformation, rerun.
+- Never edit an applied migration; never delete a migration row to force a re-run.
+- `DROP SCHEMA`/destructive resets are prohibited outside disposable validation databases.
+
+### 8.1.6 Reversible vs irreversible
+
+| Class | Examples | Down migration? |
+|---|---|---|
+| Reversible schema | add nullable column, add index/table | Tested down allowed |
+| Destructive schema | drop column/table | Do **not** pretend reversible; forward-fix/backup |
+| Data transformation | price conversion, category remap, dedupe | No down; backup + reconciliation + forward-fix |
+| Constraint tightening | add FK/unique after cleanup | Down may be possible but data cleanup is not reversible |
+
+A down migration must be tested on a disposable database. It must not drop data that cannot be reconstructed.
+
+### 8.1.7 CI validation
+
+On every change:
+
+1. Start a clean PostgreSQL 16 container/database.
+2. Apply all pending migrations from zero.
+3. Verify metadata/checksums.
+4. Run schema/constraint/concurrency/integration tests.
+5. Run a second clean apply and compare normalized schema hash.
+6. Test failure injection and migration lock behavior.
+7. Confirm no production credentials are available to the job.
+
+### 8.1.8 Staging procedure
+
+1. Freeze writes or use a maintenance flag.
+2. Take a verified backup/PITR marker.
+3. Run the migration with the advisory lock; capture logs/checksums.
+4. Verify tables/constraints/indexes and row counts.
+5. Run read-only smoke tests and a controlled test order/refund.
+6. Re-enable writes; monitor.
+7. Keep the old JSON/uploads and pre-migration backup for the rollback window.
+8. Record the migration version and operator.
+
+### 8.1.9 Validation artifact boundary
+
+`validation/postgres/migrations/` remains a test fixture. It must not be copied into production migration history, and its checksums are not production migration checksums.
+
 ## 9. Rollback plan
 
 Rollback is required if validation fails, prices differ, images are missing or checkout errors exceed the agreed threshold.

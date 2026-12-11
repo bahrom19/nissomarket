@@ -250,7 +250,7 @@ All parent keys are documented as unique in `DATABASE-SCHEMA.md`; the actual DDL
 - Multiple payments are allowed; `orders.payment_status` is derived, not an override.
 - Payment row transitions are explicit; refunds reference one payment.
 - A refund can be partial; multiple refunds per payment are allowed.
-- Only `succeeded` refunds reduce refundable balance.
+- `requested`, `approved` and `processing` reserve refundable balance; `succeeded` consumes it; `failed`/`cancelled` release it. Only `succeeded` changes payment status to partially/refunded.
 - A refund cannot exceed the payment’s remaining balance; service transaction + reconciliation.
 - Refund after handover requires return policy; inventory restock is explicit, not automatic.
 - Order status does not become “refunded”; payment/refund records carry that state.
@@ -363,4 +363,4 @@ The doc states that Stockflow’s “reserved” must include all integrated cha
 
 The revised documents are internally consistent on the major architecture questions: one MVP stock authority, variant-level SKU uniqueness, separated physical/reservation ownership, first-class refunds, cursor pagination, and privacy/token rules.
 
-Core DDL/constraint and concurrency tests were executed on PostgreSQL 16.15 against reconstructed validation-only DDL. The design is **not yet implementation-ready**: see [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md) for FAIL findings, missing migration/down files and unverified application-level behavior. The ER diagram and document-level relationships remain consistent.
+Core DDL/constraint and concurrency tests were executed on PostgreSQL 16.15 against reconstructed validation-only DDL. The design is **not yet implementation-ready**: see [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md) for the FAIL findings and [`IMPLEMENTATION-READINESS-REPORT.md`](IMPLEMENTATION-READINESS-REPORT.md) for the remediation status, owner decisions and staging gates. The ER diagram and document-level relationships remain consistent.

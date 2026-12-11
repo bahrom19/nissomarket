@@ -102,6 +102,18 @@ Every list endpoint returns the same shape, whether public or admin:
 - No `page` or server-side `total` in list responses; aggregate counts belong to dedicated endpoints (category counts, dashboard).
 - Invalid/expired cursor → `400 INVALID_CURSOR`; do not silently reset to page 1.
 
+### 3.5 Idempotency contract
+
+- Header: `Idempotency-Key` (UUID/opaque, 1–128 chars).
+- Scope: `(store_id, scope, key)`, where scope is `checkout`, `payment` or `refund`.
+- Request hash: SHA-256 over canonical JSON (sorted keys, normalized numbers/strings, no volatile headers).
+- Same key + same hash: return the stored status/body; do not repeat the side effect. If the first request is still in progress, the second waits on the idempotency row and then replays.
+- Same key + different hash: `409 IDEMPOTENCY_CONFLICT`.
+- The idempotency row is inserted and locked in the same transaction as the effect. Response status/body/error code are stored before commit.
+- Retention: **7 days** from creation; cleanup deletes only expired, non-in-use rows. A reused key after expiry is a new request; audit the event.
+- A duplicate request must not create another order, payment, reservation or refund.
+- `payments` and `refunds` also have their own unique idempotency constraints as a second line of defence.
+
 ## 4. Public storefront API
 
 ### 4.1 `GET /api/v1/store`
@@ -389,7 +401,7 @@ All mutations require `reason` and write `audit_logs` + `inventory_movements`.
 | GET | `/orders/{id}/payments` | `orders.read` | All payments and refundable balances |
 | GET | `/orders/{id}/refunds` | `refunds.read` | Refund records and statuses |
 
-Status changes are explicit actions, not arbitrary field edits. Every change writes history and audit.
+Status changes are explicit actions, not arbitrary field edits. Every change writes history and audit. `order_items` and the order’s customer/address/price/total snapshots are immutable; corrections use cancellation/return plus a new order. There is no order-item update endpoint.
 
 Order status set (must match `ORDER-FLOW.md` and the DB check):
 
@@ -408,7 +420,7 @@ out_for_delivery -> completed | cancelled
 completed -> (no order-status rollback; refund is separate)
 ```
 
-Payment status is separate: `unpaid`, `pending`, `partially_paid`, `paid`, `partially_refunded`, `refunded`, `failed`. A payment row itself uses `pending`, `authorized`, `paid`, `failed`, `cancelled`, `partially_refunded`, `refunded`. Refund status: `requested`, `approved`, `processing`, `succeeded`, `failed`, `cancelled`.
+Payment status is separate: `unpaid`, `pending`, `partially_paid`, `paid`, `partially_refunded`, `refunded`, `failed`. A payment row itself uses `pending`, `authorized`, `paid`, `failed`, `cancelled`, `partially_refunded`, `refunded`. Refund status: `requested`, `approved`, `processing`, `succeeded`, `failed`, `cancelled`. `requested`/`approved`/`processing` refunds reserve balance but leave the payment `paid`; only `succeeded` refunds change it to `partially_refunded`/`refunded`.
 
 ### 5.7 Payments and refunds
 
@@ -441,12 +453,27 @@ Refund request:
 Rules:
 
 - Multiple payments per order are allowed; a refund belongs to exactly one payment.
-- Partial refunds and multiple refunds per payment are allowed; total successful refunds cannot exceed the payment amount.
-- `idempotency_key` is required and unique per store.
-- Only `approved` refunds can be processed; success/failure transitions are audited.
-- A refund never deletes or rewrites the original payment.
-- Provider reference is stored separately; no card data.
+- `requested`, `approved` and `processing` **reserve** refundable balance; `succeeded` consumes it; `failed` and `cancelled` release it.
+- The refundable balance is `payment.amount - SUM(refunds with requested/approved/processing/succeeded)` computed under a payment-row lock.
+- A refund request/approval cannot reserve more than the remaining balance. Concurrent requests/approvals serialize on the payment row.
+- Payment status changes to `partially_refunded`/`refunded` only after a `succeeded` refund; requested/approved/processing do not change it.
+- `idempotency_key` is required and unique per store. Same key + same canonical payload returns the existing refund; different payload returns `409 IDEMPOTENCY_CONFLICT`.
+- Only `approved` refunds can be processed. Processing transitions to `succeeded` or `failed`; provider timeouts remain `processing`.
+- A refund never deletes or rewrites the original payment. Provider reference and provider idempotency key are stored separately.
 - Restocking requires the inventory return flow and explicit `restock=true`; do not silently increment stock.
+- `order_items` is immutable; a correction is a cancellation/return plus a new order.
+
+Response behavior:
+
+| Action | Success | Notes |
+|---|---|---|
+| `POST /payments/{id}/refunds` | `201 Created` | Returns refund, remaining refundable, status `requested` |
+| `POST /refunds/{id}/approve` | `200 OK` | `requested -> approved`; approval permission required |
+| `POST /refunds/{id}/process` | `202 Accepted` | `approved -> processing`; provider worker handles the call |
+| `POST /refunds/{id}/cancel` | `200 OK` | Releases reserved balance; rejected if provider state is ambiguous |
+| `GET /payments/{id}/refundable` | `200 OK` | `{amount_minor, reserved_minor, succeeded_minor, remaining_minor}` |
+
+Error codes: `REFUND_EXCEEDS_PAYMENT` (422), `REFUND_NOT_FOUND`/`PAYMENT_NOT_FOUND` (404), `INVALID_TRANSITION`/`REFUND_ALREADY_PROCESSED` (409), `IDEMPOTENCY_CONFLICT` (409), `PROVIDER_TIMEOUT` (202/unknown, keep `processing`), `FORBIDDEN` (403), `VERSION_CONFLICT` (409).
 
 
 ### 5.8 Customers

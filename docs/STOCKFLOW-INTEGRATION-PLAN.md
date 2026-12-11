@@ -1,6 +1,6 @@
 # NISSOMARKET — PHASE 2: STOCKFLOW INTEGRATION PLAN
 
-Status: **future design only**. Stockflow does not yet expose a confirmed API. Nothing in this document should be interpreted as an existing integration, and no integration code was written.
+Status: **mock contract only; integration disabled**. Stockflow has not exposed a confirmed API. Nothing in this document should be interpreted as an existing integration, and no integration code was written. The feature flag `STOCKFLOW_ENABLED` must remain `false` until the contract, mock and reconciliation tests pass.
 
 ## 1. Purpose
 
@@ -20,6 +20,16 @@ We do **not** assume:
 - retries, idempotency or conflict handling already exist on the Stockflow side.
 
 Any of these must be confirmed in writing before implementation.
+
+## 2.1 Mock contract and gating
+
+Before any real connection:
+
+- Build a local mock that implements `/v1/capabilities`, `/v1/stock`, `/v1/allocations`, `/v1/reservations`, `/v1/movements` and webhooks.
+- Contract tests must cover exclusive allocation, monotonic `allocation_version`, replay protection, offline behavior and reconciliation.
+- A contract test must fail if Stockflow returns a generic `available` field without the explicit physical/reservation/allocation fields.
+- The production feature flag remains off; no Stockflow credentials are required for Phase 2.
+- Passing mock tests does **not** validate the real Stockflow API.
 
 ## 3. Proposed division of responsibility
 
@@ -339,6 +349,23 @@ Nissomarket already has the concept of outbox events in the target schema. Use i
 Rollback: disable integration flag, keep local stock authoritative, queue events for later replay, alert Stockflow team.
 
 ## 10. Acceptance criteria for integration readiness
+
+Mock-contract gate (can pass before real API):
+
+1. Mock implements all documented endpoints and error codes.
+2. Exclusive allocation + allocation version tests pass.
+3. Duplicate reservation/release/consume/movement requests are idempotent.
+4. Offline mode continues within the last allocation and blocks when exhausted.
+5. Replay/clock-skew/signature tests pass.
+6. Reconciliation produces zero unexplained drift on fixtures.
+
+Real-integration gate (cannot pass until Stockflow exists):
+
+1. Contract and auth are signed off by both teams.
+2. Real reservation/allocation semantics are proven, including exclusivity.
+3. Shadow/allocation reconciliation is stable for the agreed period.
+4. Rollback to local stock is tested.
+
 
 - Versioned contract and OpenAPI-like schema shared and reviewed.
 - Auth/signature tested, including replay rejection.
