@@ -1,0 +1,45 @@
+Database: nissomarket_foundation
+Migrations: 15
+ pg_advisory_lock
+------------------
+
+(1 row)
+
+== 20261211170000 ==
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211170000__extensions_metadata_roles.sql:19: NOTICE:  role "nissomarket_migrator" has already been granted membership in role "nissomarket_owner" by role "postgres"
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211170000__extensions_metadata_roles.sql:29: NOTICE:  relation "schema_migrations" already exists, skipping
+== 20261211170100 ==
+== 20261211170200 ==
+== 20261211170300 ==
+== 20261211170400 ==
+== 20261211170500 ==
+== 20261211170600 ==
+== 20261211170700 ==
+== 20261211170800 ==
+== 20261211170900 ==
+== 20261211171000 ==
+== 20261211171010 ==
+== 20261211171100 ==
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:385: NOTICE:  trigger "orders_before_insert" for relation "public.orders" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:388: NOTICE:  trigger "orders_before_status" for relation "public.orders" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:391: NOTICE:  trigger "orders_after_status" for relation "public.orders" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:395: NOTICE:  trigger "payments_before_insert" for relation "public.payments" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:398: NOTICE:  trigger "payments_before_status" for relation "public.payments" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:401: NOTICE:  trigger "payments_after_status" for relation "public.payments" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:405: NOTICE:  trigger "reservations_before_status" for relation "public.stock_reservations" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:408: NOTICE:  trigger "reservations_after_status" for relation "public.stock_reservations" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:412: NOTICE:  trigger "order_items_immutable_update" for relation "public.order_items" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:415: NOTICE:  trigger "order_items_immutable_delete" for relation "public.order_items" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:493: NOTICE:  trigger "orders_protect_snapshot" for relation "public.orders" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171100__status_transition_security.sql:496: NOTICE:  trigger "orders_prevent_delete" for relation "public.orders" does not exist, skipping
+== 20261211171200 ==
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:285: NOTICE:  trigger "refunds_balance_guard" for relation "public.refunds" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:288: NOTICE:  trigger "refunds_before_insert" for relation "public.refunds" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:291: NOTICE:  trigger "refunds_before_status" for relation "public.refunds" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:294: NOTICE:  trigger "refunds_after_insert" for relation "public.refunds" does not exist, skipping
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211171200__refund_accounting_security.sql:297: NOTICE:  trigger "refunds_after_status" for relation "public.refunds" does not exist, skipping
+== 20261211171300 ==
+ pg_advisory_unlock
+--------------------
+ t
+(1 row)

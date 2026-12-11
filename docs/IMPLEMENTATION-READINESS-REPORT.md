@@ -1,6 +1,6 @@
 # NISSOMARKET — PHASE 2: IMPLEMENTATION READINESS REPORT
 
-Status: **architecture remediation documented; not implemented**. This report does not claim staging or production readiness. The PostgreSQL validation run remains **FAIL** until real migrations, services and the mandated tests are implemented and executed.
+Status: **architecture remediation documented; not implemented**. This report does not claim staging or production readiness. The historical PostgreSQL validation report remains **FAIL**. Phase 1/2 foundation components are implemented and tested, but service-level staging integration is not.
 
 ## 1. Scope
 
@@ -10,27 +10,26 @@ This report resolves the architecture/test-plan gaps identified in [`POSTGRESQL-
 
 | Validation finding | Resolution | Where defined | Status |
 |---|---|---|---|
-| Refund over-reservation / missing authoritative balance | One formula: `remaining = payment.amount - SUM(refunds with requested/approved/processing/succeeded)`. Payment row locked first. `processing` stays reserved through provider timeout. | `DATABASE-SCHEMA.md` §8.10, `ORDER-FLOW.md` §9, D10 | Design resolved; implementation pending |
-| Invalid status transitions allowed by direct SQL | Hybrid: service validation + restricted DB role + `SECURITY DEFINER` transition functions + triggers/history. | D11, `DATABASE-SCHEMA.md` §9.6, `ORDER-FLOW.md` §9.3 | Design resolved; implementation pending |
-| Mutable `order_items` / snapshot discrepancy | `order_items` append-only; order customer/address/price/total snapshots immutable; corrections via cancellation/return + new order. | D12, `DATABASE-SCHEMA.md` §9.6.2 | Design resolved; implementation pending |
-| No production migration architecture | Versioned/checksummed/advisory-locked/forward-first migration system; irreversible data migrations use backup/forward-fix, not destructive down. | D13, `DATA-MIGRATION-PLAN.md` §8.1 | Design resolved; real migrations still missing |
-| No checkout/refund service contract | `CheckoutService` and `RefundService` interfaces, transaction boundaries, error codes and provider-worker flow. | `ORDER-FLOW.md` §4.5/§9.6, `API-DESIGN.md` §5.7 | Design resolved; implementation pending |
-| Idempotency ambiguity | Persisted idempotency row: state/hash/response, same-key replay, different-payload conflict, concurrent wait, 7-day retention. | D14, `API-DESIGN.md` §3.5 | Design resolved; implementation pending |
+| Refund over-reservation / missing authoritative balance | One formula: `remaining = payment.amount - SUM(refunds with requested/approved/processing/succeeded)`. Payment row locked first. `processing` stays reserved through provider timeout. | `DATABASE-SCHEMA.md` §8.10, `ORDER-FLOW.md` §9, D10; `app_request_refund`/`refund_balance_guard` | **DB implemented + tested**; provider worker pending |
+| Invalid status transitions allowed by direct SQL | Hybrid: service validation + restricted DB role + `SECURITY DEFINER` transition functions + triggers/history. | D11, `DATABASE-SCHEMA.md` §9.6; `app_transition_*` + triggers | **DB implemented + tested** |
+| Mutable `order_items` / snapshot discrepancy | `order_items` append-only; order customer/address/price/total snapshots immutable; corrections via cancellation/return + new order. | D12; immutability triggers/privileges | **DB implemented + tested** |
+| No production migration architecture | Versioned/checksummed/advisory-locked/forward-first migration system; irreversible data migrations use backup/forward-fix, not destructive down. | D13, `DATA-MIGRATION-PLAN.md` §8.1; `migrations/`, `scripts/migrate.sh` | **Implemented + tested**; staging credentials pending |
+| No checkout/refund service contract | `CheckoutService` and `RefundService` interfaces, transaction boundaries, error codes and provider-worker flow. | `ORDER-FLOW.md` §4.5/§9.6, `API-DESIGN.md` §5.7 | Design resolved; checkout service pending; refund DB functions implemented |
+| Idempotency ambiguity | Persisted idempotency row: state/hash/response, same-key replay, different-payload conflict, concurrent wait, 7-day retention. | D14, `API-DESIGN.md` §3.5; `app_idempotency_*` | **DB implemented + tested**; service wiring pending |
 | Missing integration test plan | Added `IMPLEMENTATION-INTEGRATION-TEST-PLAN.md` with concurrency, transition, idempotency, refund, outbox, security tests. | Test plan | Plan added; not executed |
 | Stockflow uncertainty | Integration disabled; mock-only contract, allocation versioning, replay/offline/reconciliation gates. | `STOCKFLOW-INTEGRATION-PLAN.md` | Blocked pending contract/API |
 
 ## 3. Unresolved findings / blockers
 
-1. **No approved production migrations.** `validation/postgres/migrations/` is reconstructed test DDL and must not be promoted.
-2. **No application service implementation.** Checkout, refund, transition functions/triggers, restricted roles, idempotency and reconciliation are not implemented.
-3. **No real migration runner/down strategy.** The architecture is documented, but no code/CI exists.
-4. **No service-level revalidation.** The prior 58-test run used validation harnesses; it did not test the real service, the new idempotency state columns, `provider_idempotency_key`, transition triggers/functions or immutable-order enforcement.
-5. **No real payment/QR provider.** Provider timeout/retry/webhook behavior is contract-only.
-6. **Stockflow remains disabled/unavailable.** Mock contract only; no real API validated.
-7. **Railway volume/backup remains unverified.** Out of scope for this disposable validation.
-8. **Owner/legal approvals outstanding** (see §4).
-9. **No production data migration** has been authorized or performed.
-10. **The validation report remains FAIL**; remediation is documentation-only.
+1. **No application service implementation.** Checkout/order creation, provider worker, reconciliation and outbox are not implemented. Refund/status/idempotency DB functions exist, but no service invokes them end-to-end.
+2. **No real provider or Stockflow.** Provider timeout/retry/webhook/reconciliation and Stockflow mock/contract tests are not executed.
+3. **No inventory expiry/cancellation/return orchestration.**
+4. **No staging/production migration run.** The 15 production migrations ran only on disposable PostgreSQL; Railway credentials/secrets were not used.
+5. **Migration runner concurrent contention, real credential separation and staging restore were not tested.**
+6. **Railway volume/backup remains unverified.**
+7. **Owner/legal approvals outstanding** (see §4).
+8. **No production data migration** has been authorized or performed.
+9. **The historical validation report remains FAIL.** The foundation tests pass, but they do not constitute staging readiness.
 
 ## 4. Architecture decisions requiring owner approval
 

@@ -1,0 +1,19 @@
+SET
+ app_transition_refund
+-----------------------
+ approved
+(1 row)
+
+ app_transition_refund
+-----------------------
+ processing
+(1 row)
+
+ app_transition_refund
+-----------------------
+ succeeded
+(1 row)
+
+RESET
+partially_refunded
+1

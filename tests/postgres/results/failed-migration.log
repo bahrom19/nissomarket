@@ -1,0 +1,25 @@
+Database: nissomarket_foundation
+Migrations: 16
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.089k8U8d1q:6: NOTICE:  relation "schema_migrations" already exists, skipping
+ pg_advisory_lock
+------------------
+
+(1 row)
+
+== 20261211170000 ==
+== 20261211170100 ==
+== 20261211170200 ==
+== 20261211170300 ==
+== 20261211170400 ==
+== 20261211170500 ==
+== 20261211170600 ==
+== 20261211170700 ==
+== 20261211170800 ==
+== 20261211170900 ==
+== 20261211171000 ==
+== 20261211171010 ==
+== 20261211171100 ==
+== 20261211171200 ==
+== 20261211171300 ==
+== 20261211171400 ==
+psql:/tmp/nisso-migrations-bad2/20261211171400__intentional_failure.sql:2: ERROR:  division by zero

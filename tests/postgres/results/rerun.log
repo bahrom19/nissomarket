@@ -1,0 +1,27 @@
+Database: nissomarket_foundation
+Migrations: 15
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.ztRqn1yzS1:6: NOTICE:  relation "schema_migrations" already exists, skipping
+ pg_advisory_lock
+------------------
+
+(1 row)
+
+== 20261211170000 ==
+== 20261211170100 ==
+== 20261211170200 ==
+== 20261211170300 ==
+== 20261211170400 ==
+== 20261211170500 ==
+== 20261211170600 ==
+== 20261211170700 ==
+== 20261211170800 ==
+== 20261211170900 ==
+== 20261211171000 ==
+== 20261211171010 ==
+== 20261211171100 ==
+== 20261211171200 ==
+== 20261211171300 ==
+ pg_advisory_unlock
+--------------------
+ t
+(1 row)

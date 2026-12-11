@@ -277,16 +277,31 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 **Complexity:** XL, external dependency.
 
-## 11.1 Remediation overlay (after validation FAIL)
+## 11.1 Foundation implementation status (2026-12-11)
+
+Implemented and tested on disposable PostgreSQL 16.15:
+
+- Production `migrations/` with 15 timestamped migrations (separate from validation fixtures).
+- `scripts/migrate.sh` with advisory lock, checksums, applied verification, per-migration transactions and rerun behavior.
+- Roles `nissomarket_owner`, `nissomarket_migrator`, `nissomarket_app`.
+- Status functions/triggers for orders, payments, refunds, reservations.
+- Immutable `order_items` and protected order snapshots.
+- Refund balance guard/request/transition functions with payment-row locking.
+- Idempotency begin/complete/cleanup functions with 7-day retention.
+
+Evidence: [`POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md`](POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md).
+Remaining: checkout/outbox service, provider worker/reconciliation, inventory expiry, real provider/Stockflow, staging migration credentials.
+
+## 11.2 Remediation overlay (after validation FAIL)
 
 The validation report remains FAIL until the remediation phases in [`IMPLEMENTATION-READINESS-REPORT.md`](IMPLEMENTATION-READINESS-REPORT.md) are implemented and re-tested.
 
 | Overlay | Work | Dependency |
 |---|---|---|
-| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Owner approval; Phase 1 |
-| R2 | App/migration/read-only roles; transition functions/triggers; immutable `order_items` | R1 |
-| R3 | Persisted idempotency and real checkout service | R1, R2 |
-| R4 | Refund accounting (requested/approved/processing reserve; succeeded consumes; failed/cancelled release), provider worker, reconciliation | R2, R3 |
+| R1 | Real versioned migrations, checksums, advisory lock, forward-fix policy | Implemented (15 migrations) |
+| R2 | App/migration/read-only roles; transition functions/triggers; immutable `order_items` | Implemented (DB) |
+| R3 | Persisted idempotency; real checkout service | Idempotency implemented; checkout service missing |
+| R4 | Refund accounting (requested/approved/processing reserve; succeeded consumes; failed/cancelled release), provider worker, reconciliation | DB accounting implemented; provider/reconciliation missing |
 | R5 | Service-level integration suite from `IMPLEMENTATION-INTEGRATION-TEST-PLAN.md` | R3, R4 |
 | R6 | Staging pilot, backup/restore drill, owner sign-off | R5 |
 

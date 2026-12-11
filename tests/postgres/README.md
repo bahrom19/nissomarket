@@ -1,0 +1,26 @@
+# PostgreSQL foundation tests
+
+Disposable-database tests for the Phase 1/2 foundation.
+
+## Prerequisites
+
+- PostgreSQL 16 (the validation used 16.15).
+- A disposable database; never production.
+- Roles created by migration `20261211170000`.
+- `psql`/`PGHOST`, `PGPORT`, `PGUSER`, `PGDATABASE`; credentials via environment.
+
+## Run
+
+```bash
+PGPASSWORD='<disposable-only>' PGHOST=... PGPORT=... PGUSER=postgres \
+  PGDATABASE=nissomarket_foundation scripts/migrate.sh
+
+PGPASSWORD='<disposable-only>' ... psql ... -f tests/postgres/fixtures.sql
+PGPASSWORD='<disposable-only>' ... psql ... -f tests/postgres/concurrency_fixtures.sql
+PGPASSWORD='<disposable-only>' ... tests/postgres/run_security_tests.sh
+PGPASSWORD='<disposable-only>' ... tests/postgres/run_concurrency.sh
+```
+
+The scripts use superuser `SET SESSION AUTHORIZATION` to exercise `nissomarket_app`; production must use separate login credentials. No credentials are stored here.
+
+`results/` contains sanitized evidence from the 2026-12-11 disposable run.

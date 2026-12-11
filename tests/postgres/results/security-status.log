@@ -1,0 +1,34 @@
+== roles / privileges ==
+PASS app cannot update orders directly
+PASS app cannot update order_items directly
+PASS app cannot delete order_items
+PASS app cannot read schema_migrations
+PASS app cannot insert refunds directly
+PASS owner cannot update order_items
+PASS owner cannot mutate order snapshot
+PASS owner cannot delete orders
+== status transitions ==
+PASS valid order transition pending->confirmed
+PASS invalid order transition confirmed->completed
+PASS invalid payment transition paid->failed
+PASS valid reservation active->consumed
+PASS terminal reservation cannot be released
+== refund accounting ==
+PASS requested reserves 50k
+PASS requested cannot jump to succeeded
+PASS owner direct over-refund is blocked
+== release paths ==
+PASS cancel requested refund
+PASS cancel restores full balance
+PASS approve failed-path refund
+PASS process failed-path refund
+PASS fail processing refund
+PASS failed refund releases balance
+== idempotency ==
+PASS idempotency begin
+PASS idempotency complete
+PASS same key replay
+PASS different payload conflicts
+PASS idempotency cleanup
+PASS expired key removed
+RESULT PASS=28 FAIL=0

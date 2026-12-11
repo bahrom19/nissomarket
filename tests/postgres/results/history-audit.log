@@ -1,0 +1,7 @@
+      kind       | count
+-----------------+-------
+ order_history   |     1
+ payment_history |     1
+ refund_history  |    13
+ audit           |    16
+(4 rows)
