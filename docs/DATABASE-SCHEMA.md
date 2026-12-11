@@ -190,12 +190,11 @@ Indexes: unique `token_hash`; `(user_id)`, `(expires_at)`.
 | `email` | `text` | yes | Optional, lower-case |
 | `full_name` | `text` | no | Latest known name |
 | `locale` | `text` | no | `ru`/`kk`, default `ru` |
-| `marketing_consent` | `boolean` | no | Default `false` |
 | `anonymized_at` | `timestamptz` | yes | For privacy deletion |
 | `created_at` | `timestamptz` | no |  |
 | `updated_at` | `timestamptz` | no |  |
 
-`UNIQUE(phone)`. Do not use phone as PK; numbers can change and PII must be replaceable.
+`UNIQUE(phone)`. Do not use phone as PK; numbers can change and PII must be replaceable. Marketing/processing consent is **not** stored here; `customer_consents` is the single source of truth.
 
 ### 5.2 `customer_addresses`
 
@@ -218,6 +217,42 @@ Indexes: unique `token_hash`; `(user_id)`, `(expires_at)`.
 
 Index: `(customer_id)`; partial unique `(customer_id) WHERE is_default`.
 
+### 5.3 `customer_consents`
+
+Stores consent evidence for personal-data processing and marketing. Do not treat a checkbox without this row as valid consent.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `customer_id` | `uuid` | no | FK `customers.id`, `ON DELETE CASCADE` |
+| `consent_type` | `text` | no | `personal_data`, `marketing`, `whatsapp_notifications` |
+| `granted` | `boolean` | no |  |
+| `policy_version` | `text` | no | Version of the privacy notice |
+| `source` | `text` | no | `checkout`, `admin`, `import` |
+| `granted_at` | `timestamptz` | no |  |
+| `revoked_at` | `timestamptz` | yes |  |
+| `created_at` | `timestamptz` | no |  |
+
+Index `(customer_id, consent_type, created_at DESC)`. Current consent is the newest non-revoked row per type. Marketing is optional and must never be a condition of checkout.
+
+### 5.4 `privacy_requests`
+
+Audit trail for access, correction, deletion and anonymization requests.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `customer_id` | `uuid` | yes | FK `customers.id`; null if identity not verified |
+| `request_type` | `text` | no | `access`, `correction`, `deletion`, `anonymization`, `portability` |
+| `status` | `text` | no | `received`, `verifying`, `in_progress`, `completed`, `rejected` |
+| `received_at` | `timestamptz` | no |  |
+| `completed_at` | `timestamptz` | yes |  |
+| `handled_by` | `uuid` | yes | FK `users.id` |
+| `notes` | `text` | yes | No unnecessary PII |
+| `created_at` | `timestamptz` | no |  |
+
+Index `(customer_id, received_at)`, `(status, received_at)`.
+
 ## 6. Catalog
 
 ### 6.1 `categories`
@@ -233,7 +268,7 @@ Index: `(customer_id)`; partial unique `(customer_id) WHERE is_default`.
 | `created_at` | `timestamptz` | no |  |
 | `updated_at` | `timestamptz` | no |  |
 
-`UNIQUE(store_id, code)`. Index `(store_id, parent_id, sort_order)`. Constraint: parent must belong to same store (enforced in service or composite FK).
+`UNIQUE(store_id, code)`, `UNIQUE(id, store_id)` to support composite foreign keys. Index `(store_id, parent_id, sort_order)`. Constraint: parent must belong to same store; enforce with a composite FK `(parent_id, store_id) REFERENCES categories(id, store_id)` (nullable parent allowed).
 
 The 16 current root categories are inserted as roots, with translations below.
 
@@ -257,7 +292,6 @@ The 16 current root categories are inserted as roots, with translations below.
 | `store_id` | `uuid` | no | FK `stores.id`, `ON DELETE RESTRICT` |
 | `category_id` | `uuid` | no | FK `categories.id`, `ON DELETE RESTRICT` |
 | `legacy_id` | `text` | yes | Preserves `products.json` `id`; unique per store |
-| `sku` | `text` | no | Unique per store; migration generates stable SKU |
 | `status` | `text` | no | `draft`, `active`, `archived` |
 | `sale_unit` | `text` | no | `piece`, `kilogram`, `litre`, `package` |
 | `package_label` | `text` | yes | Display label, e.g. `500 г`, `1 л`, `10 шт` |
@@ -279,24 +313,26 @@ Constraints:
 - `CHECK (compare_at_price_minor IS NULL OR compare_at_price_minor >= base_price_minor)` — business decision; some stores show old price lower than current, but for this store reject.
 - `CHECK (sale_unit IN (...))`.
 - `CHECK (net_content_amount IS NULL OR net_content_amount > 0)`.
-- `UNIQUE(store_id, sku)`.
+- No SKU on `products`: the sellable SKU lives on `product_variants`, where `UNIQUE(store_id, sku)` is enforceable.
 - Partial unique `UNIQUE(store_id, legacy_id) WHERE legacy_id IS NOT NULL`.
-- FK category must belong to same store (enforce in service or composite FK).
+- `UNIQUE(id, store_id)` to support composite foreign keys.
+- Composite FK `(category_id, store_id) REFERENCES categories(id, store_id)` protects the product/category/store relationship.
 - Indexes: `(store_id, status)`, `(store_id, category_id)`, `(store_id, is_featured)`, GIN `metadata` only if queried.
 
 ### 6.4 `product_translations`
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
-| `product_id` | `uuid` | no | FK `products.id`, `ON DELETE CASCADE` |
+| `product_id` | `uuid` | no | Composite FK `(product_id, store_id) → products(id, store_id)`, `ON DELETE CASCADE` |
+| `store_id` | `uuid` | no | Denormalized for scoped slug uniqueness; FK `stores.id` |
 | `locale` | `text` | no | `ru`/`kk` |
 | `name` | `text` | no |  |
-| `slug` | `text` | no | URL-safe |
+| `slug` | `text` | no | URL-safe; unique per store/locale |
 | `short_description` | `text` | yes | Card text |
 | `description` | `text` | yes | Full text |
 | `details` | `jsonb` | no | Array of strings; default `[]` |
 
-`PRIMARY KEY(product_id, locale)`; index `(locale, name gin_trgm_ops)` for MVP search; later full-text search with `tsvector` and language config. `slug` unique per store/locale (store_id denormalized or join).
+`PRIMARY KEY(product_id, locale)`, `UNIQUE(store_id, locale, slug)`; index `(store_id, locale, name gin_trgm_ops)` for MVP search; later full-text search with `tsvector` and language config. The composite FK protects the product/store relationship.
 
 ### 6.5 `product_images`
 
@@ -312,9 +348,10 @@ Constraints:
 | `height` | `integer` | yes |  |
 | `checksum_sha256` | `char(64)` | no | Integrity verification |
 | `sort_order` | `integer` | no | Default `0` |
+| `is_primary` | `boolean` | no | Default `false` |
 | `created_at` | `timestamptz` | no |  |
 
-`UNIQUE(product_id, sort_order)`; index `(product_id)`. Only one primary image can be enforced with `is_primary` + partial unique, or convention `sort_order=0`. Add `is_primary boolean` and partial unique `(product_id) WHERE is_primary`.
+`UNIQUE(product_id, sort_order)`; partial unique `(product_id) WHERE is_primary`; index `(product_id)`. The service must ensure at most one primary image; the partial unique index enforces it.
 
 ### 6.6 `product_variants`
 
@@ -323,7 +360,8 @@ A sellable unit. Existing products with no sizes get one default variant; sizes 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `uuid` | no | PK |
-| `product_id` | `uuid` | no | FK `products.id`, `ON DELETE CASCADE` |
+| `store_id` | `uuid` | no | Denormalized owner store; FK `stores.id` |
+| `product_id` | `uuid` | no | FK; composite `(product_id, store_id) → products(id, store_id)` |
 | `variant_key` | `text` | no | `default`, `500g`, `1l`, `m`, etc.; unique per product |
 | `size_label` | `text` | yes | Legacy `sizes` value; null for default |
 | `sku` | `text` | no | Unique per store |
@@ -335,54 +373,50 @@ A sellable unit. Existing products with no sizes get one default variant; sizes 
 | `created_at` | `timestamptz` | no |  |
 | `updated_at` | `timestamptz` | no |  |
 
-Constraints: `UNIQUE(product_id, variant_key)`, `UNIQUE(store_id, sku)` via product join or denormalized store_id; partial unique `(product_id) WHERE is_default`; prices non-negative. Index `(product_id, is_active)`.
+Constraints:
+
+- `UNIQUE(store_id, sku)` — SKU is unique **per store across all products**, which is the required operational rule.
+- `UNIQUE(product_id, variant_key)`.
+- `UNIQUE(id, store_id)` to support composite foreign keys from order items and stock rows.
+- Composite FK `(product_id, store_id) REFERENCES products(id, store_id)` protects the product/store relationship.
+- Partial unique `(product_id) WHERE is_default`.
+- `CHECK (price_minor IS NULL OR price_minor >= 0)`; `CHECK (compare_at_price_minor IS NULL OR price_minor IS NULL OR compare_at_price_minor >= price_minor)`.
+
+Indexes: `(product_id, is_active)`, `(store_id, sku)`.
 
 ## 7. Inventory
 
-### 7.1 `inventory`
+### 7.1 `store_inventory` (authoritative for MVP)
 
-Central physical stock per variant. In a single-store deployment this mirrors the physical stock; later it can represent the central warehouse.
-
-| Column | Type | Null | Notes |
-|---|---|---|---|
-| `variant_id` | `uuid` | no | PK, FK `product_variants.id`, `ON DELETE RESTRICT` |
-| `on_hand` | `numeric(14,3)` | no | Physical quantity |
-| `reserved` | `numeric(14,3)` | no | Active reservations |
-| `safety_stock` | `numeric(14,3)` | no | Default `0` |
-| `version` | `integer` | no | Optimistic lock, default `0` |
-| `updated_at` | `timestamptz` | no |  |
-
-Checks: `on_hand >= 0`, `reserved >= 0`, `safety_stock >= 0`, `reserved <= on_hand - safety_stock` (or allow safety stock overlap with explicit policy). `available` is computed, not stored.
-
-### 7.2 `store_inventory`
-
-Sellable stock for a particular store. This is the operational row locked during checkout.
+There is exactly **one stock authority in the MVP**: `store_inventory`. It is scoped by store and variant, and it is the row locked during checkout.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `store_id` | `uuid` | no | FK `stores.id` |
-| `variant_id` | `uuid` | no | FK `product_variants.id` |
-| `on_hand` | `numeric(14,3)` | no |  |
-| `reserved` | `numeric(14,3)` | no |  |
-| `safety_stock` | `numeric(14,3)` | no |  |
-| `version` | `integer` | no | Default `0` |
+| `variant_id` | `uuid` | no | Composite FK `(variant_id, store_id) → product_variants(id, store_id)` |
+| `on_hand` | `numeric(14,3)` | no | Physical quantity at this store in MVP; allocated sellable on-hand in a future Stockflow mode (not global physical stock) |
+| `reserved` | `numeric(14,3)` | no | Active checkout reservations |
+| `safety_stock` | `numeric(14,3)` | no | Buffer not offered for sale |
+| `version` | `integer` | no | Optimistic lock, default `0` |
 | `updated_at` | `timestamptz` | no |  |
 
-`PRIMARY KEY(store_id, variant_id)`. Same checks. Index `(variant_id)`. For MVP, `inventory` and `store_inventory` are updated in one transaction; Stockflow may later own `inventory` and allocation jobs maintain `store_inventory`.
+`PRIMARY KEY(store_id, variant_id)`. Index `(variant_id)`. Checks: `on_hand >= 0`, `reserved >= 0`, `safety_stock >= 0`, `reserved <= on_hand`. `available = on_hand - reserved - safety_stock`; it may be zero or negative when safety stock exceeds on-hand, which means the product is not sellable. Do **not** add a check that forbids `on_hand < safety_stock`; that would make legitimate low-stock states impossible.
 
-### 7.3 `inventory_movements`
+Future central warehouse: add a new `stock_locations` table and a `location_inventory` table; keep `store_inventory` as the store allocation. A store row is then derived from an allocation/transfer ledger, not by duplicating `on_hand` in two mutable tables. This avoids a second source of truth in the MVP.
 
-Append-only ledger. Never update/delete rows in normal operation.
+### 7.2 `inventory_movements`
+
+Append-only ledger. Never update/delete rows in normal operation. In the MVP `store_id` is required; a future central warehouse adds `location_id` and keeps `store_id` for store-level movements.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `uuid` | no | PK |
-| `store_id` | `uuid` | yes | Null for central warehouse |
-| `variant_id` | `uuid` | no | FK |
-| `movement_type` | `text` | no | `receipt`, `reservation`, `reservation_release`, `sale`, `return`, `adjustment`, `transfer_in`, `transfer_out`, `waste`, `stocktake` |
+| `store_id` | `uuid` | no | FK `stores.id` |
+| `variant_id` | `uuid` | no | Composite FK `(variant_id, store_id) → product_variants(id, store_id)` |
+| `movement_type` | `text` | no | `receipt`, `allocation`, `reservation`, `reservation_release`, `sale`, `return`, `adjustment`, `transfer_in`, `transfer_out`, `waste`, `stocktake` |
 | `on_hand_delta` | `numeric(14,3)` | no | Default `0` |
 | `reserved_delta` | `numeric(14,3)` | no | Default `0` |
-| `order_id` | `uuid` | yes | FK `orders.id` |
+| `order_id` | `uuid` | yes | Composite FK `(order_id, store_id) → orders(id, store_id)` when set |
 | `reference_type` | `text` | yes | `order`, `manual`, `stockflow`, etc. |
 | `reference_id` | `text` | yes | External ID |
 | `reason` | `text` | yes | Required for adjustment/waste |
@@ -390,19 +424,19 @@ Append-only ledger. Never update/delete rows in normal operation.
 | `idempotency_key` | `text` | yes | Unique when present |
 | `created_at` | `timestamptz` | no |  |
 
-Constraints: `CHECK (on_hand_delta <> 0 OR reserved_delta <> 0)`; unique partial `(idempotency_key) WHERE idempotency_key IS NOT NULL`; index `(variant_id, created_at)`, `(order_id)`, `(movement_type, created_at)`.
+Constraints: `CHECK (on_hand_delta <> 0 OR reserved_delta <> 0)`; unique partial `(store_id, idempotency_key) WHERE idempotency_key IS NOT NULL`; indexes `(store_id, variant_id, created_at)`, `(order_id)`, `(movement_type, created_at)`.
 
-### 7.4 `stock_reservations`
+### 7.3 `stock_reservations`
 
-Tracks the lifecycle of a checkout reservation.
+Tracks the lifecycle of a checkout reservation. Nissomarket owns this reservation ledger even when Stockflow later owns physical stock.
 
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `uuid` | no | PK |
-| `order_id` | `uuid` | no | FK `orders.id` |
-| `order_item_id` | `uuid` | no | FK `order_items.id` |
-| `store_id` | `uuid` | no |  |
-| `variant_id` | `uuid` | no |  |
+| `order_id` | `uuid` | no | Composite FK `(order_id, store_id) → orders(id, store_id)` |
+| `order_item_id` | `uuid` | no | Composite FK `(order_item_id, order_id, store_id) → order_items(id, order_id, store_id)` |
+| `store_id` | `uuid` | no | FK `stores.id` |
+| `variant_id` | `uuid` | no | Composite FK `(variant_id, store_id) → product_variants(id, store_id)` |
 | `quantity` | `numeric(14,3)` | no | `> 0` |
 | `status` | `text` | no | `active`, `released`, `consumed`, `expired` |
 | `expires_at` | `timestamptz` | no | Typically 15–30 min |
@@ -410,7 +444,7 @@ Tracks the lifecycle of a checkout reservation.
 | `released_at` | `timestamptz` | yes |  |
 | `consumed_at` | `timestamptz` | yes |  |
 
-`UNIQUE(order_item_id)`; index `(status, expires_at)`, `(variant_id, status)`.
+`UNIQUE(order_item_id)`; `CHECK (status IN ('active','released','consumed','expired'))`; index `(status, expires_at)`, `(store_id, variant_id, status)`. Composite FKs prevent mixing orders, items, variants or stores.
 
 ## 8. Orders
 
@@ -432,10 +466,10 @@ Per-store, per-period sequence for human order numbers.
 |---|---|---|---|
 | `id` | `uuid` | no | PK |
 | `store_id` | `uuid` | no | FK |
-| `order_number` | `text` | no | Unique per store, e.g. `NS-SAT-20261211-000123` |
+| `order_number` | `text` | no | Globally unique, e.g. `NS-SAT-20261211-000123`; includes store code |
 | `customer_id` | `uuid` | no | FK `customers.id`; guest is upserted by phone |
 | `status` | `text` | no | `pending`, `confirmed`, `preparing`, `ready`, `out_for_delivery`, `completed`, `cancelled`, `expired` |
-| `payment_status` | `text` | no | `unpaid`, `pending`, `paid`, `refunded`, `failed` |
+| `payment_status` | `text` | no | `unpaid`, `pending`, `partially_paid`, `paid`, `partially_refunded`, `refunded`, `failed` |
 | `fulfillment_type` | `text` | no | `delivery`, `pickup` |
 | `locale` | `text` | no | `ru`/`kk` |
 | `currency` | `char(3)` | no |  |
@@ -449,7 +483,9 @@ Per-store, per-period sequence for human order numbers.
 | `delivery_address` | `jsonb` | yes | Snapshot; null for pickup |
 | `comment` | `text` | yes |  |
 | `idempotency_key` | `text` | no | Unique per store |
-| `public_token_hash` | `text` | yes | Hashed guest order lookup token |
+| `public_token_hash` | `text` | yes | SHA-256/HMAC hash of guest order token; never the raw token |
+| `public_token_expires_at` | `timestamptz` | yes | Guest token expiry, e.g. 30 days |
+| `public_token_revoked_at` | `timestamptz` | yes | Explicit revocation |
 | `placed_at` | `timestamptz` | no |  |
 | `reserved_until` | `timestamptz` | yes | Reservation expiry |
 | `confirmed_at` | `timestamptz` | yes |  |
@@ -462,11 +498,14 @@ Per-store, per-period sequence for human order numbers.
 
 Constraints:
 
-- `UNIQUE(store_id, order_number)`, `UNIQUE(store_id, idempotency_key)`.
+- `UNIQUE(order_number)` (the store code is part of the number), `UNIQUE(store_id, idempotency_key)`, `UNIQUE(id, store_id)` (for child composite FKs).
+- Partial unique `(public_token_hash) WHERE public_token_hash IS NOT NULL` for guest lookup.
+- `CHECK ((public_token_hash IS NULL AND public_token_expires_at IS NULL) OR (public_token_hash IS NOT NULL AND public_token_expires_at IS NOT NULL))`.
 - `CHECK (subtotal_minor >= 0 AND discount_minor >= 0 AND delivery_minor >= 0 AND total_minor >= 0)`.
 - `CHECK (total_minor = subtotal_minor - discount_minor + delivery_minor)` (application must compute exactly; DB guard).
 - `CHECK (fulfillment_type = 'pickup' OR delivery_address IS NOT NULL)`.
-- status/payment checks.
+- `CHECK (status IN ('pending','confirmed','preparing','ready','out_for_delivery','completed','cancelled','expired'))`.
+- `CHECK (payment_status IN ('unpaid','pending','partially_paid','paid','partially_refunded','refunded','failed'))`.
 - Indexes: `(store_id, status, placed_at DESC)`, `(customer_id, placed_at DESC)`, `(customer_phone)`, `(reserved_until) WHERE status = 'pending'`.
 
 ### 8.3 `order_items`
@@ -476,10 +515,11 @@ Immutable snapshots of what was sold.
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `uuid` | no | PK |
-| `order_id` | `uuid` | no | FK `orders.id`, `ON DELETE CASCADE` |
+| `store_id` | `uuid` | no | Denormalized; FK `stores.id` |
+| `order_id` | `uuid` | no | Composite FK `(order_id, store_id) → orders(id, store_id)`, `ON DELETE CASCADE` |
 | `line_no` | `integer` | no |  |
-| `product_id` | `uuid` | no | FK, `ON DELETE RESTRICT` |
-| `variant_id` | `uuid` | no | FK, `ON DELETE RESTRICT` |
+| `product_id` | `uuid` | no | Composite FK `(product_id, store_id) → products(id, store_id)`, `ON DELETE RESTRICT` |
+| `variant_id` | `uuid` | no | Composite FK `(variant_id, store_id) → product_variants(id, store_id)`, `ON DELETE RESTRICT` |
 | `sku` | `text` | no | Snapshot |
 | `name_ru` | `text` | no | Snapshot |
 | `name_kk` | `text` | yes | Snapshot |
@@ -491,7 +531,7 @@ Immutable snapshots of what was sold.
 | `line_total_minor` | `bigint` | no |  |
 | `created_at` | `timestamptz` | no |  |
 
-`UNIQUE(order_id, line_no)`; indexes `(order_id)`, `(variant_id)`, `(product_id)`. Checks: qty>0, prices>=0, line total consistent.
+`UNIQUE(order_id, line_no)`, `UNIQUE(id, store_id)`, `UNIQUE(id, order_id, store_id)`; indexes `(order_id)`, `(store_id, variant_id)`, `(product_id)`. Checks: qty>0, prices>=0, line total consistent. The composite FKs prevent an order item from mixing a store, product and variant from different stores.
 
 ### 8.4 `order_status_history`
 
@@ -509,23 +549,125 @@ Index `(order_id, created_at)`.
 
 ### 8.5 `payments`
 
+An order may have **multiple payments** (for example, part cash and part QR, or a deposit plus balance). Refunds reference a specific payment.
+
 | Column | Type | Null | Notes |
 |---|---|---|---|
 | `id` | `uuid` | no | PK |
-| `order_id` | `uuid` | no | FK `orders.id` |
+| `store_id` | `uuid` | no | Denormalized; FK `stores.id` |
+| `order_id` | `uuid` | no | Composite FK `(order_id, store_id) → orders(id, store_id)` |
 | `method` | `text` | no | `cash`, `remote`, `qr`, `card_online` |
-| `status` | `text` | no | `pending`, `paid`, `failed`, `refunded` |
-| `amount_minor` | `bigint` | no |  |
+| `status` | `text` | no | `pending`, `authorized`, `paid`, `failed`, `cancelled`, `partially_refunded`, `refunded` |
+| `amount_minor` | `bigint` | no | Amount tendered for this payment |
 | `currency` | `char(3)` | no |  |
 | `provider` | `text` | yes | `manual`, `kaspi`, future PSP |
-| `provider_reference` | `text` | yes | Payment/transaction ID |
-| `idempotency_key` | `text` | yes | Unique when present |
+| `provider_reference` | `text` | yes | Payment/transaction ID from provider |
+| `idempotency_key` | `text` | yes | Unique per store when present |
 | `paid_at` | `timestamptz` | yes |  |
 | `raw_payload` | `jsonb` | yes | Provider response; never full card data |
 | `created_at` | `timestamptz` | no |  |
 | `updated_at` | `timestamptz` | no |  |
 
-Check amount >=0; unique `(provider, provider_reference)` where present; index `(order_id, status)`.
+Constraints/indexes: `CHECK (amount_minor > 0)`, `CHECK (status IN ('pending','authorized','paid','failed','cancelled','partially_refunded','refunded'))`, `UNIQUE(id, store_id)`, `UNIQUE(id, order_id, store_id)`, partial unique `(store_id, idempotency_key) WHERE idempotency_key IS NOT NULL`, partial unique `(store_id, provider, provider_reference) WHERE provider_reference IS NOT NULL`, index `(order_id, status)`, `(store_id, paid_at)`.
+
+Multiple payments mean the order’s `payment_status` is a **derived aggregate**, not a replacement for payment rows. The service computes it from successful payments minus successful refunds under a transaction/lock on the order. PostgreSQL cannot enforce a cross-row sum with a simple `CHECK`; this is a documented application-level invariant verified by reconciliation.
+
+### 8.6 `payment_status_history`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `store_id` | `uuid` | no |  |
+| `payment_id` | `uuid` | no | Composite FK `(payment_id, store_id) → payments(id, store_id)` |
+| `from_status` | `text` | yes |  |
+| `to_status` | `text` | no |  |
+| `actor_user_id` | `uuid` | yes |  |
+| `reason` | `text` | yes |  |
+| `created_at` | `timestamptz` | no |  |
+
+Index `(payment_id, created_at)`.
+
+### 8.7 `refunds`
+
+Refunds are separate financial records; they do not mutate or delete the original payment. Partial refunds and multiple refunds per payment are allowed.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `store_id` | `uuid` | no | FK `stores.id` |
+| `order_id` | `uuid` | no | Composite FK `(order_id, store_id) → orders(id, store_id)` |
+| `payment_id` | `uuid` | no | Composite FK `(payment_id, order_id, store_id) → payments(id, order_id, store_id)` |
+| `amount_minor` | `bigint` | no | `> 0`; must not exceed remaining refundable amount |
+| `currency` | `char(3)` | no | Must match payment currency |
+| `reason` | `text` | no | Required; customer/ops reason |
+| `status` | `text` | no | `requested`, `approved`, `processing`, `succeeded`, `failed`, `cancelled` |
+| `provider` | `text` | yes | `manual`, `kaspi`, future PSP |
+| `provider_reference` | `text` | yes | Provider refund/transaction ID |
+| `idempotency_key` | `text` | no | Unique per store |
+| `requested_by` | `uuid` | yes | FK `users.id`; null for system |
+| `approved_by` | `uuid` | yes | FK `users.id`; required before processing |
+| `failure_reason` | `text` | yes |  |
+| `metadata` | `jsonb` | no | Default `{}`; no card data |
+| `created_at` | `timestamptz` | no |  |
+| `updated_at` | `timestamptz` | no |  |
+| `processed_at` | `timestamptz` | yes |  |
+
+Constraints/indexes: `CHECK (amount_minor > 0)`, `CHECK (status IN ('requested','approved','processing','succeeded','failed','cancelled'))`, `UNIQUE(store_id, idempotency_key)`, `UNIQUE(id, store_id)`, `UNIQUE(id, order_id, store_id)`, partial unique `(store_id, provider, provider_reference) WHERE provider_reference IS NOT NULL`, `(order_id, status)`, `(payment_id, created_at)`.
+
+Business invariants enforced transactionally: sum of non-cancelled/non-failed refunds for a payment ≤ payment.amount; refund cannot be approved twice; provider refund is idempotent; refund currency matches payment.
+
+### 8.8 `refund_items`
+
+Optional line-level allocation for partial refunds. A refund may be amount-only (no rows here) or itemized.
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `store_id` | `uuid` | no | FK `stores.id` |
+| `order_id` | `uuid` | no | Denormalized to keep the refund and item in the same order |
+| `refund_id` | `uuid` | no | Composite FK `(refund_id, order_id, store_id) → refunds(id, order_id, store_id)` |
+| `order_item_id` | `uuid` | no | Composite FK `(order_item_id, order_id, store_id) → order_items(id, order_id, store_id)` |
+| `quantity` | `numeric(14,3)` | no | `> 0`, ≤ purchased quantity |
+| `amount_minor` | `bigint` | no | `> 0` |
+| `restock` | `boolean` | no | Whether stock is returned; default `false` |
+
+`UNIQUE(refund_id, order_item_id)`. Sum of item refunds must not exceed refund amount; service enforces. A restock requires a return movement and explicit approval.
+
+### 8.9 `refund_status_history`
+
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `store_id` | `uuid` | no |  |
+| `refund_id` | `uuid` | no | Composite FK `(refund_id, store_id) → refunds(id, store_id)` |
+| `from_status` | `text` | yes |  |
+| `to_status` | `text` | no |  |
+| `actor_user_id` | `uuid` | yes |  |
+| `reason` | `text` | yes |  |
+| `created_at` | `timestamptz` | no |  |
+
+Index `(refund_id, created_at)`.
+
+### 8.10 Payment/refund lifecycle
+
+Payment status transitions:
+
+```
+pending → authorized → paid
+   │           │         │
+   └→ failed   └→ failed  ├→ partially_refunded → refunded
+                          └→ cancelled
+```
+
+Refund transitions:
+
+```
+requested → approved → processing → succeeded
+     │           │            │
+     └→ cancelled└→ cancelled  └→ failed (retry or new refund)
+```
+
+Only `succeeded` refunds reduce the refundable balance. A failed refund may be retried with the same idempotency key; a new amount requires a new refund record. Every transition writes history and `audit_logs`.
 
 ## 9. Promotions, audit and integration support
 
@@ -595,34 +737,52 @@ Index `(status, available_at)`.
 
 ### 9.5 `idempotency_keys` (optional but recommended)
 
-`scope` (`checkout`, `payment`, `stockflow`), `key`, `request_hash`, `response_status`, `response_body jsonb`, `order_id`, `created_at`, `expires_at`. `PRIMARY KEY(scope, key)`. This allows returning the same response to retried requests before a full order lookup.
+| Column | Type | Null | Notes |
+|---|---|---|---|
+| `id` | `uuid` | no | PK |
+| `store_id` | `uuid` | no | FK `stores.id`; all keys are store-scoped |
+| `scope` | `text` | no | `checkout`, `payment`, `refund`, `stockflow` |
+| `key` | `text` | no | Client/provider idempotency key |
+| `request_hash` | `char(64)` | no | SHA-256 of canonical request |
+| `response_status` | `integer` | yes |  |
+| `response_body` | `jsonb` | yes |  |
+| `order_id` | `uuid` | yes |  |
+| `created_at` | `timestamptz` | no |  |
+| `expires_at` | `timestamptz` | no |  |
+
+`UNIQUE(store_id, scope, key)`; index `(expires_at)`. This allows returning the same response to retried requests before a full order lookup. All keys are store-scoped; there is no nullable store in a primary key.
 
 ## 10. Important constraints and behaviors
 
 1. **No floating point money.** All totals are integers in minor units; line calculations round half-up once per line and reconcile order totals.
-2. **Stock is never inferred from orders.** `on_hand`, `reserved` and reservations are authoritative; orders reference movements.
+2. **One MVP stock authority.** `store_inventory` is authoritative for on-hand/reserved stock. `inventory_movements` is the audit ledger; orders never define stock. A future central warehouse adds a separate location ledger, not a duplicate mutable `inventory` table.
 3. **Reservations are temporary.** A pending order expires; an expiry worker releases reserved stock and moves the order to `expired`.
 4. **Order snapshots are immutable.** Product name/price changes must not alter historical orders.
 5. **Legacy IDs are preserved.** `products.legacy_id` is the bridge for current URLs/admin/API; new UUIDs are internal.
-6. **Deletion policy:** categories/products use archive/soft delete; orders/payments/audit are retained; customers can be anonymized, not hard-deleted while orders exist.
-7. **Multi-store safety:** every query must include `store_id`; staff access is checked through `user_store_roles`.
-8. **Translations are per locale with fallback:** RU is required, KK preferred; missing KK falls back to RU in the API, but the migration reports missing translations.
-9. **Search:** `pg_trgm` for initial substring/name search; full-text can be added later with language-specific dictionaries.
-10. **Updated-at:** one trigger function applied to mutable tables.
+6. **Deletion policy:** categories/products use archive/soft delete; orders/payments/refunds/audit are retained; customers are anonymized, not hard-deleted while financial records exist. Consent and privacy-request rows are retained as evidence.
+7. **Refunds are separate records.** A refund never mutates or deletes a payment. Multiple payments and multiple partial refunds are allowed; the service validates the remaining refundable balance under a transaction.
+8. **Guest order token:** generate at least 256 bits of CSPRNG randomness, return it once, and store only a SHA-256/HMAC hash plus expiry. Never log or store the raw token.
+9. **Multi-store safety:** every query must include `store_id`; staff access is checked through `user_store_roles`.
+10. **Translations are per locale with fallback:** RU is required, KK preferred; missing KK falls back to RU in the API, but the migration reports missing translations.
+11. **Search:** `pg_trgm` for initial substring/name search; full-text can be added later with language-specific dictionaries.
+12. **Updated-at:** one trigger function applied to mutable tables.
 
 ## 11. Validation and schema tests
 
 - Migration must run `pg_dump --schema-only` and compare to reviewed DDL.
 - Constraint tests: negative prices, zero quantities, invalid status, over-reservation, oversell, totals mismatch.
-- Concurrent tests: two checkouts for the last unit; exactly one succeeds.
+- Payment/refund tests: multiple payments, partial refunds, refund overpayment rejected, refund idempotency, duplicate provider reference.
+- Privacy tests: raw guest token not stored/logged; hash lookup; expiry/revocation; anonymization retains financial totals.
+- Concurrent tests: two checkouts for the last unit; exactly one succeeds; two refund approvals do not exceed remaining balance.
 - FK tests: cannot delete a product referenced by an order item.
 - Index existence and query plans for product list/order list.
 - RLS is not enabled in Phase 2; service-layer authorization plus store-scoped queries. RLS can be added later.
 
 ## 12. Open schema decisions
 
-- Whether `inventory` and `store_inventory` are both needed for a single store in Phase 2, or one table until Stockflow.
 - Whether product prices live only on variants (cleaner) or product base + variant overrides (current proposal).
 - Whether sizes are real variants or a display array; current proposal treats sizes as variants.
 - Whether KZT minor units should be 1/100 (tiyn) or whole tenge; proposal is 1/100.
 - Whether order statuses include payment-specific states or use a separate payment status (current proposal separates them).
+- Refund approval policy: who may approve, and whether provider refunds are manual or API-driven.
+- Privacy retention periods and the anonymization policy (see `API-DESIGN.md` and `BACKUP-AND-RECOVERY.md`).

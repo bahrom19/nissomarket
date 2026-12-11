@@ -283,7 +283,62 @@ Alert on:
 
 Health endpoint should eventually expose DB/storage readiness without secrets. Do not return 200 when persistence is unavailable.
 
-## 10. Security of backups
+## 10. Privacy and retention
+
+The current system stores order/customer data in browser localStorage and WhatsApp; there is no server-side retention control. The target system must define retention before import.
+
+### 10.1 Personal data inventory
+
+- Customer name, phone, optional email.
+- Delivery address and free-text comments.
+- Order history and payment/refund references.
+- Consent records and privacy requests.
+- Staff account data (name, email/phone, password hash, session metadata).
+- Operational logs containing IP/user-agent; these are personal data in many jurisdictions.
+
+### 10.2 Access
+
+- Customers may access their own order via the guest token (hash stored; raw token returned once).
+- Staff access is permissioned (`customers.read`, `privacy.manage`) and audited.
+- Exports and anonymization require owner/manager approval.
+- Stockflow receives no customer name, phone, address, email or comments; only SKU/quantity/internal order reference.
+
+### 10.3 Retention proposal (owner approval required)
+
+| Data | Proposed retention |
+|---|---|
+| Orders, payments, refunds | 5 years for accounting/tax, or the legal minimum |
+| Customer name/phone/address | Retain while active; anonymize after inactivity (e.g. 24 months) unless an order/legal hold exists |
+| Marketing consent | Until revoked + evidence retention |
+| Privacy requests | 3 years after resolution |
+| Audit logs | 2 years |
+| Application logs | 30–90 days, redacted |
+| Backups | 30–90 days; legal hold as required |
+| Guest order tokens | 30 days after order completion/cancellation; revoke earlier on request |
+
+These are proposals; legal review is required.
+
+### 10.4 Anonymization and deletion
+
+- Deletion of financial records is generally not allowed while accounting retention applies. Anonymize PII instead and keep a pseudonymous customer ID.
+- Replace name/phone/email/address snapshots with null/`[deleted]` where business records permit; retain totals and order items.
+- Record the request and completion in `privacy_requests`; audit the actor.
+- Propagate deletion/anonymization to backups according to policy; document that immutable backups expire by retention.
+- Do not reuse phone numbers as identity after anonymization without re-consent.
+
+### 10.5 Guest tokens and logs
+
+- Generate 256-bit CSPRNG tokens; store SHA-256/HMAC hashes only; expiry and revocation.
+- Constant-time comparison; rate-limit lookup; never log or place raw tokens in URLs that are retained by analytics.
+- Redact phone, email, address, token and free-text comments from logs, error trackers and Stockflow payloads.
+
+### 10.6 Secure deletion
+
+- Use crypto-shredding or provider deletion for encrypted backups when legally required.
+- Verify deletion jobs; keep only the audit record, not the deleted PII.
+- Do not delete the only copy of an active incident/audit record.
+
+## 11. Security of backups
 
 - Treat backups as sensitive: they contain PII, order history and possibly customer addresses.
 - Encrypt, restrict, audit access, expire per policy.
@@ -292,7 +347,7 @@ Health endpoint should eventually expose DB/storage readiness without secrets. D
 - Use separate keys for production/staging.
 - Test deletion/anonymization propagation to backups according to policy.
 
-## 11. Immediate recommendations (no code changes in this phase)
+## 12. Immediate recommendations (no code changes in this phase)
 
 1. Verify Railway `STORAGE_DIR`, volume mount and contents via the dashboard before the next release.
 2. Export `products.json` + uploads now and store two encrypted copies.

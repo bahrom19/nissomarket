@@ -22,10 +22,10 @@ Status: **design only**. No endpoint in this document is implemented. The curren
 | Dates | ISO-8601 UTC |
 | Auth | HttpOnly session cookie for staff/customers; CSRF header for mutations |
 | Versioning | URL major version; additive changes are backward compatible |
-| Pagination | `?limit=20&cursor=...`; max 100 |
+| Pagination | **Cursor-based only**: `?limit=20&cursor=<opaque>`; max 100; responses use `next_cursor`/`has_more`. No `page` parameter. |
 | Errors | `{ "error": { "code", "message", "details", "request_id" } }` |
 | Request ID | Accept `X-Request-ID` or generate; return it in responses and logs |
-| Idempotency | `Idempotency-Key` required for checkout/payment mutations |
+| Idempotency | `Idempotency-Key` required for checkout, payment and refund mutations |
 | Cache | Public catalog `Cache-Control: public, max-age=30, stale-while-revalidate=60`; private/admin `no-store` |
 | CORS | Same-origin only in Phase 2 |
 | Rate limit | Per IP + account + route class |
@@ -50,7 +50,7 @@ Phase 2 allows guest checkout. Optional customer account endpoints can be added 
 - `POST /api/v1/customer/auth/verify-code` (future)
 - `GET /api/v1/customer/orders` (future)
 
-Guest order lookup uses an opaque token, never the order number alone.
+Guest order lookup uses an opaque 256-bit token, never the order number alone. Only a hash is stored; the raw token is returned once at checkout and is not placed in logs.
 
 ### 3.3 Permissions
 
@@ -62,7 +62,9 @@ categories.read        categories.write
 images.upload
 inventory.read         inventory.adjust
 orders.read            orders.update          orders.cancel
-customers.read         customers.update
+payments.read          payments.write
+refunds.read           refunds.write          refunds.approve
+customers.read         customers.update       privacy.manage
 promotions.read        promotions.write
 employees.read         employees.write
 roles.read             roles.write
@@ -76,12 +78,29 @@ Roles:
 | Role | Default permissions |
 |---|---|
 | `owner` | all store permissions |
-| `manager` | products, categories, inventory, orders, customers, promotions, analytics; no employee/role changes without owner |
+| `manager` | products, categories, inventory, orders, payments/refunds (approval may still require owner), customers, promotions, analytics; no employee/role changes without owner |
 | `catalog` | products/categories/images; read inventory/orders |
 | `fulfillment` | orders read/update, inventory read/adjust (limited), no prices |
-| `support` | orders read, customers read; no stock/price writes |
+| `support` | orders read, customers read; no stock/price/payment writes |
 
 Permission checks are server-side; UI hiding is not security.
+
+### 3.4 Collection envelope
+
+Every list endpoint returns the same shape, whether public or admin:
+
+```json
+{
+  "items": [],
+  "next_cursor": "opaque-or-null",
+  "has_more": false
+}
+```
+
+- Cursor is opaque and bound to the requested sort/filter set; changing filters invalidates it.
+- `limit` defaults to 20, max 100.
+- No `page` or server-side `total` in list responses; aggregate counts belong to dedicated endpoints (category counts, dashboard).
+- Invalid/expired cursor → `400 INVALID_CURSOR`; do not silently reset to page 1.
 
 ## 4. Public storefront API
 
@@ -112,7 +131,7 @@ Active root categories with translations and product counts.
 
 ```json
 {
-  "categories": [
+  "items": [
     {
       "id": "uuid",
       "code": "produce",
@@ -121,7 +140,9 @@ Active root categories with translations and product counts.
       "product_count": 3,
       "sort_order": 1
     }
-  ]
+  ],
+  "next_cursor": null,
+  "has_more": false
 }
 ```
 
@@ -133,8 +154,8 @@ Query:
 ?locale=ru
 &category=produce
 &search=томаты
-&page=1
 &limit=24
+&cursor=<opaque-cursor>
 &sort=popular|price_asc|price_desc|new
 &available=true
 ```
@@ -143,7 +164,7 @@ Response:
 
 ```json
 {
-  "products": [
+  "items": [
     {
       "id": "uuid",
       "legacy_id": "tomatoes-cherry",
@@ -166,20 +187,20 @@ Response:
       "stock_status": "in_stock"
     }
   ],
-  "page": 1,
   "limit": 24,
-  "total": 12,
+  "has_more": false,
   "next_cursor": null
 }
 ```
 
 Rules:
 
-- Only active products of active store.
+- Only active products of active store. `sku` in the response is the default variant’s sellable SKU; products do not have a separate SKU.
 - Locale fallback: `kk` → `ru`.
 - Never expose cost price, internal stock counts or admin fields.
 - `available` is boolean; detailed quantity requires `inventory.read`.
 - Search supports RU/KZ names and descriptions; `pg_trgm` initially.
+- Cursor is opaque (base64url of a sort key + ID) and must not be user-editable SQL. `total` is intentionally not returned for cursor lists; category counts are a separate aggregate.
 - Cache for 30s; purge/invalidate on product write.
 
 ### 4.4 `GET /api/v1/products/{id}`
@@ -200,6 +221,7 @@ Accepts UUID or legacy ID during transition. Returns translations, details, imag
       "id": "uuid",
       "variant_key": "default",
       "size_label": null,
+      "sku": "NS-tomatoes-cherry",
       "price_minor": 129000,
       "unit_label": "500 г",
       "available": true
@@ -241,15 +263,30 @@ Response:
 
 ### 4.6 `POST /api/v1/checkout`
 
-Detailed contract in `ORDER-FLOW.md`.
+Detailed contract in `ORDER-FLOW.md`. The response contains `order_token` exactly once. Generate at least 256 bits of CSPRNG randomness, return it to the buyer, and store only `SHA-256/HMAC(order_token)` in `orders.public_token_hash` with an expiry. Never log the raw token, put it in analytics, or expose it to other customers.
 
 ### 4.7 `GET /api/v1/orders/{order_number}?token=...`
 
-Guest order lookup. Requires the opaque token; rate-limited.
+Guest order lookup. Requires the 256-bit opaque token; only its hash is stored. Rate-limited, expiring (default 30 days), revocable, and compared in constant time. The order number alone is never authorization.
 
 Response includes status, totals, items, payment status, fulfillment, timestamps, and a public status label. It must not expose other customers’ data or internal notes.
 
-### 4.8 `GET /api/v1/health`
+### 4.8 `POST /api/v1/privacy/requests`
+
+Public intake for access, correction, deletion or anonymization requests. Requires identity verification before data is released. Rate-limited and audited.
+
+```json
+{
+  "request_type": "access",
+  "full_name": "...",
+  "phone": "+7700...",
+  "message": "..."
+}
+```
+
+Response `202 Accepted` with a request reference; do not reveal whether a phone/customer exists. Staff process through the admin `privacy_requests` workflow. Financial records may be retained where required; explain the basis.
+
+### 4.9 `GET /api/v1/health`
 
 Liveness/readiness: DB connectivity, storage connectivity, migration version. Do not expose secrets or full stack traces.
 
@@ -280,7 +317,7 @@ Permission: `analytics.read`.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/products` | `products.read` | List with filters, pagination |
+| GET | `/products` | `products.read` | List with filters; cursor pagination (`limit`, `cursor`) |
 | GET | `/products/{id}` | `products.read` | Detail incl. drafts |
 | POST | `/products` | `products.write` | Create product + translations + variants |
 | PATCH | `/products/{id}` | `products.write` | Partial update, optimistic `version` |
@@ -293,7 +330,6 @@ Create/update body:
 ```json
 {
   "category_id": "uuid",
-  "sku": "NS-...",
   "status": "draft",
   "sale_unit": "package",
   "package_label": "500 г",
@@ -306,12 +342,12 @@ Create/update body:
   },
   "images": [{ "storage_key": "uploads/...", "alt": "...", "is_primary": true }],
   "variants": [
-    { "variant_key": "default", "size_label": null, "unit_label": "500 г", "is_default": true }
+    { "variant_key": "default", "size_label": null, "sku": "NS-tomatoes-cherry", "unit_label": "500 г", "is_default": true }
   ]
 }
 ```
 
-Compatibility: accept legacy `name`, `description`, `details`, `color`, `price`, `oldPrice`, `image`, `badge`, `sizes` and map server-side during the transition. New clients should use translations/variants.
+Compatibility: accept legacy `name`, `description`, `details`, `color`, `price`, `oldPrice`, `image`, `badge`, `sizes` and map server-side during the transition. New clients should use translations/variants. SKU is supplied per variant; there is no product-level SKU. The server enforces `UNIQUE(store_id, sku)` on variants.
 
 ### 5.3 Images
 
@@ -347,16 +383,74 @@ All mutations require `reason` and write `audit_logs` + `inventory_movements`.
 
 | Method | Path | Permission | Purpose |
 |---|---|---|---|
-| GET | `/orders` | `orders.read` | Filter status/date/customer; pagination |
+| GET | `/orders` | `orders.read` | Filter status/date/customer; cursor pagination |
 | GET | `/orders/{id}` | `orders.read` | Full order, payments, history, reservations |
 | PATCH | `/orders/{id}/status` | `orders.update` | Valid transition only |
 | POST | `/orders/{id}/cancel` | `orders.cancel` | Reason; releases/returns appropriately |
-| POST | `/orders/{id}/payments` | `orders.update` | Register cash/remote/QR payment |
-| POST | `/orders/{id}/refunds` | `orders.update` (owner?) | Refund record, no secret card data |
+| GET | `/orders/{id}/payments` | `orders.read` | All payments and refundable balances |
+| GET | `/orders/{id}/refunds` | `refunds.read` | Refund records and statuses |
 
 Status changes are explicit actions, not arbitrary field edits. Every change writes history and audit.
 
-### 5.7 Customers
+Order status set (must match `ORDER-FLOW.md` and the DB check):
+
+```
+pending, confirmed, preparing, ready, out_for_delivery, completed, cancelled, expired
+```
+
+Allowed transitions:
+
+```
+pending -> confirmed | cancelled | expired (expired is system/expiry-worker only)
+confirmed -> preparing | cancelled
+preparing -> ready | cancelled
+ready -> out_for_delivery | completed (pickup) | cancelled
+out_for_delivery -> completed | cancelled
+completed -> (no order-status rollback; refund is separate)
+```
+
+Payment status is separate: `unpaid`, `pending`, `partially_paid`, `paid`, `partially_refunded`, `refunded`, `failed`. A payment row itself uses `pending`, `authorized`, `paid`, `failed`, `cancelled`, `partially_refunded`, `refunded`. Refund status: `requested`, `approved`, `processing`, `succeeded`, `failed`, `cancelled`.
+
+### 5.7 Payments and refunds
+
+| Method | Path | Permission | Purpose |
+|---|---|---|---|
+| POST | `/orders/{id}/payments` | `payments.write` | Record a cash/remote/QR payment (multiple allowed) |
+| GET | `/payments` | `payments.read` | Cursor list with order/status/date filters |
+| GET | `/payments/{id}` | `payments.read` | Payment detail + refunds |
+| POST | `/payments/{id}/refunds` | `refunds.write` | Create a full or partial refund against this payment |
+| GET | `/refunds` | `refunds.read` | Cursor list with status/payment filters |
+| GET | `/refunds/{id}` | `refunds.read` | Detail, items, status history |
+| POST | `/refunds/{id}/approve` | `refunds.approve` | Approve; records approver |
+| POST | `/refunds/{id}/process` | `refunds.write` | Send to provider or record manual payout |
+| POST | `/refunds/{id}/cancel` | `refunds.write` | Cancel before success |
+| GET | `/payments/{id}/refundable` | `payments.read` | Remaining refundable amount |
+
+Refund request:
+
+```json
+{
+  "amount_minor": 50000,
+  "reason": "Повреждённый товар",
+  "items": [
+    { "order_item_id": "uuid", "quantity": 1, "amount_minor": 50000, "restock": true }
+  ],
+  "idempotency_key": "uuid"
+}
+```
+
+Rules:
+
+- Multiple payments per order are allowed; a refund belongs to exactly one payment.
+- Partial refunds and multiple refunds per payment are allowed; total successful refunds cannot exceed the payment amount.
+- `idempotency_key` is required and unique per store.
+- Only `approved` refunds can be processed; success/failure transitions are audited.
+- A refund never deletes or rewrites the original payment.
+- Provider reference is stored separately; no card data.
+- Restocking requires the inventory return flow and explicit `restock=true`; do not silently increment stock.
+
+
+### 5.8 Customers
 
 | Method | Path | Permission |
 |---|---|---|
@@ -365,10 +459,24 @@ Status changes are explicit actions, not arbitrary field edits. Every change wri
 | PATCH | `/customers/{id}` | `customers.update` |
 | GET | `/customers/{id}/orders` | `orders.read` |
 | POST | `/customers/{id}/anonymize` | owner approval |
+| POST | `/customers/{id}/privacy-requests` | `customers.update` |
+| GET | `/privacy-requests` | owner/`customers.update` |
+| GET | `/customers/{id}/export` | owner approval |
 
 PII access is audited. Do not expose customers to unauthenticated endpoints.
 
-### 5.8 Promotions
+Privacy rules:
+
+- Collect only name, phone, delivery address, optional email and consent; no marketing without an explicit opt-in.
+- Support access, correction, deletion and anonymization requests with a tracked `privacy_requests` record.
+- Anonymize by replacing name/phone/email/address snapshots where legally possible; retain order/payment ledgers with a pseudonymous customer reference.
+- Refuse deletion of financial records required by accounting/tax; explain the retention basis.
+- Do not send names, phones, addresses, emails or free-text comments to Stockflow. Send only SKU/quantity/order reference and internal IDs.
+- Logs must redact phone, email, address, tokens and free-text comments; use request IDs, not raw PII.
+- Guest order token: at least 256 bits CSPRNG, returned once, stored only as SHA-256/HMAC hash with expiry; constant-time comparison; rate-limited lookup; revocable.
+- Retention: orders/payments/refunds follow accounting/legal retention; customer identifiers are anonymized after the approved inactivity period unless a legal hold applies; privacy-request evidence is retained; logs are 30–90 days and redacted. Final periods require owner/legal approval (see `BACKUP-AND-RECOVERY.md`).
+
+### 5.9 Promotions
 
 | Method | Path | Permission |
 |---|---|---|
@@ -378,7 +486,7 @@ PII access is audited. Do not expose customers to unauthenticated endpoints.
 | POST | `/promotions/{id}/deactivate` | `promotions.write` |
 | GET | `/promotions/{id}/redemptions` | `promotions.read` |
 
-### 5.9 Employees and roles
+### 5.10 Employees and roles
 
 | Method | Path | Permission |
 |---|---|---|
@@ -393,11 +501,12 @@ PII access is audited. Do not expose customers to unauthenticated endpoints.
 
 Owners cannot remove their own last owner role; prevent lockout.
 
-### 5.10 Analytics and audit
+### 5.11 Analytics and audit
 
 - `GET /admin/analytics/sales?from=&to=&group_by=day|category|product`
 - `GET /admin/analytics/inventory`
-- `GET /admin/audit?entity_type=&entity_id=&actor=&from=&to=`
+- `GET /admin/audit?entity_type=&entity_id=&actor=&from=&to=&limit=&cursor=` (cursor)
+- `GET /admin/audit` and all admin lists use the same cursor envelope.
 - `GET /admin/notifications` (outbox failures)
 
 Analytics must state whether revenue includes pending/unpaid orders. Never mix gross and net silently.
@@ -454,7 +563,7 @@ Every mutation returns `request_id`. Audit log records actor, store, action, ent
 - settings changes;
 - customer anonymization.
 
-Never put passwords, session tokens, full card data or unnecessary PII in logs.
+Never put passwords, session tokens, full card data, raw guest tokens or unnecessary PII in logs. Redact phone, email, address, token and free-text comments; use request IDs and hashed customer references.
 
 ## 10. Open API decisions
 

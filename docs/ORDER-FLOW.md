@@ -122,11 +122,12 @@ Rules:
     "instruction": "Оплата при получении"
   },
   "order_token": "opaque-guest-token",
+  "order_token_expires_at": "2027-01-10T10:25:00Z",
   "whatsapp_url": "https://wa.me/..."
 }
 ```
 
-`order_token` is a random, high-entropy token returned once and required for guest order lookup. Store only its hash in `orders.public_token_hash`.
+`order_token` is a 256-bit CSPRNG random token returned once and required for guest order lookup. Store only `SHA-256/HMAC(order_token)` in `orders.public_token_hash` together with `public_token_expires_at` (default 30 days) and optional revocation. Never log or persist the raw token. The order number alone is not authorization.
 
 ### 2.4 Error format
 
@@ -250,7 +251,22 @@ If the order number counter is unavailable, fail the checkout; do not synthesize
 - Retries after a network timeout must not create a second order.
 - Server-generated duplicate guard alone is insufficient; request key is required.
 
-## 5. Reservation, expiry and oversell prevention
+### 4.4 Stock authority and Stockflow boundary
+
+For the MVP, `store_inventory` is the **only** authority for on-hand, reserved and available stock. No Stockflow process is involved, so the local row-lock protocol can prevent overselling within Nissomarket.
+
+When Stockflow is introduced:
+
+- Stockflow owns **physical stock**: receipts, transfers, waste, stocktakes and the physical `on_hand` ledger.
+- Nissomarket owns **checkout reservations** against an allocated sellable quantity for its store.
+- An asynchronous Stockflow event cannot by itself guarantee global oversell prevention across other sales channels. Nissomarket can guarantee only that it will not reserve more than its locally allocated quantity while offline.
+- If Stockflow is offline, checkout may continue only from the last confirmed allocation/quota; when it is exhausted, checkout blocks (or a separately approved backorder policy applies). Events queue in the outbox.
+- A future atomic reservation API on the Stockflow side is required if the owner wants a global guarantee across all channels. Until then, the documentation must not claim global oversell prevention.
+- See `INVENTORY-DESIGN.md` and `STOCKFLOW-INTEGRATION-PLAN.md` for the exact protocol.
+
+## 5. Reservation, expiry and oversell prevention (Nissomarket-local)
+
+These guarantees apply while `store_inventory` is the sole stock authority. They do not guarantee global consistency across other sales channels; see §4.4.
 
 ### 5.1 Available stock
 
@@ -296,7 +312,7 @@ When the order is completed/fulfilled:
 
 - Before deduction: release reservation, decrement `reserved`, status `cancelled`, movement `reservation_release`.
 - After deduction: do **not** silently restore stock; create a `return` movement with reason and actor, and adjust `on_hand` through an approved return flow.
-- Cancellation of a paid order requires a refund record in `payments`.
+- Cancellation of a paid order requires a refund record against the successful payment(s); it does not set the payment to “refunded” by overwriting history.
 
 ### 5.5 Overselling controls
 
@@ -321,7 +337,7 @@ Example: `NS-SAT-20261211-000123`.
 - `NS` = Nissomarket; `SAT` = Satpayev store code; include the store code so multiple stores cannot collide.
 - Date in store timezone, not UTC.
 - Sequence per store per day via `order_counters` row lock.
-- Unique DB constraint on `(store_id, order_number)` (global uniqueness can be added if the store code is globally unique).
+- Unique DB constraint on `order_number` globally; the order number includes the unique store code.
 - Human-readable and searchable; internal ID remains UUID.
 - Do not use random 3-digit numbers as today.
 
@@ -339,7 +355,7 @@ Pickup orders skip `out_for_delivery`.
 
 ### 7.2 Payment statuses
 
-`unpaid`, `pending`, `paid`, `failed`, `refunded`, `partially_refunded` (future).
+`unpaid`, `pending`, `partially_paid`, `paid`, `partially_refunded`, `refunded`, `failed`.
 
 Order status and payment status are independent. A cash order can be `confirmed` + `unpaid` until handover.
 
@@ -350,7 +366,7 @@ Order status and payment status are independent. A cash order can be `confirmed`
 - preparing → ready | cancelled
 - ready → out_for_delivery | completed (pickup) | cancelled
 - out_for_delivery → completed | cancelled (with return flow)
-- completed → refunded only through payment/return flow, not by status rollback
+- completed → remains `completed`; a refund is recorded on the payment/refund records, not by changing the order status
 - Any transition writes `order_status_history` with actor and reason.
 
 The server rejects invalid transitions with `409 INVALID_TRANSITION`.
@@ -362,10 +378,25 @@ The server rejects invalid transitions with `409 INVALID_TRANSITION`.
 - Snapshot `customer_name`, `customer_phone`, `delivery_address` on the order.
 - Optionally save address to `customer_addresses` only with consent.
 - Do not expose full customer list publicly.
-- Guest order lookup requires the opaque `order_token`; never use an incremental order number as authorization.
+- Guest order lookup requires the 256-bit opaque `order_token`; store only its hash and expiry; never use an incremental order number as authorization.
+- Logs redact name, phone, address, email, token and free-text comments. Analytics uses hashed customer IDs, not raw PII.
 - Staff access is store-scoped and permission-checked.
 
-## 9. WhatsApp notification
+## 9. Payments and refunds
+
+The checkout creates the order; payments may be recorded immediately or later by staff. An order can have multiple payment rows (cash, remote, QR, future card), each with its own status and provider reference.
+
+- A payment is never a free-text field on the order.
+- `payments` rows have their own idempotency key and status history.
+- A refund is a separate `refunds` row against one payment; it never edits/deletes the payment.
+- Partial refunds are allowed, including multiple refunds per payment. The sum of `succeeded` refunds cannot exceed the payment amount.
+- Refund items can allocate a quantity to an order item; restocking requires an explicit return movement.
+- Refund transitions: `requested -> approved -> processing -> succeeded`, with `failed`/`cancelled` branches; every transition is audited.
+- The order `payment_status` is derived from successful payments minus successful refunds and is not a substitute for the payment ledger.
+- Provider references are stored; no card numbers or credentials are stored.
+- A refund after handover is allowed only with the owner-approved return policy; it does not roll back the order status silently.
+
+## 10. WhatsApp notification
 
 WhatsApp is optional and asynchronous.
 
@@ -379,7 +410,7 @@ WhatsApp is optional and asynchronous.
 
 Recommended WhatsApp message payload includes order number, items, total, fulfillment, payment method and a short status link. It is a notification, not an editable source of truth.
 
-## 10. HTTP and abuse protection
+## 11. HTTP and abuse protection
 
 - Rate limit checkout by IP, phone and customer: e.g. 5 attempts/10 minutes per phone, 30/hour per IP.
 - Reject excessively large carts (e.g. > 100 lines or > 500 units) with 422.
@@ -389,7 +420,7 @@ Recommended WhatsApp message payload includes order number, items, total, fulfil
 - Log request ID, store, order ID and latency; never log raw phone/address in plaintext long-term.
 - Maintain an idempotency/abuse table to detect repeated failed attempts.
 
-## 11. Test plan for implementation
+## 12. Test plan for implementation
 
 - Unit: money rounding, delivery rules, promo calculation, quantity precision.
 - Integration: transaction rollback on insufficient stock; duplicate idempotency; concurrent last-item checkout; reservation expiry; cancellation before/after deduction.
@@ -399,7 +430,7 @@ Recommended WhatsApp message payload includes order number, items, total, fulfil
 - Load: 50 concurrent checkouts on limited stock; no negative stock; exactly one winner per unit.
 - Security: tampered prices ignored, CSRF rejection, rate limit, oversized payload, unknown variant, store isolation.
 
-## 12. Non-goals in this phase
+## 13. Non-goals in this phase
 
 - Card acquiring and PCI scope.
 - Real-time courier tracking.

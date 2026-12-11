@@ -46,7 +46,7 @@ The local snapshot audited on 2026-12-11 had 12 products in 7 active categories.
 | `color` (unit label) | `products.package_label` / `net_content_*` | Parse labels such as `500 г`, `1 л`, `10 шт`, `20 пакетиков` |
 | `image` | `product_images.storage_key` | Preserve relative path; verify file exists and checksum |
 | `sizes` | `product_variants` | `[]` → one `default` variant; values → one variant per size; preserve labels |
-| — | `products.sku` | Generate deterministic `NS-<legacy_id>` if no SKU; unique constraint catches collisions |
+| `sizes` / default | `product_variants.sku` | Generate `NS-<legacy_id>` for the default variant and `NS-<legacy_id>-<variant_key>` for other variants; `UNIQUE(store_id, sku)` catches collisions |
 | — | `products.status` | `active` for imported products; archival is a later admin action |
 
 ### 3.2 Unit parsing
@@ -159,12 +159,12 @@ report jsonb
 5. Build category map; fail on unknown categories.
 6. Parse units; quarantine ambiguous rows.
 7. Validate image references and hashes.
-8. Insert categories and translations.
-9. Insert products with new UUIDs and `legacy_id`.
-10. Insert product translations (RU required, KK optional but reported).
-11. Insert images.
-12. Insert one or more variants.
-13. Initialize inventory/store_inventory to `0` or an explicit opening quantity; **never invent stock**.
+8. Insert categories and category translations with the target `store_id`.
+9. Insert products with new UUIDs, `legacy_id` and `store_id`.
+10. Insert product translations (RU required, KK optional but reported) with the same `store_id`; enforce unique slug.
+11. Insert images, exactly one `is_primary=true` per product, with checksum.
+12. Insert one or more variants with explicit `store_id`, SKU and variant key.
+13. Initialize only `store_inventory` to `0` or an explicit opening quantity; **never invent stock**. There is no second central inventory table in the MVP.
 14. Run validation queries; write a report.
 
 ### 5.3 Suggested SQL patterns
@@ -172,23 +172,22 @@ report jsonb
 All inserts use `ON CONFLICT` on natural keys so reruns are safe:
 
 ```sql
-INSERT INTO products (id, store_id, category_id, legacy_id, sku, status, sale_unit,
+INSERT INTO products (id, store_id, category_id, legacy_id, status, sale_unit,
                       package_label, base_price_minor, compare_at_price_minor,
                       currency)
 VALUES (...)
 ON CONFLICT (store_id, legacy_id) DO UPDATE
 SET category_id = EXCLUDED.category_id,
-    sku = EXCLUDED.sku,
     package_label = EXCLUDED.package_label,
     base_price_minor = EXCLUDED.base_price_minor,
     compare_at_price_minor = EXCLUDED.compare_at_price_minor,
     updated_at = now();
 ```
 
-Product translation upsert:
+Product translation upsert (the `store_id` is required by the schema and composite FK):
 
 ```sql
-INSERT INTO product_translations (product_id, locale, name, slug, description, details)
+INSERT INTO product_translations (product_id, store_id, locale, name, slug, description, details)
 VALUES (...)
 ON CONFLICT (product_id, locale) DO UPDATE
 SET name = EXCLUDED.name,
@@ -207,7 +206,7 @@ Run these checks before insert and again after:
 | Duplicate `legacy_id` | Hard fail; source is corrupt |
 | Duplicate normalized `(name_ru, package_label, category)` | Report; require owner decision, do not auto-merge |
 | Duplicate image checksum across products | Report; could be intentional shared image, but review |
-| Duplicate SKU | Fail; generate a unique candidate only with owner approval |
+| Duplicate variant SKU within a store | Fail; `UNIQUE(store_id, sku)` is the enforcement point; generate a unique candidate only with owner approval |
 | Duplicate category code/name | Fail; categories must be unique per store |
 | Same phone as multiple customers | Merge only through an explicit customer-merge procedure; never silently |
 | Missing RU translation | Fail product import |
@@ -223,6 +222,8 @@ Run these checks before insert and again after:
 SELECT count(*) FROM products WHERE store_id = :store_id;           -- expected 12 (or live count)
 SELECT count(*) FROM product_translations WHERE locale = 'ru';      -- at least product count
 SELECT count(*) FROM product_variants;                              -- >= product count
+SELECT store_id, sku, count(*) FROM product_variants
+GROUP BY store_id, sku HAVING count(*) > 1;                        -- must return zero
 SELECT count(*) FROM product_images;                                -- equals resolved image count
 SELECT category_id, count(*) FROM products GROUP BY category_id;    -- compare to manifest
 ```
@@ -272,7 +273,7 @@ A JSON diff tool should report zero unexpected differences.
 4. Validate and obtain owner sign-off on the report.
 5. Run the promotion transaction:
    - insert categories/products/translations/images/variants;
-   - initialize inventory with approved quantities;
+   - initialize `store_inventory` with approved quantities;
    - verify constraints.
 6. Switch the application feature flag from JSON to PostgreSQL for reads.
 7. Test read-only storefront, admin read, and image URLs.

@@ -28,14 +28,29 @@ Any of these must be confirmed in writing before implementation.
 | Product identity, names, descriptions, translations | Nissomarket | Nissomarket → Stockflow (reference sync) |
 | Categories | Nissomarket | Nissomarket → Stockflow |
 | Prices, promotions, currency | Nissomarket | Not editable by Stockflow |
-| Physical stock (`on_hand`) | Stockflow (future) | Stockflow → Nissomarket |
-| Receipts, transfers, waste, stocktake | Stockflow | Stockflow → Nissomarket |
-| Reservations during checkout | Nissomarket | Nissomarket → Stockflow (reserve/release) |
-| Sales/deductions | Nissomarket (order) + Stockflow (stock ledger) | Nissomarket → Stockflow; Stockflow confirms |
+| Physical stock (`on_hand`) | Stockflow (future) | Stockflow → Nissomarket (allocation + reconciliation) |
+| Receipts, transfers, waste, stocktake | Stockflow | Stockflow → Nissomarket (allocation adjustments) |
+| Available-to-sell for Nissomarket checkout | **Nissomarket `store_inventory`** | Stockflow grants allocation → Nissomarket; Nissomarket owns local available/reservations |
+| Reservations during checkout | Nissomarket | Nissomarket → Stockflow (reservation events) |
+| Sales/deductions | Nissomarket order + Stockflow physical ledger | Nissomarket → Stockflow; Stockflow confirms |
 | Customer/order PII | Nissomarket | Never send to Stockflow unless explicitly required and contracted |
 | Low-stock alerts | Stockflow and/or Nissomarket | Both may alert; dedupe by variant/event |
 
-For the interim (before Stockflow is live), `store_inventory` in Nissomarket is authoritative. The integration must not flip this silently.
+For the interim (before Stockflow is live), `store_inventory` in Nissomarket is authoritative for both physical and available stock. The integration must not flip this silently.
+
+### 3.1 One authority per question
+
+Do not ask “who owns stock?” without naming the question:
+
+| Question | Authority in MVP | Authority after Stockflow |
+|---|---|---|
+| How much physical product exists? | Nissomarket `store_inventory.on_hand` | **Stockflow** |
+| How much may Nissomarket sell right now? | Nissomarket `store_inventory.available` | **Nissomarket `store_inventory`**, limited by the last Stockflow allocation |
+| Which checkout holds a unit? | Nissomarket `stock_reservations` | **Nissomarket `stock_reservations`** |
+| Can another sales channel sell the same unit? | Not applicable (one channel) | Requires an atomic Stockflow reservation or exclusive allocation; otherwise **no global guarantee** |
+| Receipts/transfers/waste | Nissomarket | Stockflow |
+
+The allocation is the bridge: Stockflow grants a quantity to the store, and Nissomarket cannot sell beyond that quantity. This keeps one authority for Nissomarket’s available-to-sell number while Stockflow remains the physical ledger. In integrated mode, `store_inventory.on_hand` is the allocated sellable on-hand, not a second global physical count.
 
 ## 4. Required future API contract (proposal)
 
@@ -49,7 +64,7 @@ Base URL and auth to be agreed. Recommended: HTTPS, service-to-service credentia
 { "status": "ok", "version": "1.0", "capabilities": ["stock", "reservations", "movements", "webhooks"] }
 ```
 
-`GET /v1/capabilities` — feature discovery; the integration must not assume reservation support until advertised.
+`GET /v1/capabilities` — feature discovery; the integration must not assume reservation or allocation support until advertised. For the allocation model, Stockflow must expose an allocation/grant endpoint or an `allocated_available` field with a monotonic `allocation_version`.
 
 ### 4.2 Stock lookup
 
@@ -62,8 +77,10 @@ Base URL and auth to be agreed. Recommended: HTTPS, service-to-service credentia
   "on_hand": "12.000",
   "reserved": "2.000",
   "available": "10.000",
+  "allocated_available": "8.000",
   "safety_stock": "0.000",
   "unit": "package",
+  "allocation_version": 17,
   "version": 42,
   "updated_at": "2026-12-11T09:00:00Z"
 }
@@ -80,6 +97,8 @@ Batch:
 Response includes per-SKU result and errors; never fails the whole batch for one unknown SKU.
 
 ### 4.3 Reservations
+
+In **allocation mode**, these calls are asynchronous event mirrors and are not the local authority. In **strong mode**, `POST /v1/reservations` must be atomic and is called before order creation; a timeout fails checkout closed.
 
 `POST /v1/reservations`
 
@@ -157,7 +176,32 @@ Payload includes event ID, occurred_at, store, SKU, quantities, version and sign
 4. Return `200` quickly; do work asynchronously if needed.
 5. Never trust a webhook without signature verification.
 
-### 4.6 Product reference sync
+### 4.6 Allocation grant (required for allocation mode)
+
+`POST /v1/allocations`
+
+Headers: `Idempotency-Key`.
+
+```json
+{
+  "allocation_id": "uuid",
+  "store": "satpayev",
+  "allocation_version": 18,
+  "items": [
+    { "sku": "NS-tomatoes-cherry", "allocated_available": "8.000" }
+  ]
+}
+```
+
+Rules:
+
+- Allocation is the maximum Nissomarket may sell; it is not physical `on_hand`.
+- `allocation_version` is monotonic; older versions are ignored.
+- The allocation must be exclusive to Nissomarket for the covered SKUs. Overlapping allocations with another channel are a contract violation and can oversell.
+- Applying an allocation must not overwrite local `reserved`; it adjusts sellable quantity around active reservations.
+- If Stockflow cannot guarantee exclusivity, it must not claim global oversell prevention; use strong mode instead.
+
+### 4.7 Product reference sync
 
 `POST /v1/products/upsert` (Stockflow side)
 
@@ -172,17 +216,33 @@ Stockflow must not create products in Nissomarket. Unknown SKUs are quarantined 
 1. Export Nissomarket product/variant/SKU list.
 2. Stockflow imports or maps SKUs.
 3. Return a mapping report.
-4. Stockflow sends opening stock snapshot per SKU/store.
+4. Stockflow sends opening physical stock and an initial exclusive allocation per SKU/store.
 5. Nissomarket validates SKUs, units and quantities; quarantines mismatches.
-6. Only after reconciliation, enable reservations.
+6. Nissomarket initializes `store_inventory` only from the approved allocation; it never invents physical stock.
+7. Only after reconciliation, enable reservations.
 
-### 5.2 Runtime
+### 5.2 Runtime (allocation mode)
 
-- Nissomarket → Stockflow: product reference changes (async, low priority), reservations, releases, consumption, returns.
-- Stockflow → Nissomarket: stock snapshots, movement confirmations, low-stock events, reservation expiry notifications.
-- Reservation flow is synchronous from the buyer’s perspective only if Stockflow meets the latency budget; otherwise use Nissomarket local reservation with async Stockflow confirmation and a documented oversell risk. Owner must choose the mode.
+Chosen mode for a future launch: **allocation mode with local Nissomarket reservations.**
 
-Recommended mode for launch: **Nissomarket owns reservations; Stockflow provides stock snapshots and consumes reservation events.** This keeps checkout fast and avoids two reservation masters. Stockflow remains the physical stock ledger.
+- Stockflow grants/updates a sellable allocation per store and variant (`allocated_available`, `allocation_version`).
+- Nissomarket applies the allocation through an an `allocation` movement, not by blindly overwriting a live `on_hand` that has reservations.
+- Checkout locks `store_inventory`, checks local `available`, and reserves locally. It does not wait for Stockflow.
+- Nissomarket sends reservation/release/consume events asynchronously to Stockflow with idempotency keys.
+- Stockflow confirms physical movements and may reduce future allocations if physical stock is lower.
+- Low-stock alerts are deduplicated by variant and event.
+
+What this guarantees:
+
+- **Within Nissomarket:** no oversell beyond the local allocation, because checkout uses one transactional row.
+- **Across all channels:** no guarantee unless Stockflow provides an atomic reservation API or exclusive allocation that no other channel can consume. Allocation can still oversell if two channels receive overlapping quotas; the allocation contract must guarantee exclusivity.
+- **When Stockflow is offline:** checkout may continue within the last confirmed allocation, then must block. No new allocation is invented. Events queue and replay.
+
+### 5.3 Strong mode (optional, not default)
+
+If the owner requires a global oversell guarantee, Nissomarket must call a synchronous Stockflow atomic reservation endpoint before creating the order. If Stockflow is unavailable or times out, checkout **fails closed** (or uses a small pre-approved reservation buffer). This sacrifices offline checkout. It must not be called “optional” while promising global consistency.
+
+Do not mix the two modes per order.
 
 ## 6. Conflict resolution
 
@@ -190,8 +250,11 @@ Recommended mode for launch: **Nissomarket owns reservations; Stockflow provides
 |---|---|
 | Stock snapshot arrives twice | Idempotent by `event_id` + `version`; ignore older version |
 | Snapshot version older than local | Reject/ignore, log; never regress local stock blindly |
-| Reservation accepted locally but rejected by Stockflow | Mark order `stock_conflict`, alert staff, do not silently cancel; offer substitution/refund |
-| Stockflow says 0, local says positive | Prefer freshest version with timestamp; if ambiguous, freeze sales for that SKU and alert |
+| Reservation accepted locally but rejected by Stockflow | Mark order `stock_conflict`, alert staff, do not silently cancel; offer substitution/refund; future allocations are reduced |
+| Stockflow says 0, local allocation positive | Freeze new sales for that SKU, alert staff, let existing reservations finish; do not overwrite local available without an allocation adjustment |
+| Two channels receive overlapping allocations | Contract bug; freeze SKU, reconcile, require exclusive allocation or atomic reservations |
+| Stockflow allocation version older than local | Ignore; do not regress a newer allocation |
+| Allocation applies while reservations active | Apply as an allocation delta that preserves `reserved`; if a reduction would make `on_hand < reserved`, reject/defer and alert |
 | Reservation release after consume | Reject; no stock change |
 | Duplicate sale movement | Idempotency key per order item; second is no-op |
 | Unknown SKU | Quarantine; do not create a product automatically |
@@ -199,7 +262,7 @@ Recommended mode for launch: **Nissomarket owns reservations; Stockflow provides
 | Clock skew | Use event `occurred_at` + server receive time; reject stale events beyond a threshold |
 | Partial batch failure | Process per-SKU, return per-item errors; do not mark entire batch failed |
 
-Never use “last write wins” on quantities without a version. Quantities are absolute snapshots or deltas with idempotency, not blind overwrites.
+Never use “last write wins” on quantities without a version. Quantities are absolute snapshots or deltas with idempotency, not blind overwrites. The local `reserved` value is never overwritten by a Stockflow snapshot; allocations adjust sellable stock around it.
 
 ## 7. Retry, outbox and observability
 
@@ -253,11 +316,11 @@ Rollback: disable integration flag, keep local stock authoritative, queue events
 
 ## 11. Open decisions for owner/Stockflow
 
-- Which system owns physical stock at launch.
-- Reservation mode: synchronous Stockflow vs local reservations with async confirm.
+- Whether Stockflow supports exclusive allocations and monotonic `allocation_version`.
+- Whether the owner accepts local allocation mode (offline checkout possible, no global oversell guarantee) or strong synchronous mode (fail closed when Stockflow is unavailable).
 - Whether Stockflow supports decimal quantities and package vs kg.
 - Webhook vs polling; acceptable latency.
 - Authentication method and network path.
-- Who creates SKUs/barcodes and how renames are handled.
-- What happens when Stockflow is offline during checkout.
+- Who creates SKU/barcodes and how renames are handled.
 - Data retention and audit requirements for stock movements.
+- Whether Stockflow may receive an internal order reference only (recommended) or any customer data (not recommended).

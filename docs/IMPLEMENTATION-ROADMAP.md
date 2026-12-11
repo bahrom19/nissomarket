@@ -172,7 +172,7 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 - Implement checkout API from `ORDER-FLOW.md`.
 - Server-side pricing/delivery/promo calculation.
-- Transaction + inventory reservation.
+- Transaction + `store_inventory` reservation (single stock authority in the MVP).
 - Order number counter.
 - Idempotency and request hash.
 - Reservation expiry worker.
@@ -202,18 +202,21 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 **Tasks**
 
 - Admin order list/detail/status transitions.
-- Payment recording (cash/remote/QR), no card data.
+- Payment recording (cash/remote/QR), multiple payments per order, no card data.
+- Partial/full refunds with provider references, statuses, idempotency and audit history.
 - Cancellation/return flows with stock rules.
 - Outbox worker for WhatsApp (optional) and stock events.
 - Customer order status page.
 - Operational alerts and metrics.
 
-**Files:** `src/routes/admin/orders.js`, `src/jobs/outbox.js`, `src/services/notifications.js`, `admin.html/js`, `orders.html/js`, migrations, tests.
+**Files:** `src/routes/admin/orders.js`, `payments.js`, `refunds.js`, `src/services/payments.js`, `refunds.js`, `src/jobs/outbox.js`, `src/services/notifications.js`, `admin.html/js`, `orders.html/js`, migrations, tests.
 
 **Acceptance criteria**
 
 - Staff can process an order through valid statuses only.
 - Cancellation before/after deduction follows inventory design.
+- Multiple payments per order and partial/full refunds are recorded without mutating original payments.
+- Refund limits, idempotency and provider references are enforced; every transition is audited.
 - Payment state and order state are independent.
 - WhatsApp failure does not lose the order.
 - Duplicate worker delivery is idempotent.
@@ -228,7 +231,8 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 **Tasks**
 
-- Customer profiles/addresses with PII controls.
+- Customer profiles/addresses with PII controls, consent records and privacy requests.
+- Retention/anonymization workflow and redacted logs.
 - Promo codes and redemption limits.
 - Dashboard/analytics with clearly defined revenue.
 - Audit log viewer.
@@ -240,7 +244,7 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 **Acceptance criteria**
 
 - Promo limits enforced under concurrency.
-- Customer PII access audited.
+- Customer PII access audited; consent, retention and anonymization workflows tested.
 - Revenue definitions documented and tested.
 - Audit entries for all privileged actions.
 
@@ -254,9 +258,9 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 **Tasks**
 
-- Agree contract from `STOCKFLOW-INTEGRATION-PLAN.md`.
+- Agree the allocation-mode contract from `STOCKFLOW-INTEGRATION-PLAN.md`, including exclusive allocation semantics.
 - Build mock Stockflow and contract tests.
-- Shadow sync and reconciliation reports.
+- Shadow allocation/reconciliation reports.
 - Feature-flagged reservation integration.
 - Retry/dead-letter/replay tooling.
 
@@ -311,13 +315,13 @@ Only after a successful pilot does the DB checkout become default.
 
 ## 15. Decisions requiring owner approval
 
-1. PostgreSQL hosting/plan and backup/PITR level.
-2. Whether Phase 2 should include customer accounts or guest checkout only.
+1. PostgreSQL hosting/plan, backup/PITR level and retention periods.
+2. Whether Phase 2 includes customer accounts or guest checkout only.
 3. Opening stock quantities and who enters them.
 4. Reservation TTL (15/20/30 min).
-5. Whether orders can be cancelled after handover and the return policy.
-6. Payment provider/QR process and who reconciles payments.
+5. Refund approval policy, provider refund flow and who reconciles payments.
+6. Whether orders can be cancelled after handover and the return/restock policy.
 7. Staff roles and who gets owner/manager access.
 8. Whether migration of device-local order history is required.
-9. Whether Stockflow owns physical stock at launch.
-10. Launch criteria and acceptable downtime window.
+9. Stockflow authority model: exclusive allocation with local reservations (offline-capable, no global guarantee) or strong synchronous reservations (fail closed).
+10. Privacy retention/anonymization periods and launch criteria/downtime window.
