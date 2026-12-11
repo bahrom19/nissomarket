@@ -19,3 +19,7 @@ TEST_ADMIN_LOGIN=... TEST_ADMIN_PASSWORD=... AUTH_BASE=http://127.0.0.1:4174 \
 `session-auth.test.js` additionally uses `AUTH_DB_*` to expire a session and test a corrupt hash. `multi-instance.test.js` starts against two server instances. `store-isolation.test.js` expects a second test store in the DB.
 
 No production passwords/secrets are used or stored here.
+
+## Browser E2E
+
+`tests/e2e/admin-auth.e2e.js` uses Playwright Core with the local Chrome executable. Set `E2E_BASE`, `E2E_ADMIN_LOGIN`, `E2E_ADMIN_PASSWORD`, `ADMIN_DB_*` and optionally `CHROME_PATH`. It creates a second Super Admin and a normal manager through the authenticated API; no production accounts are used.

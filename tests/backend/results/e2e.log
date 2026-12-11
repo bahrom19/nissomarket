@@ -5,8 +5,10 @@ PASS current employee shown
 PASS active session survives refresh
 PASS browser state change without CSRF rejected
 PASS product management works after login
-PASS another admin revokes session
+PASS owner creates a second super admin
+PASS second super admin revokes first admin session
 PASS revoked session rejected in browser
+PASS normal admin cannot revoke another user's session
 PASS expired session rejected in browser
 PASS logout returns to login
-RESULT PASS=11 FAIL=0
+RESULT PASS=13 FAIL=0

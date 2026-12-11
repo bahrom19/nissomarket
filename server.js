@@ -453,7 +453,25 @@ async function handleApi(req, res, url) {
   const method = req.method;
 
   if (pathname === "/api/health" && method === "GET") {
-    return sendJson(res, 200, { ok: true, name: "Nissomarket" });
+    let db = false;
+    let storage = false;
+    try {
+      if (auth.ready) {
+        await auth.query("SELECT 1");
+        db = true;
+      }
+    } catch { db = false; }
+    try {
+      fs.accessSync(DATA_DIR, fs.constants.W_OK);
+      fs.accessSync(UPLOAD_DIR, fs.constants.W_OK);
+      storage = true;
+    } catch { storage = false; }
+    const ok = auth.ready && db && storage;
+    return sendJson(res, ok ? 200 : 503, {
+      ok,
+      name: "Nissomarket",
+      checks: { auth: auth.ready, db, storage }
+    });
   }
 
   if (pathname === "/api/products" && method === "GET") {
@@ -530,10 +548,14 @@ async function handleApi(req, res, url) {
   if (pathname === "/api/auth/sessions" && method === "GET") {
     const session = await requireAdmin(req, res, { csrf: false });
     if (!session) return;
-    const rows = process.env.AUTH_SESSION_LIST === "0" ? [] : await auth.query(
-      "SELECT id, created_at, last_seen_at, expires_at, revoked_at, ip, user_agent FROM public.sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50",
-      [session.actorId]
-    );
+    const rows = process.env.AUTH_SESSION_LIST === "0" ? [] : session.user.is_super_admin
+      ? await auth.query(
+        "SELECT s.id,s.user_id,u.email,s.created_at,s.last_seen_at,s.expires_at,s.revoked_at,s.ip,s.user_agent FROM public.sessions s JOIN public.users u ON u.id=s.user_id ORDER BY s.created_at DESC LIMIT 100"
+      )
+      : await auth.query(
+        "SELECT id,user_id,created_at,last_seen_at,expires_at,revoked_at,ip,user_agent FROM public.sessions WHERE user_id=$1 ORDER BY created_at DESC LIMIT 50",
+        [session.actorId]
+      );
     return sendJson(res, 200, { sessions: rows.rows });
   }
 

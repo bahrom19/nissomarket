@@ -1,0 +1,23 @@
+staging backup/restore — disposable local PostgreSQL 16.15
+
+backup command: pg_dump -Fc (PostgreSQL 16 tool in container)
+backup exit: 0
+backup size bytes: 234577
+backup list: pg_restore -l exit 0, 459 TOC entries
+restore command: pg_restore --exit-on-error --single-transaction
+restore exit: 0
+restore elapsed local: 1 second
+
+source / restored:
+migrations=22 / 22
+public tables=40 / 40
+constraints=241 / 241
+users=8 / 8
+sessions=11 / 11
+auth_keys=1 / 1
+orders=1 / 1
+refunds=0 / 0
+
+restored DB login: HTTP 200
+restored DB /api/auth/me: HTTP 200
+backup contains no production data; local disposable only.

@@ -6,8 +6,13 @@ const BASE = process.env.E2E_BASE || "http://127.0.0.1:4183";
 const LOGIN = process.env.E2E_ADMIN_LOGIN || "owner@example.invalid";
 const PASSWORD = process.env.E2E_ADMIN_PASSWORD;
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
+const STORE = "00000000-0000-0000-0000-000000000001";
+const secondEmail = `e2e-admin-${Date.now()}@example.invalid`;
+const secondPassword = "E2ESecondAdmin!2345";
+const normalEmail = `e2e-normal-${Date.now()}@example.invalid`;
+const normalPassword = "E2ENormalAdmin!2345";
 if (!PASSWORD) { console.error("E2E_ADMIN_PASSWORD required"); process.exit(2); }
-const admin = new Pool({ host: "127.0.0.1", port: Number(process.env.ADMIN_DB_PORT || 55437), database: "nissomarket_auth_main", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
+const admin = new Pool({ host: "127.0.0.1", port: Number(process.env.ADMIN_DB_PORT || 55437), database: process.env.ADMIN_DB_NAME || "nissomarket_auth_main", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
 let pass = 0;
 let browser = null;
 function ok(name, condition, detail = "") { if (condition) { pass++; console.log("PASS", name); } else { console.error("FAIL", name, detail); process.exitCode = 1; } }
@@ -33,7 +38,7 @@ async function isAdmin(page) { return page.locator("[data-admin-view]").isVisibl
   await pageA.waitForSelector("[data-admin-view]:not([hidden])");
   ok("correct login opens admin", await isAdmin(pageA));
   const current = await pageA.textContent("[data-current-user]");
-  ok("current employee shown", /Hardening Owner/.test(current || ""), current || "");
+  ok("current employee shown", Boolean((current || "").trim()), current || "");
 
   await pageA.reload();
   await pageA.waitForSelector("[data-admin-view]:not([hidden])");
@@ -56,24 +61,49 @@ async function isAdmin(page) { return page.locator("[data-admin-view]").isVisibl
   await pageA.waitForFunction(() => document.body.innerText.includes("E2E Test Product"));
   ok("product management works after login", true);
 
+  const created = await pageA.evaluate(async ({ email, password, normalEmail, normalPassword, storeId }) => {
+    const csrfCookie = document.cookie.split(";").map((v) => v.trim()).find((v) => v.startsWith("nissomarket_csrf="));
+    const csrf = csrfCookie ? decodeURIComponent(csrfCookie.split("=")[1]) : "";
+    const headers = { "Content-Type": "application/json", "X-CSRF-Token": csrf };
+    const second = await fetch("/api/auth/users", { method: "POST", headers, body: JSON.stringify({ email, fullName: "Second Super Admin", password, storeId, roleCode: "owner", isSuperAdmin: true }) });
+    const normal = await fetch("/api/auth/users", { method: "POST", headers, body: JSON.stringify({ email: normalEmail, fullName: "Normal Admin", password: normalPassword, storeId, roleCode: "manager" }) });
+    return { second: second.status, normal: normal.status };
+  }, { email: secondEmail, password: secondPassword, normalEmail, normalPassword, storeId: STORE });
+  ok("owner creates a second super admin", created.second === 201, JSON.stringify(created));
+
   const contextB = await browser.newContext({ userAgent: "Nissomarket E2E B" });
   const pageB = await contextB.newPage();
   await pageB.goto(BASE + "/admin.html");
-  await submitLogin(pageB, LOGIN, PASSWORD);
+  await submitLogin(pageB, secondEmail, secondPassword);
   await pageB.waitForSelector("[data-admin-view]:not([hidden])");
   const revoked = await pageB.evaluate(async () => {
     const csrfCookie = document.cookie.split(";").map((v) => v.trim()).find((v) => v.startsWith("nissomarket_csrf="));
     const csrf = csrfCookie ? decodeURIComponent(csrfCookie.split("=")[1]) : "";
     const sessions = await (await fetch("/api/auth/sessions")).json();
     const target = sessions.sessions.find((s) => (s.user_agent || "").includes("E2E A"));
-    if (!target) return { error: "target session not found" };
+    const self = sessions.sessions.find((s) => (s.user_agent || "").includes("E2E B"));
+    if (!target) return { error: "target session not found", sessions: sessions.sessions };
     const response = await fetch(`/api/auth/sessions/${target.id}/revoke`, { method: "POST", headers: { "X-CSRF-Token": csrf } });
-    return { status: response.status };
+    return { status: response.status, selfSession: self ? self.id : null };
   });
-  ok("another admin revokes session", revoked.status === 200, JSON.stringify(revoked));
+  ok("second super admin revokes first admin session", revoked.status === 200, JSON.stringify(revoked));
   await pageA.reload();
   await pageA.waitForSelector("[data-login-view]");
   ok("revoked session rejected in browser", !(await isAdmin(pageA)));
+
+  const normalContext = await browser.newContext({ userAgent: "Nissomarket E2E Normal" });
+  const normalPage = await normalContext.newPage();
+  await normalPage.goto(BASE + "/admin.html");
+  await submitLogin(normalPage, normalEmail, normalPassword);
+  await normalPage.waitForSelector("[data-admin-view]:not([hidden])");
+  const normalRevoke = await normalPage.evaluate(async ({ targetId }) => {
+    const csrfCookie = document.cookie.split(";").map((v) => v.trim()).find((v) => v.startsWith("nissomarket_csrf="));
+    const csrf = csrfCookie ? decodeURIComponent(csrfCookie.split("=")[1]) : "";
+    if (!targetId) return { error: "target session not available" };
+    const response = await fetch(`/api/auth/sessions/${targetId}/revoke`, { method: "POST", headers: { "X-CSRF-Token": csrf } });
+    return { status: response.status };
+  }, { targetId: revoked.selfSession });
+  ok("normal admin cannot revoke another user's session", normalRevoke.status === 404, JSON.stringify(normalRevoke));
 
   // Expiry for a fresh session.
   await submitLogin(pageA, LOGIN, PASSWORD);

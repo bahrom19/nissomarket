@@ -40,7 +40,7 @@ PUBLIC_ORIGIN=https://ваш-домен
 TRUSTED_PROXIES=127.0.0.1
 ```
 
-Секреты не коммитятся и не выводятся в логи. Первый Super Admin создаётся только вручную:
+Секреты не коммитятся и не выводятся в логи. Staging-переменные и ротация HMAC описаны в `docs/STAGING-SECRETS.md`. Первый Super Admin создаётся только вручную:
 
 ```bash
 BOOTSTRAP_ADMIN_EMAIL=... BOOTSTRAP_ADMIN_NAME=... BOOTSTRAP_ADMIN_PASSWORD=... \
