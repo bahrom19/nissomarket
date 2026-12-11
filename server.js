@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const vm = require("vm");
+const net = require("net");
 const authModule = require("./auth");
 
 const ROOT = __dirname;
@@ -216,8 +217,46 @@ function parseCookies(req) {
   return result;
 }
 
+const TRUSTED_PROXIES = String(process.env.TRUSTED_PROXIES || "")
+  .split(",")
+  .map((value) => value.trim())
+  .filter(Boolean);
+
+function normalizeAddress(value) {
+  const address = String(value || "").trim();
+  return address.startsWith("::ffff:") ? address.slice(7) : address;
+}
+
+function ipv4ToInt(value) {
+  const parts = normalizeAddress(value).split(".");
+  if (parts.length !== 4) return null;
+  const nums = parts.map((part) => Number(part));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+  return ((nums[0] << 24) >>> 0) + (nums[1] << 16) + (nums[2] << 8) + nums[3];
+}
+
+function isTrustedProxy(value) {
+  const ip = normalizeAddress(value);
+  return TRUSTED_PROXIES.some((entry) => {
+    const [network, bitsRaw] = entry.split("/");
+    if (bitsRaw === undefined) return normalizeAddress(network) === ip;
+    if (net.isIP(network) !== 4 || net.isIP(ip) !== 4) return false;
+    const bits = Number(bitsRaw);
+    if (!Number.isInteger(bits) || bits < 0 || bits > 32) return false;
+    const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
+    return (ipv4ToInt(network) & mask) === (ipv4ToInt(ip) & mask);
+  });
+}
+
 function requestIp(req) {
-  return req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "unknown";
+  const remote = normalizeAddress(req.socket && req.socket.remoteAddress ? req.socket.remoteAddress : "unknown");
+  if (!TRUSTED_PROXIES.length || !isTrustedProxy(remote)) return remote;
+  const forwarded = String(req.headers["x-forwarded-for"] || "").split(",").map((value) => normalizeAddress(value)).filter(Boolean);
+  for (let i = forwarded.length - 1; i >= 0; i -= 1) {
+    if (!net.isIP(forwarded[i])) return remote;
+    if (!isTrustedProxy(forwarded[i])) return forwarded[i];
+  }
+  return remote;
 }
 
 function sameOrigin(req) {

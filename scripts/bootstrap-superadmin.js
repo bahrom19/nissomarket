@@ -35,32 +35,37 @@ async function main() {
     options: `-c role=${process.env.AUTH_DB_ROLE || "nissomarket_auth"}`
   });
   try {
-    const existing = await pool.query("SELECT count(*)::int AS n FROM public.users WHERE is_super_admin");
-    if (existing.rows[0].n > 0) {
-      console.error("Bootstrap already completed: a super admin exists.");
-      process.exitCode = 3;
-      return;
-    }
-    const store = await pool.query("SELECT id FROM public.stores WHERE id=$1 AND is_active", [storeId]);
-    if (!store.rows[0]) {
-      console.error("Store not found or inactive.");
-      process.exitCode = 4;
-      return;
-    }
     const hash = await argon2.hash(password, ARGON);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
+      // Transaction-level advisory lock serializes concurrent bootstrap attempts.
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('nissomarket:bootstrap_superadmin'))");
+      const existing = await client.query("SELECT count(*)::int AS n FROM public.users WHERE is_super_admin");
+      if (existing.rows[0].n > 0) {
+        await client.query("ROLLBACK");
+        console.error("Bootstrap already completed: a super admin exists.");
+        process.exitCode = 3;
+        return;
+      }
+      const store = await client.query("SELECT id FROM public.stores WHERE id=$1 AND is_active", [storeId]);
+      if (!store.rows[0]) {
+        await client.query("ROLLBACK");
+        console.error("Store not found or inactive.");
+        process.exitCode = 4;
+        return;
+      }
       const user = await client.query(
         `INSERT INTO public.users(email,full_name,password_hash,status,is_super_admin,updated_at)
          VALUES (lower($1),$2,$3,'active',true,now()) RETURNING id`,
         [email, fullName, hash]
       );
       const userId = user.rows[0].id;
-      await client.query(
+      const role = await client.query(
         "INSERT INTO public.user_store_roles(user_id,store_id,role_id) SELECT $1,$2,id FROM public.roles WHERE code='owner'",
         [userId, storeId]
       );
+      if (role.rowCount !== 1) throw new Error("OWNER_ROLE_MISSING");
       await client.query(
         `INSERT INTO public.auth_events(event,user_id,login,detail)
          VALUES ('superadmin_bootstrapped',$1,$2,$3)`,
@@ -74,11 +79,12 @@ async function main() {
       await client.query("COMMIT");
       console.log("Super admin bootstrap completed. Password was not logged.");
     } catch (error) {
-      await client.query("ROLLBACK");
+      await client.query("ROLLBACK").catch(() => {});
       throw error;
     } finally {
       client.release();
     }
+
   } finally {
     await pool.end();
   }

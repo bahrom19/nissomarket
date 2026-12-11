@@ -1,4 +1,5 @@
 PASS cross-origin login rejected
+PASS login replaces attacker-provided session token
 PASS login
 PASS session cookie HttpOnly
 PASS session cookie SameSite
@@ -11,4 +12,4 @@ PASS old password rejected
 PASS new password accepted
 PASS password restore
 PASS corrupt Argon2 hash rejected safely
-RESULT PASS=13 FAIL=0
+RESULT PASS=14 FAIL=0

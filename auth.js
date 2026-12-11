@@ -122,6 +122,33 @@ class AuthService {
     } catch { /* audit must not break login */ }
   }
 
+  async eventWith(client, event, { userId = null, login = null, ip = null, userAgent = null, requestId = null, detail = null } = {}) {
+    await client.query(
+      `INSERT INTO public.auth_events(event,user_id,login,ip,user_agent,request_id,detail)
+       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+      [event, userId, login, ip, userAgent, requestId, detail]
+    );
+  }
+
+  async clearRateLimitWith(client, scope, identifier) {
+    await client.query("SELECT public.auth_rate_limit_clear($1,$2)", [scope, identifier]);
+  }
+
+  async withTransaction(fn) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await fn(client);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async login({ login, password, ip, userAgent }) {
     if (!this.ready) throw Object.assign(new Error("AUTH_NOT_CONFIGURED"), { status: 503 });
     const identifier = normalizeLogin(login);
@@ -138,67 +165,80 @@ class AuthService {
       return { ok: false, status: 429 };
     }
 
-    const userResult = await this.query(
-      `SELECT u.id,u.email,u.phone,u.full_name,u.status,u.is_super_admin,u.password_hash
-       FROM public.users u WHERE u.email = $1 OR u.phone = $1 LIMIT 1`,
-      [identifier]
-    );
-    const user = userResult.rows[0] || null;
-    const hash = user ? user.password_hash : this.dummyHash;
-    let valid = false;
+    const client = await this.pool.connect();
     try {
-      valid = await argon2.verify(hash, password);
-    } catch {
-      valid = false;
-    }
-    if (!user || !valid || user.status !== "active") {
-      await this.event("login_failed", { userId: user ? user.id : null, login: identifier, ip, userAgent });
-      return { ok: false, status: 401 };
-    }
+      await client.query("BEGIN");
+      const userResult = await client.query(
+        `SELECT u.id,u.email,u.phone,u.full_name,u.status,u.is_super_admin,u.password_hash
+         FROM public.users u WHERE u.email = $1 OR u.phone = $1 LIMIT 1 FOR UPDATE`,
+        [identifier]
+      );
+      const user = userResult.rows[0] || null;
+      const hash = user ? user.password_hash : this.dummyHash;
+      let valid = false;
+      try {
+        valid = await argon2.verify(hash, password);
+      } catch {
+        valid = false;
+      }
+      if (!user || !valid || user.status !== "active") {
+        await client.query("ROLLBACK");
+        await this.event("login_failed", { userId: user ? user.id : null, login: identifier, ip, userAgent });
+        return { ok: false, status: 401 };
+      }
 
-    const storeResult = await this.query(
-      `SELECT s.id FROM public.user_store_roles usr JOIN public.stores s ON s.id = usr.store_id
-       WHERE usr.user_id = $1 AND s.is_active LIMIT 1`,
-      [user.id]
-    );
-    const store = storeResult.rows[0];
-    if (!store) {
-      await this.event("login_no_store", { userId: user.id, login: identifier, ip, userAgent });
-      return { ok: false, status: 401 };
-    }
+      const storeResult = await client.query(
+        `SELECT s.id FROM public.user_store_roles usr JOIN public.stores s ON s.id = usr.store_id
+         WHERE usr.user_id = $1 AND s.is_active LIMIT 1`,
+        [user.id]
+      );
+      const store = storeResult.rows[0];
+      if (!store) {
+        await client.query("ROLLBACK");
+        await this.event("login_no_store", { userId: user.id, login: identifier, ip, userAgent });
+        return { ok: false, status: 401 };
+      }
 
-    const token = crypto.randomBytes(32).toString("base64url");
-    const csrf = crypto.randomBytes(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
-    await this.query(
-      `INSERT INTO public.sessions(token_hash,user_id,store_id,csrf_secret,ip,user_agent,expires_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7)`,
-      [sha256(token), user.id, store.id, sha256(csrf), ip, String(userAgent || "").slice(0, 500), expiresAt]
-    );
-    await Promise.all([
-      this.clearRateLimit("account", accountKey),
-      this.clearRateLimit("ip", String(ip || "unknown"))
-    ]);
-    await this.query(
-      `UPDATE public.users SET failed_login_count=0, locked_until=NULL, last_login_at=now(), updated_at=now() WHERE id=$1`,
-      [user.id]
-    );
-    await this.event("login_succeeded", { userId: user.id, login: identifier, ip, userAgent, detail: { store_id: store.id } });
-    return {
-      ok: true,
-      token,
-      csrf,
-      expiresAt,
-      user: {
-        id: user.id,
-        email: user.email,
-        phone: user.phone,
-        full_name: user.full_name,
-        is_super_admin: user.is_super_admin
-      },
-      storeId: store.id
-    };
+      const token = crypto.randomBytes(32).toString("base64url");
+      const csrf = crypto.randomBytes(32).toString("base64url");
+      const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);
+      await client.query(
+        `INSERT INTO public.sessions(token_hash,user_id,store_id,csrf_secret,ip,user_agent,expires_at)
+         VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+        [sha256(token), user.id, store.id, sha256(csrf), ip, String(userAgent || "").slice(0, 500), expiresAt]
+      );
+      await Promise.all([
+        this.clearRateLimitWith(client, "account", accountKey),
+        this.clearRateLimitWith(client, "ip", String(ip || "unknown"))
+      ]);
+      await client.query(
+        `UPDATE public.users SET failed_login_count=0, locked_until=NULL, last_login_at=now(), updated_at=now() WHERE id=$1`,
+        [user.id]
+      );
+      await this.eventWith(client, "login_succeeded", { userId: user.id, login: identifier, ip, userAgent, detail: { store_id: store.id } });
+      await client.query("COMMIT");
+      return {
+        ok: true,
+        token,
+        csrf,
+        expiresAt,
+        user: {
+          id: user.id,
+          email: user.email,
+          phone: user.phone,
+          full_name: user.full_name,
+          is_super_admin: user.is_super_admin
+        },
+        storeId: store.id
+      };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
   }
+
 
   async getSession(req) {
     if (!this.ready) return null;
@@ -268,48 +308,68 @@ class AuthService {
   }
 
   async changePassword(session, currentPassword, newPassword) {
-    const result = await this.query("SELECT password_hash FROM public.users WHERE id=$1", [session.actorId]);
-    const hash = result.rows[0] && result.rows[0].password_hash;
-    if (!hash || !(await argon2.verify(hash, currentPassword))) return false;
-    const next = await argon2.hash(newPassword, ARGON);
-    await this.query("UPDATE public.users SET password_hash=$1, updated_at=now() WHERE id=$2", [next, session.actorId]);
-    await this.revokeAllForUser(session.actorId, session.id);
-    await this.event("password_changed", { userId: session.actorId, ip: null });
-    return true;
+    return this.withTransaction(async (client) => {
+      const result = await client.query("SELECT password_hash FROM public.users WHERE id=$1 FOR UPDATE", [session.actorId]);
+      const hash = result.rows[0] && result.rows[0].password_hash;
+      if (!hash || !(await argon2.verify(hash, currentPassword))) return false;
+      const next = await argon2.hash(newPassword, ARGON);
+      await client.query("UPDATE public.users SET password_hash=$1, updated_at=now() WHERE id=$2", [next, session.actorId]);
+      await client.query(
+        "UPDATE public.sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL AND id<>$2",
+        [session.actorId, session.id]
+      );
+      await this.eventWith(client, "password_changed", { userId: session.actorId });
+      return true;
+    });
   }
 
   async createUser({ email, fullName, password, storeId, roleCode, isSuperAdmin, actorId, ip, userAgent }) {
-    const role = await this.query("SELECT 1 FROM public.roles WHERE code=$1", [roleCode]);
-    const store = await this.query("SELECT 1 FROM public.stores WHERE id=$1 AND is_active", [storeId]);
-    if (!role.rows[0] || !store.rows[0]) {
-      const error = new Error("AUTH_ROLE_OR_STORE_INVALID");
-      error.code = "AUTH_ROLE_OR_STORE_INVALID";
-      throw error;
-    }
     const hash = await argon2.hash(password, ARGON);
-    const user = await this.query(
-      `INSERT INTO public.users(email,full_name,password_hash,status,is_super_admin,updated_at)
-       VALUES (lower($1),$2,$3,'active',$4,now()) RETURNING id`,
-      [email, fullName, hash, Boolean(isSuperAdmin)]
-    );
-    const userId = user.rows[0].id;
-    await this.query("INSERT INTO public.user_store_roles(user_id,store_id,role_id) SELECT $1,$2,id FROM public.roles WHERE code=$3", [userId, storeId, roleCode]);
-    await this.event("user_created", { userId: actorId, ip, userAgent, detail: { created_user_id: userId, store_id: storeId, role: roleCode, is_super_admin: Boolean(isSuperAdmin) } });
-    return userId;
+    return this.withTransaction(async (client) => {
+      const role = await client.query("SELECT 1 FROM public.roles WHERE code=$1", [roleCode]);
+      const store = await client.query("SELECT 1 FROM public.stores WHERE id=$1 AND is_active", [storeId]);
+      if (!role.rows[0] || !store.rows[0]) {
+        const error = new Error("AUTH_ROLE_OR_STORE_INVALID");
+        error.code = "AUTH_ROLE_OR_STORE_INVALID";
+        throw error;
+      }
+      const user = await client.query(
+        `INSERT INTO public.users(email,full_name,password_hash,status,is_super_admin,updated_at)
+         VALUES (lower($1),$2,$3,'active',$4,now()) RETURNING id`,
+        [email, fullName, hash, Boolean(isSuperAdmin)]
+      );
+      const userId = user.rows[0].id;
+      const assigned = await client.query(
+        "INSERT INTO public.user_store_roles(user_id,store_id,role_id) SELECT $1,$2,id FROM public.roles WHERE code=$3",
+        [userId, storeId, roleCode]
+      );
+      if (assigned.rowCount !== 1) throw new Error("AUTH_ROLE_ASSIGNMENT_FAILED");
+      await this.eventWith(client, "user_created", { userId: actorId, ip, userAgent, detail: { created_user_id: userId, store_id: storeId, role: roleCode, is_super_admin: Boolean(isSuperAdmin) } });
+      return userId;
+    });
   }
 
   async setUserStatus(userId, status, actorId, ip, userAgent) {
-    await this.query("UPDATE public.users SET status=$1, updated_at=now() WHERE id=$2", [status, userId]);
-    if (status !== "active") await this.revokeAllForUser(userId);
-    await this.event("user_status_changed", { userId: actorId, ip, userAgent, detail: { target_user_id: userId, status } });
+    return this.withTransaction(async (client) => {
+      const user = await client.query("UPDATE public.users SET status=$1, updated_at=now() WHERE id=$2 RETURNING id", [status, userId]);
+      if (!user.rows[0]) throw new Error("USER_NOT_FOUND");
+      if (status !== "active") {
+        await client.query("UPDATE public.sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", [userId]);
+      }
+      await this.eventWith(client, "user_status_changed", { userId: actorId, ip, userAgent, detail: { target_user_id: userId, status } });
+    });
   }
 
   async resetUserPassword(userId, password, actorId, ip, userAgent) {
     const hash = await argon2.hash(password, ARGON);
-    await this.query("UPDATE public.users SET password_hash=$1, updated_at=now() WHERE id=$2", [hash, userId]);
-    await this.revokeAllForUser(userId);
-    await this.event("password_reset", { userId: actorId, ip, userAgent, detail: { target_user_id: userId } });
+    return this.withTransaction(async (client) => {
+      const user = await client.query("UPDATE public.users SET password_hash=$1, updated_at=now() WHERE id=$2 RETURNING id", [hash, userId]);
+      if (!user.rows[0]) throw new Error("USER_NOT_FOUND");
+      await client.query("UPDATE public.sessions SET revoked_at=now() WHERE user_id=$1 AND revoked_at IS NULL", [userId]);
+      await this.eventWith(client, "password_reset", { userId: actorId, ip, userAgent, detail: { target_user_id: userId } });
+    });
   }
+
 
   signContext(session, requestId = crypto.randomUUID()) {
     if (!this.hmacKey || !this.hmacKeyId) throw new Error("AUTH_HMAC_NOT_CONFIGURED");

@@ -1,0 +1,12 @@
+PASS admin page shows login without session
+PASS wrong password shows login error
+PASS correct login opens admin
+PASS current employee shown
+PASS active session survives refresh
+PASS browser state change without CSRF rejected
+PASS product management works after login
+PASS another admin revokes session
+PASS revoked session rejected in browser
+PASS expired session rejected in browser
+PASS logout returns to login
+RESULT PASS=11 FAIL=0

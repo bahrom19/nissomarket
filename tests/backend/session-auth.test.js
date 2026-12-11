@@ -37,6 +37,11 @@ async function login(jar, password = PASSWORD) {
   let r = await request(evil, "/api/auth/login", { method: "POST", body: { login: LOGIN, password: PASSWORD }, origin: "https://evil.example" });
   ok("cross-origin login rejected", r.status === 403, String(r.status));
 
+  const fixation = makeJar();
+  fixation.set("nissomarket_session", "attacker-fixed-token");
+  r = await request(fixation, "/api/auth/login", { method: "POST", body: { login: LOGIN, password: PASSWORD } });
+  ok("login replaces attacker-provided session token", r.status === 200 && fixation.get("nissomarket_session") !== "attacker-fixed-token", String(r.status));
+
   const jar = makeJar();
   r = await login(jar);
   ok("login", r.status === 200, String(r.status));

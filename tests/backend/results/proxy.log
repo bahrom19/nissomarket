@@ -1,0 +1,6 @@
+PASS untrusted proxy ignores X-Forwarded-For
+PASS trusted proxy uses X-Forwarded-For
+PASS trusted proxy direct request uses socket address
+PASS leftmost spoof not trusted
+PASS multi-proxy chain resolves client
+RESULT PASS=5 FAIL=0

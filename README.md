@@ -37,6 +37,7 @@ AUTH_HMAC_KEY_ID=...
 AUTH_HMAC_SECRET=...
 COOKIE_SECURE=1
 PUBLIC_ORIGIN=https://ваш-домен
+TRUSTED_PROXIES=127.0.0.1
 ```
 
 Секреты не коммитятся и не выводятся в логи. Первый Super Admin создаётся только вручную:
@@ -280,6 +281,7 @@ AUTH_HMAC_KEY_ID=...
 AUTH_HMAC_SECRET=...
 COOKIE_SECURE=1
 PUBLIC_ORIGIN=https://ваш-домен
+TRUSTED_PROXIES=IP-вашего-proxy
 STORAGE_DIR=/app/storage
 RAILWAY_RUN_UID=0
 ```
