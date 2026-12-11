@@ -1,0 +1,2 @@
+ERROR:  REFUND_EXCEEDS_PAYMENT
+CONTEXT:  PL/pgSQL function validation_approve_refund(uuid,uuid,numeric) line 41 at RAISE

@@ -297,7 +297,7 @@ Gaps closed: refund idempotency, payment idempotency, stock movement idempotency
 
 ## 6. Remaining inconsistencies / non-blocking gaps
 
-1. **No actual DDL executed.** Constraint syntax, composite FK ordering and check expressions must be tested in PostgreSQL. This report is document-level.
+1. **Actual production migrations do not exist.** Validation-only DDL reconstructed from this design was executed on PostgreSQL 16.15. The repository still lacks production up/down migrations and an application service; see `POSTGRESQL-VALIDATION-REPORT.md`.
 2. **Cross-row refund/payment sums** are not declarative; service tests and a reconciliation query are required.
 3. **Line-total check expression** must be written carefully to avoid rounding mismatches; test with decimals.
 4. **`idempotency_keys` is store-scoped** (`store_id NOT NULL`, `UNIQUE(store_id, scope, key)`); global keys are intentionally not supported. The service must always bind the active store.
@@ -354,7 +354,7 @@ The doc states that Stockflow’s “reserved” must include all integrated cha
 4. **Approve refund/payment policy**: approval limits, provider, manual vs API, return/restock, reconciliation owner.
 5. **Approve privacy/retention** with legal review, including guest-token lifetime and anonymization triggers.
 6. **Approve launch scope**: guest checkout only vs accounts, and multi-store timing.
-7. **Implement and test the schema DDL** in a scratch PostgreSQL (no production DB yet), following [POSTGRESQL-VALIDATION-PLAN.md](POSTGRESQL-VALIDATION-PLAN.md). The schema is not validated until those tests actually run.
+7. **Author the real migration set and revalidate it.** Validation-only DDL passed core tests; production up/down migrations and a runner are still missing. See [POSTGRESQL-VALIDATION-REPORT.md](POSTGRESQL-VALIDATION-REPORT.md).
 8. **Establish feature flags and rollback**: catalog source, checkout mode, auth mode, notifications, Stockflow.
 9. **Replace shared admin password** with staff accounts/RBAC before order/payment data is exposed.
 10. **No production migration or deployment** until the above are signed off.
@@ -363,4 +363,4 @@ The doc states that Stockflow’s “reserved” must include all integrated cha
 
 The revised documents are internally consistent on the major architecture questions: one MVP stock authority, variant-level SKU uniqueness, separated physical/reservation ownership, first-class refunds, cursor pagination, and privacy/token rules.
 
-The design is **not yet implementation-ready** until the DDL is executed against a test database using `POSTGRESQL-VALIDATION-PLAN.md` and the owner decisions/blockers in §7 are resolved. The ER diagram and document-level relationships are consistent; they are not a substitute for executed constraint tests.
+Core DDL/constraint and concurrency tests were executed on PostgreSQL 16.15 against reconstructed validation-only DDL. The design is **not yet implementation-ready**: see [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md) for FAIL findings, missing migration/down files and unverified application-level behavior. The ER diagram and document-level relationships remain consistent.

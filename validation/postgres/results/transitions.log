@@ -1,0 +1,36 @@
+== order transition pending -> completed (DB behavior) ==
+BEGIN
+UPDATE 1
+  status
+-----------
+ completed
+(1 row)
+
+ROLLBACK
+== payment transition paid -> refunded (DB behavior) ==
+BEGIN
+UPDATE 1
+  status
+----------
+ refunded
+(1 row)
+
+ROLLBACK
+== refund transition requested -> succeeded (DB behavior) ==
+BEGIN
+UPDATE 1
+  status
+-----------
+ succeeded
+(1 row)
+
+ROLLBACK
+== over-refund by direct update (DB behavior) ==
+BEGIN
+UPDATE 1
+ refunds_total
+---------------
+        120000
+(1 row)
+
+ROLLBACK

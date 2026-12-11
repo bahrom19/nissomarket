@@ -1,6 +1,6 @@
 # NISSOMARKET — PHASE 2: DATABASE SCHEMA
 
-Status: **design only**. Nothing in this document has been executed. No application code, Railway service, database or production data was changed. DDL/constraint/concurrency validation must follow [POSTGRESQL-VALIDATION-PLAN.md](POSTGRESQL-VALIDATION-PLAN.md); the schema is not PostgreSQL-validated until those tests run.
+Status: **design only**. No application code, Railway service, database or production data was changed. The schema was reconstructed as validation-only DDL and tested against PostgreSQL 16.15; see [POSTGRESQL-VALIDATION-REPORT.md](POSTGRESQL-VALIDATION-REPORT.md). The repository still lacks a production migration set, down migrations and an application checkout/refund service.
 
 ## 1. Scope and assumptions
 

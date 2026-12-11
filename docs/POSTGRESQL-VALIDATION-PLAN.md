@@ -1,6 +1,6 @@
 # NISSOMARKET — PHASE 2: POSTGRESQL VALIDATION PLAN
 
-Status: **plan only**. No PostgreSQL database, schema, migration or test in this document has been executed. The schema is **not** PostgreSQL-validated until every required test below has actually run and the results are recorded.
+Status: **executed in a disposable database on 2026-12-11**. Results are in [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md). The tested DDL was reconstructed because the repository had no SQL migration files; this does not validate a production migration set.
 
 This plan validates the design in `DATABASE-SCHEMA.md` and the migration approach in `DATA-MIGRATION-PLAN.md`. It does not authorize a production migration.
 
