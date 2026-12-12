@@ -4,7 +4,7 @@ Status: **READY FOR STAGING REVALIDATION**. Not a production deployment claim.
 
 Branch: `feature/pending-reservation-safety`
 Base HEAD: `960338a75bbd13c4d488215b07260de8c2b1d076`
-Commit: `<to-be-filled-after-commit>`
+Commit: `bcd0a5d` (this report is a follow-up documentation commit)
 
 ## 1. Fixed lifecycle
 
