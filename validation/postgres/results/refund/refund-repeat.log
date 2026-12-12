@@ -1,0 +1,2 @@
+ERROR:  REFUND_ALREADY_PROCESSED
+CONTEXT:  PL/pgSQL function validation_approve_refund(uuid,uuid,numeric) line 21 at RAISE

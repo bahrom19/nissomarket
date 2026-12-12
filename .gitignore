@@ -7,3 +7,5 @@ data/*.broken-*
 storage/
 .env
 .env.*
+
+.npm-cache/

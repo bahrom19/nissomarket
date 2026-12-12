@@ -1,0 +1,8 @@
+BEGIN
+UPDATE 1
+ quantity
+----------
+  999.000
+(1 row)
+
+ROLLBACK

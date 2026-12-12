@@ -1,0 +1,12 @@
+== legacy p_actor entry points are closed ==
+PASS app cannot SET ROLE owner
+PASS app cannot SET ROLE migrator
+PASS app cannot call transition context directly
+PASS app cannot insert audit rows directly
+PASS app cannot use legacy order transition with superadmin UUID
+PASS app cannot use legacy refund request with superadmin UUID
+PASS app cannot use legacy refund transition
+PASS app cannot read auth keys
+PASS no audit row for legacy forged request
+PASS no refund row for legacy forged request
+RESULT PASS=10 FAIL=0

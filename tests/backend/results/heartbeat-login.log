@@ -1,0 +1,6 @@
+PASS queue waiters keep live reservation rows
+PASS heartbeat extends leases beyond their initial 5s
+PASS queue completions leave no active reservations
+PASS heartbeat SQL failure fails closed
+PASS heartbeat SQL failure creates no session
+RESULT PASS=5 FAIL=0

@@ -1,0 +1,8 @@
+SET
+SET
+   current_user    | session_user
+-------------------+--------------
+ nissomarket_owner | postgres
+(1 row)
+
+RESET

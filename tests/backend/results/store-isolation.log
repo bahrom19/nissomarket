@@ -1,0 +1,5 @@
+PASS owner login
+PASS create store-2 employee
+PASS store-2 employee login
+PASS employee cannot mutate another store
+RESULT PASS=4 FAIL=0

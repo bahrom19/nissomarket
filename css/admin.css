@@ -166,6 +166,7 @@
   text-transform: uppercase;
 }
 .admin-header-label i { width: 5px; height: 5px; border-radius: 50%; background: #ef8f88; }
+.admin-current-user { margin-left: auto; margin-right: 12px; font-size: 13px; color: var(--muted); max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .admin-header-actions { display: flex; align-items: center; gap: 8px; }
 .admin-link {
   display: inline-flex;

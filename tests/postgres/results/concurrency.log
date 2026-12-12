@@ -1,0 +1,76 @@
+== concurrent refund requests: 2 x 60k on 100k payment (e005) ==
+request A exit=0
+SET
+          app_request_refund
+--------------------------------------
+ cff4f97f-954f-42a9-959d-4785ae3d51f5
+(1 row)
+
+RESET
+request B exit=1
+SET
+ERROR:  REFUND_EXCEEDS_PAYMENT
+CONTEXT:  PL/pgSQL function public.app_request_refund(uuid,bigint,text,text,uuid,text) line 35 at RAISE
+ refunds | reserved
+---------+----------
+       1 |    60000
+(1 row)
+
+== concurrent approval of one refund (e006) ==
+refund=5246cd72-417a-4e88-bcd2-2b44b6a696a6
+approval A exit=0
+BEGIN
+SET
+ app_transition_refund
+-----------------------
+ approved
+(1 row)
+
+ pg_sleep
+----------
+
+(1 row)
+
+COMMIT
+approval B exit=1
+SET
+ERROR:  REFUND_ALREADY_PROCESSED
+CONTEXT:  PL/pgSQL function public.app_transition_refund(uuid,text,uuid,text,text,text) line 22 at RAISE
+  status  | history_rows
+----------+--------------
+ approved |            2
+(1 row)
+
+== concurrent same idempotency key ==
+idempotency A exit=0
+BEGIN
+SET
+ app_idempotency_begin
+-----------------------
+ (f,in_progress,,,)
+(1 row)
+
+ pg_sleep
+----------
+
+(1 row)
+
+ app_idempotency_complete
+--------------------------
+
+(1 row)
+
+COMMIT
+idempotency B exit=0
+BEGIN
+SET
+           app_idempotency_begin
+-------------------------------------------
+ (t,completed,201,"{""order"": ""one""}",)
+(1 row)
+
+COMMIT
+   state   | response_status |  response_body
+-----------+-----------------+------------------
+ completed |             201 | {"order": "one"}
+(1 row)

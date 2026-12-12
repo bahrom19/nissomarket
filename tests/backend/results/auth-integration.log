@@ -1,0 +1,27 @@
+PASS health
+PASS admin products require auth
+PASS me unauthenticated
+PASS wrong password rejected
+PASS unknown user rejected uniformly
+PASS owner login
+PASS owner session cookie
+PASS csrf cookie present
+PASS me authenticated
+PASS admin products with session
+PASS state change without CSRF rejected
+PASS HMAC signed order transition
+PASS superadmin creates employee
+PASS employee login
+PASS normal employee cannot create users
+PASS employee session list
+PASS employee revokes own session
+PASS revoked session rejected
+PASS superadmin resets employee password
+PASS old employee password rejected after reset
+PASS new employee password accepted after reset
+PASS superadmin suspends employee
+PASS suspended employee cannot login
+PASS login rate limit activates
+PASS logout
+PASS logout revokes session
+RESULT PASS=26 FAIL=0

@@ -1,0 +1,14 @@
+PASS two requests receive distinct reservation IDs
+PASS aggregate pending counts two active reservations
+PASS duplicate release of one ID decrements once
+PASS other reservation remains independently releasable
+PASS unknown reservation ID is a no-op
+PASS fifth active reservation admits, sixth is denied
+PASS finalized failure consumes reservation and increments failure
+PASS release after finalization cannot double-decrement
+PASS heartbeat extends a live lease
+PASS cleanup preserves a live reservation older than 10 minutes
+PASS old live bucket pending count remains
+PASS cleanup removes expired reservation and decrements pending
+PASS concurrent heartbeat and cleanup preserve live reservation
+RESULT PASS=13 FAIL=0

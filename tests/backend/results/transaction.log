@@ -1,0 +1,19 @@
+PASS owner login
+PASS createUser fails when audit fails
+PASS createUser partial user rolled back
+PASS role assignment failure rolls back createUser
+PASS role assignment failure leaves no user
+PASS changePassword fails when audit fails
+PASS changePassword hash/session rolled back
+PASS staff create for reset
+PASS staff login
+PASS resetUserPassword fails when audit fails
+PASS reset password rolled back
+PASS setUserStatus fails when audit fails
+PASS status change rolled back
+PASS old password fails after concurrent reset
+PASS new password accepted after concurrent reset
+PASS pre-reset session revoked
+PASS session rejected after concurrent suspension
+PASS status committed to suspended
+RESULT PASS=18 FAIL=0

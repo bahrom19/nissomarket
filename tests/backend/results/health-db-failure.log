@@ -1,0 +1,9 @@
+Запуск Nissomarket: {
+  node: 'v22.23.1',
+  port: 4194,
+  host: '127.0.0.1',
+  storage: '(локальная папка data)',
+  data: '/tmp/nisso-staging-e2e-data',
+  uploads: '/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/assets/uploads'
+}
+Не удалось инициализировать auth service: connect ECONNREFUSED 127.0.0.1:55499

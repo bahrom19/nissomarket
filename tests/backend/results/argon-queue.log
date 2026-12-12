@@ -1,0 +1,9 @@
+PASS queue overflow is controlled
+PASS queue overflow leaves no pending reservation
+PASS queue handoff completes all admitted requests
+PASS queue bounded active concurrency
+PASS queue bounded waiting size
+QUEUE max_active=1 max_queued=4
+PASS queue handoff leaves no pending reservation
+PASS invalid queue configuration fails closed
+RESULT PASS=7 FAIL=0

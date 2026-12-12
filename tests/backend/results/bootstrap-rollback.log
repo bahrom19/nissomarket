@@ -1,0 +1,5 @@
+PASS bootstrap fails when audit event write fails
+PASS user insert rolled back
+PASS audit event rolled back
+PASS audit log rolled back
+RESULT PASS=4 FAIL=0

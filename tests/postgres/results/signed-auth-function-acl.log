@@ -1,0 +1,9 @@
+app_signed_request_refund|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner,nissomarket_app=X/nissomarket_owner
+app_signed_transition_order|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner,nissomarket_app=X/nissomarket_owner
+app_signed_transition_payment|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner,nissomarket_app=X/nissomarket_owner
+app_signed_transition_refund|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner,nissomarket_app=X/nissomarket_owner
+app_signed_transition_reservation|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner,nissomarket_app=X/nissomarket_owner
+auth_consume_nonce|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner
+auth_request_hash|false|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner
+auth_timing_safe_equal|false|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner
+auth_verify_context|true|search_path=pg_catalog, pg_temp|nissomarket_owner=X/nissomarket_owner

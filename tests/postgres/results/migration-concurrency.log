@@ -1,0 +1,23 @@
+== two concurrent migration runners ==
+runner A exit=0
+--------------------
+ t
+(1 row)
+
+runner B exit=0
+--------------------
+ t
+(1 row)
+
+slow_rows=1
+RESULT concurrent runners: PASS
+== crash recovery: first runner killed while holding lock ==
+tests/postgres/run_migration_concurrency.sh: line 34: 78317 Terminated: 15          MIGRATIONS_DIR="$TMPDIR/migrations" "$ROOT/scripts/migrate.sh" > "$TMPDIR/crash-a.log" 2>&1
+crash runner exit=143 (expected nonzero)
+recovery runner exit=0
+--------------------
+ t
+(1 row)
+
+crash_rows=1
+RESULT crash recovery: PASS

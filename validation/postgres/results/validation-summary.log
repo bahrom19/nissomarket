@@ -1,0 +1,468 @@
+== resetting validation schema ==
+NOTICE:  drop cascades to 44 other objects
+DETAIL:  drop cascades to extension pgcrypto
+drop cascades to extension pg_trgm
+drop cascades to table schema_migrations
+drop cascades to table stores
+drop cascades to table users
+drop cascades to table roles
+drop cascades to table permissions
+drop cascades to table role_permissions
+drop cascades to table user_store_roles
+drop cascades to table sessions
+drop cascades to table customers
+drop cascades to table customer_addresses
+drop cascades to table customer_consents
+drop cascades to table privacy_requests
+drop cascades to table categories
+drop cascades to table category_translations
+drop cascades to table products
+drop cascades to table product_translations
+drop cascades to table product_images
+drop cascades to table product_variants
+drop cascades to table order_counters
+drop cascades to table orders
+drop cascades to table order_items
+drop cascades to table order_status_history
+drop cascades to table store_inventory
+drop cascades to table inventory_movements
+drop cascades to table stock_reservations
+drop cascades to table payments
+drop cascades to table payment_status_history
+drop cascades to table refunds
+drop cascades to table refund_items
+drop cascades to table refund_status_history
+drop cascades to table promotions
+drop cascades to table promotion_redemptions
+drop cascades to table audit_logs
+drop cascades to table outbox_events
+drop cascades to table idempotency_keys
+drop cascades to function set_updated_at()
+drop cascades to function prevent_mutation()
+drop cascades to table validation_test_results
+drop cascades to function validation_negative(text,text,text)
+drop cascades to function validation_positive(text,text)
+drop cascades to function validation_checkout(uuid,text,text,numeric)
+drop cascades to function validation_approve_refund(uuid,uuid,numeric)
+DROP SCHEMA
+CREATE SCHEMA
+== 0001_extensions ==
+CREATE EXTENSION
+CREATE EXTENSION
+CREATE TABLE
+INSERT 0 1
+== 0002_stores ==
+CREATE TABLE
+INSERT 0 1
+== 0003_identity ==
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+INSERT 0 1
+== 0004_customers ==
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+INSERT 0 1
+== 0005_catalog ==
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+INSERT 0 1
+== 0006_orders_core ==
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+INSERT 0 1
+== 0007_inventory ==
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+INSERT 0 1
+== 0008_payments_refunds ==
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE TABLE
+CREATE INDEX
+INSERT 0 1
+== 0009_promotions_audit_integration ==
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE INDEX
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+CREATE TABLE
+CREATE INDEX
+INSERT 0 1
+== 0010_indexes_triggers ==
+CREATE FUNCTION
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE TRIGGER
+CREATE FUNCTION
+CREATE TRIGGER
+CREATE TRIGGER
+INSERT 0 1
+== 0011_seed_roles_store ==
+INSERT 0 1
+INSERT 0 5
+INSERT 0 29
+INSERT 0 29
+INSERT 0 23
+INSERT 0 8
+INSERT 0 4
+INSERT 0 3
+INSERT 0 1
+== 0012_seed_categories ==
+INSERT 0 16
+INSERT 0 32
+INSERT 0 1
+== harness/fixture/tests ==
+CREATE TABLE
+CREATE FUNCTION
+CREATE FUNCTION
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 1
+INSERT 0 2
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_positive
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+ validation_negative
+---------------------
+
+(1 row)
+
+== results ==
+ status | count
+--------+-------
+ PASS   |    42
+(1 row)
+
+                   test_name                    | status | expected | actual  |                                                           detail
+------------------------------------------------+--------+----------+---------+----------------------------------------------------------------------------------------------------------------------------
+ product category from another store            | PASS   | 23503    | 23503   | insert or update on table "products" violates foreign key constraint "products_category_same_store"
+ variant product/store mismatch                 | PASS   | 23503    | 23503   | insert or update on table "product_variants" violates foreign key constraint "product_variants_product_same_store"
+ duplicate variant sku within store             | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "product_variants_store_id_sku_key"
+ duplicate product legacy id within store       | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "products_store_legacy_unique"
+ category parent from another store             | PASS   | 23503    | 23503   | insert or update on table "categories" violates foreign key constraint "categories_parent_same_store"
+ duplicate category translation slug            | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "category_translations_store_id_locale_slug_key"
+ second primary product image                   | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "product_images_one_primary"
+ negative product price                         | PASS   | 23514    | 23514   | new row for relation "products" violates check constraint "products_price_nonnegative"
+ invalid product sale unit                      | PASS   | 23514    | 23514   | new row for relation "products" violates check constraint "products_sale_unit"
+ order item product from another store          | PASS   | 23503    | 23503   | insert or update on table "order_items" violates foreign key constraint "order_items_product_store_fk"
+ duplicate reservation for order item           | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "stock_reservations_order_item_id_key"
+ reservation store mismatch                     | PASS   | 23503    | 23503   | insert or update on table "stock_reservations" violates foreign key constraint "stock_reservations_order_store_fk"
+ inventory movement store mismatch              | PASS   | 23503    | 23503   | insert or update on table "inventory_movements" violates foreign key constraint "inventory_movements_variant_same_store"
+ negative on_hand                               | PASS   | 23514    | 23514   | new row for relation "store_inventory" violates check constraint "store_inventory_nonnegative"
+ reserved greater than on_hand                  | PASS   | 23514    | 23514   | new row for relation "store_inventory" violates check constraint "store_inventory_reserved_within_on_hand"
+ invalid reservation status                     | PASS   | 23514    | 23514   | new row for relation "stock_reservations" violates check constraint "stock_reservations_status"
+ reservation expiry before creation             | PASS   | 23514    | 23514   | new row for relation "stock_reservations" violates check constraint "stock_reservations_expiry_after_created"
+ refund order/payment mismatch                  | PASS   | 23503    | 23503   | insert or update on table "refunds" violates foreign key constraint "refunds_payment_order_store_fk"
+ refund amount not positive                     | PASS   | 23514    | 23514   | new row for relation "refunds" violates check constraint "refunds_amount_positive"
+ invalid payment status                         | PASS   | 23514    | 23514   | new row for relation "payments" violates check constraint "payments_status"
+ invalid refund status                          | PASS   | 23514    | 23514   | new row for relation "refunds" violates check constraint "refunds_status"
+ duplicate refund idempotency key               | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "refunds_store_id_idempotency_key_key"
+ duplicate payment provider reference           | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "payments_provider_reference_unique"
+ order guest token missing expiry               | PASS   | 23514    | 23514   | new row for relation "orders" violates check constraint "orders_token_pair"
+ duplicate order idempotency key                | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "orders_store_id_idempotency_key_key"
+ invalid order status                           | PASS   | 23514    | 23514   | new row for relation "orders" violates check constraint "orders_status"
+ order total mismatch                           | PASS   | 23514    | 23514   | new row for relation "orders" violates check constraint "orders_total_formula"
+ negative payment amount                        | PASS   | 23514    | 23514   | new row for relation "payments" violates check constraint "payments_amount_positive"
+ invalid privacy request status                 | PASS   | 23514    | 23514   | new row for relation "privacy_requests" violates check constraint "privacy_requests_status"
+ same SKU allowed in another store              | PASS   | SUCCESS  | SUCCESS |
+ inventory movement update is blocked           | PASS   | 55000    | 55000   | append-only table: inventory_movements
+ inventory movement delete is blocked           | PASS   | 55000    | 55000   | append-only table: inventory_movements
+ audit log update is blocked                    | PASS   | 55000    | 55000   | append-only table: audit_logs
+ audit log delete is blocked                    | PASS   | 55000    | 55000   | append-only table: audit_logs
+ cannot delete product referenced by order item | PASS   | 23503    | 23503   | update or delete on table "products" violates foreign key constraint "order_items_product_store_fk" on table "order_items"
+ cannot delete category referenced by product   | PASS   | 23503    | 23503   | update or delete on table "categories" violates foreign key constraint "products_category_same_store" on table "products"
+ cannot delete customer referenced by order     | PASS   | 23503    | 23503   | update or delete on table "customers" violates foreign key constraint "orders_customer_id_fkey" on table "orders"
+ cannot delete payment referenced by refund     | PASS   | 23503    | 23503   | update or delete on table "payments" violates foreign key constraint "refunds_payment_order_store_fk" on table "refunds"
+ zero order item quantity                       | PASS   | 23514    | 23514   | new row for relation "order_items" violates check constraint "order_items_quantity_positive"
+ zero inventory movement delta                  | PASS   | 23514    | 23514   | new row for relation "inventory_movements" violates check constraint "inventory_movements_delta_nonzero"
+ duplicate payment idempotency key              | PASS   | 23505    | 23505   | duplicate key value violates unique constraint "payments_idempotency_unique"
+ negative order item unit price                 | PASS   | 23514    | 23514   | new row for relation "order_items" violates check constraint "order_items_money_nonnegative"
+(42 rows)

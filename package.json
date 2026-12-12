@@ -5,9 +5,18 @@
   "description": "Nissomarket — продуктовый магазин с корзиной и оформлением заказа через WhatsApp",
   "scripts": {
     "start": "node server.js",
-    "dev": "node server.js"
+    "dev": "node server.js",
+    "bootstrap:admin": "node scripts/bootstrap-superadmin.js",
+    "test:auth": "node tests/backend/auth-integration.test.js"
   },
   "engines": {
     "node": ">=18"
+  },
+  "dependencies": {
+    "argon2": "^0.41.1",
+    "pg": "^8.13.1"
+  },
+  "devDependencies": {
+    "playwright-core": "^1.66.0"
   }
 }

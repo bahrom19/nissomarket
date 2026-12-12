@@ -1,0 +1,4 @@
+psql:/tmp/nisso-bad-migration.sql:1: WARNING:  there is already a transaction in progress
+BEGIN
+CREATE TABLE
+psql:/tmp/nisso-bad-migration.sql:3: ERROR:  division by zero

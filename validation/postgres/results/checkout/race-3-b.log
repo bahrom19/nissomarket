@@ -1,0 +1,2 @@
+ERROR:  OUT_OF_STOCK
+CONTEXT:  PL/pgSQL function validation_checkout(uuid,text,text,numeric) line 37 at RAISE

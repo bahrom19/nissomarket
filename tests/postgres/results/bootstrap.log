@@ -1,0 +1,18 @@
+Applying bootstrap baseline 20261211170000 as DBA
+CREATE EXTENSION
+CREATE EXTENSION
+DO
+psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-phase2/migrations/20261211170000__extensions_metadata_roles.sql:19: NOTICE:  role "nissomarket_migrator" has already been granted membership in role "nissomarket_owner" by role "postgres"
+GRANT ROLE
+CREATE TABLE
+ALTER TABLE
+ALTER SCHEMA
+REVOKE
+GRANT
+INSERT 0 1
+DO
+NOTICE:  role "nissomarket_migrator_login" has already been granted membership in role "nissomarket_migrator" by role "postgres"
+GRANT ROLE
+NOTICE:  role "nissomarket_auth_login" has already been granted membership in role "nissomarket_auth" by role "postgres"
+GRANT ROLE
+Bootstrap complete. Migrate as nissomarket_migrator_login; backend auth uses nissomarket_auth_login.

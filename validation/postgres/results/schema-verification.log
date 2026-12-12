@@ -1,0 +1,12 @@
+PostgreSQL: PostgreSQL 16.15 on aarch64-unknown-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+Extensions:
+pg_trgm 1.6
+pgcrypto 1.3
+Application tables: 34
+Foreign keys: 65
+CHECK constraints: 91
+UNIQUE constraints: 31
+PRIMARY KEY constraints: 35
+Indexes: 121
+Triggers: 12
+KZT: 129000 / 99000 / 2000000

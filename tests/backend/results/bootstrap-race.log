@@ -1,0 +1,5 @@
+PASS exactly one bootstrap succeeds
+PASS exactly one super admin
+PASS exactly one bootstrap audit event
+PASS exactly one bootstrap audit row
+RESULT PASS=4 FAIL=0
