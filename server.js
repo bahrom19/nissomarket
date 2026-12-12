@@ -571,6 +571,10 @@ async function handleApi(req, res, url) {
           error: "Слишком много попыток. Попробуйте позже.",
           reason: result.reason || "rate_limited"
         });
+        if (result.status === 503) return sendJson(res, 503, {
+          error: "Авторизация временно недоступна",
+          reason: result.reason || "unavailable"
+        });
         return sendJson(res, 401, { error: "Неверный логин или пароль" });
       }
       setAuthCookies(res, result);

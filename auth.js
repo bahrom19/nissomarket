@@ -26,6 +26,11 @@ function positiveIntegerEnv(name, fallback, min, max) {
 
 const ARGON_MAX_CONCURRENCY = positiveIntegerEnv("AUTH_ARGON_MAX_CONCURRENCY", 10, 1, 64);
 const ARGON_MAX_QUEUE = positiveIntegerEnv("AUTH_ARGON_MAX_QUEUE", 100, 1, 1000);
+const RESERVATION_LEASE_SECONDS = positiveIntegerEnv("AUTH_RESERVATION_LEASE_SECONDS", 120, 5, 3600);
+const RESERVATION_HEARTBEAT_MS = positiveIntegerEnv("AUTH_RESERVATION_HEARTBEAT_MS", 30000, 100, 600000);
+if (RESERVATION_HEARTBEAT_MS >= RESERVATION_LEASE_SECONDS * 1000 / 2) {
+  throw new Error("AUTH_RESERVATION_HEARTBEAT_MS must be less than half AUTH_RESERVATION_LEASE_SECONDS");
+}
 const RATE_LIMIT_KEY_ID = process.env.AUTH_RATE_LIMIT_KEY_ID || "v1";
 const COOKIE_SECURE = process.env.COOKIE_SECURE === "1" || process.env.NODE_ENV === "production";
 const COOKIE_PATH = "/";
@@ -214,33 +219,23 @@ class AuthService {
     return result.rows[0] || { locked_until: null, attempt_count: 0, failure_count: 0 };
   }
 
-  async rateReserve(client, scope, key, limit, windowSeconds, lockSeconds) {
+  async rateReserveLease(client, scope, key, limit, windowSeconds, lockSeconds) {
     const result = await client.query(
-      "SELECT allowed, locked_until, attempt_count FROM public.auth_rate_limit_reserve($1,$2,$3,$4,$5)",
-      [scope, key, limit, windowSeconds, lockSeconds]
+      "SELECT allowed, reservation_id, locked_until, attempt_count FROM public.auth_rate_limit_reserve_lease($1,$2,$3,$4,$5,$6)",
+      [scope, key, limit, windowSeconds, lockSeconds, RESERVATION_LEASE_SECONDS]
     );
     return result.rows[0];
   }
 
-  async rateRelease(client, scope, key) {
-    await client.query("SELECT public.auth_rate_limit_release($1,$2)", [scope, key]);
-  }
-
-  async rateSuccess(client, scope, key, clearFailures) {
-    await client.query("SELECT public.auth_rate_limit_success($1,$2,$3)", [scope, key, Boolean(clearFailures)]);
-  }
-
-  async rateFailAttempt(client, scope, key, limit, lockSeconds) {
-    await client.query("SELECT public.auth_rate_limit_fail_attempt($1,$2,$3,$4)", [scope, key, limit, lockSeconds]);
-  }
-
-  async releaseReservations(accountKey, ipKey, emergencyKey) {
+  async releaseReservations(reservationIds) {
+    const ids = (reservationIds || []).filter(Boolean);
+    if (!ids.length) return;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await this.rateRelease(client, "account", accountKey);
-      if (ipKey) await this.rateRelease(client, "ip", ipKey);
-      if (emergencyKey) await this.rateRelease(client, "emergency", emergencyKey);
+      for (const id of ids) {
+        await client.query("SELECT public.auth_rate_limit_release_reservation($1)", [id]);
+      }
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
@@ -248,6 +243,70 @@ class AuthService {
     } finally {
       client.release();
     }
+  }
+
+  async finalizeFailureReservation(client, id, limit, lockSeconds) {
+    if (!id) return true;
+    const result = await client.query(
+      "SELECT public.auth_rate_limit_finalize_failure($1,$2,$3) AS ok",
+      [id, limit, lockSeconds]
+    );
+    return Boolean(result.rows[0] && result.rows[0].ok);
+  }
+
+  async finalizeSuccessReservation(client, id, clearFailures) {
+    if (!id) return true;
+    const result = await client.query(
+      "SELECT public.auth_rate_limit_finalize_success($1,$2) AS ok",
+      [id, Boolean(clearFailures)]
+    );
+    return Boolean(result.rows[0] && result.rows[0].ok);
+  }
+
+  startHeartbeat(reservationIds) {
+    const state = {
+      ids: (reservationIds || []).filter(Boolean),
+      stopped: false,
+      lost: false,
+      timer: null,
+      promise: null
+    };
+    const tick = async () => {
+      if (state.stopped) return;
+      state.promise = (async () => {
+        try {
+          const result = await this.query(
+            "SELECT public.auth_rate_limit_heartbeat($1::uuid[],$2) AS n",
+            [state.ids, RESERVATION_LEASE_SECONDS]
+          );
+          if (Number(result.rows[0] && result.rows[0].n) !== state.ids.length) {
+            state.lost = true;
+            state.stopped = true;
+          }
+        } catch {
+          state.lost = true;
+          state.stopped = true;
+        }
+      })();
+      await state.promise;
+      state.promise = null;
+      if (!state.stopped) {
+        state.timer = setTimeout(tick, RESERVATION_HEARTBEAT_MS);
+        state.timer.unref?.();
+      }
+    };
+    state.timer = setTimeout(tick, RESERVATION_HEARTBEAT_MS);
+    state.timer.unref?.();
+    return state;
+  }
+
+  async stopHeartbeat(state) {
+    if (!state) return false;
+    state.stopped = true;
+    if (state.timer) clearTimeout(state.timer);
+    state.timer = null;
+    if (state.promise) await state.promise.catch(() => {});
+    return state.lost;
   }
 
   async login({ login, password, ip, ipMode, userAgent }) {
@@ -265,6 +324,8 @@ class AuthService {
     const lockFor = (scope) => scope === "emergency" ? EMERGENCY_LOCK_SECONDS : LOCK_SECONDS;
 
     // Phase A: short preflight transaction. No lock is retained during Argon2.
+    const reservationIds = {};
+    const allReservationIds = () => Object.values(reservationIds).filter(Boolean);
     const preflight = await this.pool.connect();
     try {
       await preflight.query("BEGIN");
@@ -282,7 +343,7 @@ class AuthService {
           });
           return { ok: false, status: 429, reason: scope };
         }
-        const reservation = await this.rateReserve(preflight, scope, key, limit, windowFor(scope), lockFor(scope));
+        const reservation = await this.rateReserveLease(preflight, scope, key, limit, windowFor(scope), lockFor(scope));
         if (!reservation.allowed) {
           await preflight.query("ROLLBACK");
           await this.event("login_rate_limited", {
@@ -293,6 +354,7 @@ class AuthService {
           });
           return { ok: false, status: 429, reason: scope };
         }
+        reservationIds[scope] = reservation.reservation_id;
       }
       await preflight.query("COMMIT");
     } catch (error) {
@@ -302,9 +364,11 @@ class AuthService {
       preflight.release();
     }
 
+    const heartbeat = this.startHeartbeat(allReservationIds());
     const permit = await this.acquireArgonPermit();
     if (!permit) {
-      await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
+      await this.stopHeartbeat(heartbeat);
+      await this.releaseReservations(allReservationIds()).catch(() => {});
       return { ok: false, status: 429, reason: "overloaded" };
     }
     try {
@@ -318,29 +382,42 @@ class AuthService {
       let valid = false;
       try { valid = await argon2.verify(hash, password); } catch { valid = false; }
 
+      const heartbeatLost = await this.stopHeartbeat(heartbeat);
+      if (heartbeatLost) {
+        await this.releaseReservations(allReservationIds()).catch(() => {});
+        return { ok: false, status: 503, reason: "lease_lost" };
+      }
+
       if (!user || !valid || user.status !== "active") {
-        await this.finalizeFailure({ accountKey, ipKey, emergencyKey, identifier, user, trustedIp, userAgent, valid });
+        await this.finalizeFailure({ reservationIds, identifier, user, trustedIp, userAgent });
         return { ok: false, status: 401 };
       }
 
-      const result = await this.finalizeSuccess({ accountKey, ipKey, emergencyKey, user, hash, store: null, trustedIp, userAgent });
-      if (!result.ok) await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
+      const result = await this.finalizeSuccess({ reservationIds, user, hash, trustedIp, userAgent });
+      if (!result.ok) await this.releaseReservations(allReservationIds()).catch(() => {});
       return result;
     } catch (error) {
-      await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
+      await this.stopHeartbeat(heartbeat).catch(() => {});
+      await this.releaseReservations(allReservationIds()).catch(() => {});
       throw error;
     } finally {
       this.releaseArgonPermit();
     }
   }
 
-  async finalizeFailure({ accountKey, ipKey, emergencyKey, identifier, user, trustedIp, userAgent }) {
+  async finalizeFailure({ reservationIds, identifier, user, trustedIp, userAgent }) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      await this.rateFailAttempt(client, "account", accountKey, ACCOUNT_LIMIT, LOCK_SECONDS);
-      if (ipKey) await this.rateFailAttempt(client, "ip", ipKey, IP_LIMIT, LOCK_SECONDS);
-      if (emergencyKey) await this.rateFailAttempt(client, "emergency", emergencyKey, EMERGENCY_LIMIT, EMERGENCY_LOCK_SECONDS);
+      if (!await this.finalizeFailureReservation(client, reservationIds.account, ACCOUNT_LIMIT, LOCK_SECONDS)) {
+        throw Object.assign(new Error("RESERVATION_LOST"), { status: 503 });
+      }
+      if (reservationIds.ip && !await this.finalizeFailureReservation(client, reservationIds.ip, IP_LIMIT, LOCK_SECONDS)) {
+        throw Object.assign(new Error("RESERVATION_LOST"), { status: 503 });
+      }
+      if (reservationIds.emergency && !await this.finalizeFailureReservation(client, reservationIds.emergency, EMERGENCY_LIMIT, EMERGENCY_LOCK_SECONDS)) {
+        throw Object.assign(new Error("RESERVATION_LOST"), { status: 503 });
+      }
       await this.eventWith(client, "login_failed", {
         userId: user ? user.id : null,
         login: identifier,
@@ -357,7 +434,7 @@ class AuthService {
     }
   }
 
-  async finalizeSuccess({ accountKey, ipKey, emergencyKey, user, hash, trustedIp, userAgent }) {
+  async finalizeSuccess({ reservationIds, user, hash, trustedIp, userAgent }) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -375,9 +452,15 @@ class AuthService {
         await client.query("ROLLBACK");
         return { ok: false, status: 401 };
       }
-      await this.rateSuccess(client, "account", accountKey, true);
-      if (ipKey) await this.rateSuccess(client, "ip", ipKey, false);
-      if (emergencyKey) await this.rateSuccess(client, "emergency", emergencyKey, false);
+      if (!await this.finalizeSuccessReservation(client, reservationIds.account, true)) {
+        throw Object.assign(new Error("RESERVATION_LOST"), { status: 503 });
+      }
+      if (reservationIds.ip && !await this.finalizeSuccessReservation(client, reservationIds.ip, false)) {
+        throw Object.assign(new Error("RESERVATION_LOST"), { status: 503 });
+      }
+      if (reservationIds.emergency && !await this.finalizeSuccessReservation(client, reservationIds.emergency, false)) {
+        throw Object.assign(new Error("RESERVATION_LOST"), { status: 503 });
+      }
       const token = crypto.randomBytes(32).toString("base64url");
       const csrf = crypto.randomBytes(32).toString("base64url");
       const expiresAt = new Date(Date.now() + SESSION_TTL_SECONDS * 1000);

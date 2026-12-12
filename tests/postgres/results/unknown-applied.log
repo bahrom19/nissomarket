@@ -1,7 +1,7 @@
 == checksum ==
-Database: nissomarket_pending_clean
-Migrations: 30
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.5qUiAZOlpN:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_lease_clean
+Migrations: 31
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.zLaCm0mF0V:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -13,13 +13,13 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.5qUiAZOlpN:8: NOTICE: 
 == 20261211170300 ==
 == 20261211170400 ==
 == 20261211170500 ==
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.5qUiAZOlpN:64: ERROR:  MIGRATION_CHECKSUM_MISMATCH: 20261211170500
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.zLaCm0mF0V:64: ERROR:  MIGRATION_CHECKSUM_MISMATCH: 20261211170500
 CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
 CHECKSUM=3
 == failure ==
-Database: nissomarket_pending_clean
-Migrations: 31
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.amqqt2xqbC:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_lease_clean
+Migrations: 32
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.GW3CHLI19N:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -47,20 +47,20 @@ psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.amqqt2xqbC:8: NOTICE: 
 == 20261211171800 ==
 == 20261211171900 ==
 == 20261211171910 ==
-== 20261211179910 ==
-psql:/tmp/nisso-pending-bad/20261211179910__bad.sql:1: ERROR:  syntax error at or near ";"
+== 20261211179911 ==
+psql:/tmp/nisso-lease-bad/20261211179911__bad.sql:1: ERROR:  syntax error at or near ";"
 LINE 1: CREATE TABLE public.bad_probe (int);
                                            ^
 FAILED=3
 == unknown ==
-Database: nissomarket_pending_clean
-Migrations: 30
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Iwm4FxlAJ6:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_lease_clean
+Migrations: 31
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.LVrZiXLl4G:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
 (1 row)
 
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.Iwm4FxlAJ6:10: ERROR:  UNKNOWN_APPLIED_MIGRATION
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.LVrZiXLl4G:10: ERROR:  UNKNOWN_APPLIED_MIGRATION
 CONTEXT:  PL/pgSQL function inline_code_block line 1 at RAISE
 UNKNOWN=3

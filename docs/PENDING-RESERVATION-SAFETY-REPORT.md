@@ -126,9 +126,9 @@ A double release would have made intermediate `attempt_count=0`.
 
 ## 7. Migration verification
 
-Total production migrations: **30**.
+Total production migrations: **31**.
 
-- clean install 30/30;
+- clean install 31/31;
 - rerun;
 - checksum mismatch;
 - failed migration rollback;

@@ -281,7 +281,7 @@ Complexity: S = up to 3 days, M = 3–7, L = 7–12, XL = 12+.
 
 Implemented and tested on disposable PostgreSQL 16.15:
 
-- Production `migrations/` with 30 timestamped migrations (separate from validation fixtures).
+- Production `migrations/` with 31 timestamped migrations (separate from validation fixtures).
 - `scripts/migrate.sh` with advisory lock, checksums, applied verification, per-migration transactions and rerun behavior.
 - Roles `nissomarket_owner`, `nissomarket_migrator`, `nissomarket_app`.
 - Status functions/triggers for orders, payments, refunds, reservations.

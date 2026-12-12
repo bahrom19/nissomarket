@@ -114,11 +114,11 @@ New forward-only migrations:
 - `20261211196000__two_phase_emergency_rate_limit.sql` — `failure_count`, status/reserve/success/fail functions, cleanup.
 - `20261211197000__fix_rate_cleanup_timestamp.sql` — preserve timestamps for bounded cleanup.
 
-Total production migrations: **30**.
+Total production migrations: **31**.
 
 Verified:
 
-- clean install 30/30;
+- clean install 31/31;
 - rerun;
 - checksum mismatch hard stop;
 - failed migration rollback;

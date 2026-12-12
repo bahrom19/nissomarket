@@ -1,7 +1,7 @@
 "use strict";
 const { Pool } = require("pg");
 const { spawn } = require("child_process");
-const admin = new Pool({ host: "127.0.0.1", port: 55442, database: "nissomarket_pending", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 3 });
+const admin = new Pool({ host: "127.0.0.1", port: 55443, database: "nissomarket_lease", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 3 });
 let pass = 0;
 function ok(name, condition, detail = "") { if (condition) { pass++; console.log("PASS", name); } else { console.error("FAIL", name, detail); process.exitCode = 1; } }
 async function login(base, login) {
@@ -19,18 +19,18 @@ async function metrics(base) {
   let maxActive = 0, maxQueued = 0;
   const sampler = setInterval(async () => {
     try {
-      const m = await metrics("http://127.0.0.1:4246");
+      const m = await metrics("http://127.0.0.1:4255");
       maxActive = Math.max(maxActive, m.argonActive || 0);
       maxQueued = Math.max(maxQueued, m.argonQueued || 0);
     } catch { /* diagnostic */ }
   }, 20);
-  const overflow = await Promise.all([1,2,3].map((i)=>login("http://127.0.0.1:4245", `queue1-${Date.now()}-${i}@example.invalid`)));
+  const overflow = await Promise.all([1,2,3].map((i)=>login("http://127.0.0.1:4256", `queue1-${Date.now()}-${i}@example.invalid`)));
   const overflow429 = overflow.filter((r)=>r.status===429 && r.reason==="overloaded").length;
   ok("queue overflow is controlled", overflow429 === 1, JSON.stringify(overflow));
   const pending1 = await admin.query("SELECT COALESCE(sum(attempt_count),0)::int AS n FROM public.auth_rate_limits");
   ok("queue overflow leaves no pending reservation", pending1.rows[0].n === 0, String(pending1.rows[0].n));
 
-  const handoff = await Promise.all(Array.from({length:5}, (_,i)=>login("http://127.0.0.1:4246", `queue5-${Date.now()}-${i}@example.invalid`)));
+  const handoff = await Promise.all(Array.from({length:5}, (_,i)=>login("http://127.0.0.1:4255", `queue5-${Date.now()}-${i}@example.invalid`)));
   clearInterval(sampler);
   await new Promise((resolve)=>setTimeout(resolve,100));
   ok("queue handoff completes all admitted requests", handoff.every((r)=>r.status===401), JSON.stringify(handoff));

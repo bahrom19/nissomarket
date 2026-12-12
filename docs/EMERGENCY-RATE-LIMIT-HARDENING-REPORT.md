@@ -112,11 +112,11 @@ Any rate-limit/SQL/audit/session error rolls back the whole transaction and retu
 - `20261211194000__emergency_rate_limit_semantics.sql` — status/reserve/release/fail functions.
 - `20261211195000__fix_rate_limit_function_ambiguity.sql` — forward fix for qualified column references.
 
-Total production migrations: **30**.
+Total production migrations: **31**.
 
 Regression:
 
-- clean install 30/30;
+- clean install 31/31;
 - rerun;
 - checksum hard stop;
 - failed migration rollback;

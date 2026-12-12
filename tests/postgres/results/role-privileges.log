@@ -8,7 +8,15 @@
  nissomarket_owner          | f           | f        | f
 (6 rows)
 
- reserve | cleanup | app_users | app_sessions | app_keys | auth_users
----------+---------+-----------+--------------+----------+------------
- t       | t       | f         | f            | f        | t
+ reserve | heartbeat | cleanup | res_read | app_res
+---------+-----------+---------+----------+---------
+ t       | t         | t       | f        | f
 (1 row)
+
+                 indexname
+--------------------------------------------
+ auth_rate_limit_reservations_active_lease
+ auth_rate_limit_reservations_bucket_active
+ auth_rate_limit_reservations_finalized
+ auth_rate_limit_reservations_pkey
+(4 rows)

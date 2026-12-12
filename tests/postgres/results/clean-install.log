@@ -1,6 +1,6 @@
-Database: nissomarket_pending_clean
-Migrations: 30
-psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.d6gVjbalmZ:8: NOTICE:  relation "schema_migrations" already exists, skipping
+Database: nissomarket_lease_clean
+Migrations: 31
+psql:/var/folders/v9/qgpksq691rlb0p0ylpmy35440000gn/T/tmp.UVAAELBlMq:8: NOTICE:  relation "schema_migrations" already exists, skipping
  pg_advisory_lock
 ------------------
 
@@ -53,6 +53,7 @@ psql:/Users/bahromzon/Documents/deepseek-harness/default-workspace/nissomarket-p
 == 20261211197000 ==
 == 20261211198000 ==
 == 20261211199000 ==
+== 20261211200000 ==
  pg_advisory_unlock
 --------------------
  t

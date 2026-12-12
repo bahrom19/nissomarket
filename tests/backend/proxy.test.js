@@ -13,25 +13,25 @@ async function attempt(base, xff) {
   return row.rows[0] || {};
 }
 (async () => {
-  let row = await attempt("http://127.0.0.1:4240", "203.0.113.7");
+  let row = await attempt("http://127.0.0.1:4250", "203.0.113.7");
   ok("untrusted/no-config mode ignores XFF", row.ip === null && row.mode === "unknown", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242", "203.0.113.7");
+  row = await attempt("http://127.0.0.1:4252", "203.0.113.7");
   ok("trusted proxy resolves client", row.ip === "203.0.113.7" && row.mode === "trusted", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242");
+  row = await attempt("http://127.0.0.1:4252");
   ok("trusted proxy without XFF is unknown", row.ip === null && row.mode === "unknown", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242", "10.0.0.5, 203.0.113.8");
+  row = await attempt("http://127.0.0.1:4252", "10.0.0.5, 203.0.113.8");
   ok("rightmost untrusted is client; left spoof ignored", row.ip === "203.0.113.8", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242", "2001:0db8:0000:0000:0000:0000:0000:0001");
+  row = await attempt("http://127.0.0.1:4252", "2001:0db8:0000:0000:0000:0000:0000:0001");
   ok("IPv6 canonical normalization", row.ip === "2001:db8::1", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242", "::ffff:203.0.113.9");
+  row = await attempt("http://127.0.0.1:4252", "::ffff:203.0.113.9");
   ok("IPv4-mapped IPv6 normalizes to IPv4", row.ip === "203.0.113.9", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242", "not-an-ip");
+  row = await attempt("http://127.0.0.1:4252", "not-an-ip");
   ok("malformed XFF is unknown", row.ip === null && row.mode === "unknown", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4242", "1.2.3.4,".repeat(500));
+  row = await attempt("http://127.0.0.1:4252", "1.2.3.4,".repeat(500));
   ok("oversized XFF is unknown", row.ip === null && row.mode === "unknown", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4248", "203.0.113.10, 127.0.0.2");
+  row = await attempt("http://127.0.0.1:4258", "203.0.113.10, 127.0.0.2");
   ok("multi-proxy trusted chain resolves client", row.ip === "203.0.113.10", JSON.stringify(row));
-  row = await attempt("http://127.0.0.1:4248", "127.0.0.1, 127.0.0.2");
+  row = await attempt("http://127.0.0.1:4258", "127.0.0.1, 127.0.0.2");
   ok("all-trusted chain is unknown/shared", row.ip === null && row.mode === "unknown", JSON.stringify(row));
   console.log(`RESULT PASS=${pass} FAIL=${process.exitCode ? 1 : 0}`);
   await admin.end();
