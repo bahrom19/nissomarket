@@ -4,7 +4,7 @@ Status: **READY FOR STAGING REVALIDATION**. Not a production deployment claim.
 
 Branch: `feature/reservation-lease-hardening`
 Base HEAD: `7993c05f3a5030bcb830d7ef3a7f415e5623cdd6`
-Implementation commit: `<to-be-filled-after-commit>`
+Implementation commit: `0d7579a`; final HEAD is this documentation commit
 
 ## 1. Reservation ownership
 
