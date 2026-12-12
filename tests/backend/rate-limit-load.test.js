@@ -2,8 +2,8 @@
 const { performance } = require("perf_hooks");
 const { Pool } = require("pg");
 const argon2 = require("argon2");
-const admin = new Pool({ host: "127.0.0.1", port: 55441, database: "nissomarket_lockopt", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 3 });
-const BASE = "http://127.0.0.1:4220";
+const admin = new Pool({ host: "127.0.0.1", port: 55442, database: "nissomarket_pending", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 3 });
+const BASE = "http://127.0.0.1:4240";
 const PASSWORD = process.env.TEST_ADMIN_PASSWORD;
 let pass = 0;
 function ok(name, cond, detail = "") { if (cond) { pass++; console.log("PASS", name); } else { console.error("FAIL", name, detail); process.exitCode = 1; } }
@@ -34,7 +34,7 @@ async function login(login, password) {
   let maxRateLimitRelationWaits = 0;
   const sampler = setInterval(async () => {
     try {
-      const tx = await admin.query("SELECT COALESCE(max(extract(epoch from now()-xact_start)),0)::float AS age FROM pg_stat_activity WHERE datname='nissomarket_lockopt' AND pid <> pg_backend_pid() AND xact_start IS NOT NULL AND query ILIKE '%auth_rate_limits%'");
+      const tx = await admin.query("SELECT COALESCE(max(extract(epoch from now()-xact_start)),0)::float AS age FROM pg_stat_activity WHERE datname='nissomarket_pending' AND pid <> pg_backend_pid() AND xact_start IS NOT NULL AND query ILIKE '%auth_rate_limits%'");
       const locks = await admin.query("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted");
       const rateLocks = await admin.query("SELECT count(*)::int AS n FROM pg_locks WHERE NOT granted AND relation='public.auth_rate_limits'::regclass");
       maxRateLimitTxSeconds = Math.max(maxRateLimitTxSeconds, Number(tx.rows[0].age));
@@ -60,7 +60,7 @@ async function login(login, password) {
   console.log(`LATENCY p50=${pct(times,.50).toFixed(1)}ms p95=${pct(times,.95).toFixed(1)}ms p99=${pct(times,.99).toFixed(1)}ms`);
   console.log(`LOCK max_rate_limit_tx=${maxRateLimitTxSeconds.toFixed(3)}s max_waiting_locks=${maxWaitingLocks} max_rate_limit_relation_waits=${maxRateLimitRelationWaits}`);
   ok("no auth_rate_limits transaction held for a long interval", maxRateLimitTxSeconds < 1, String(maxRateLimitTxSeconds));
-  const active = await admin.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname='nissomarket_lockopt' AND pid <> pg_backend_pid() AND state='active' AND query ILIKE '%auth_rate_limits%'");
+  const active = await admin.query("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname='nissomarket_pending' AND pid <> pg_backend_pid() AND state='active' AND query ILIKE '%auth_rate_limits%'");
   ok("no long auth_rate_limits transaction after load", active.rows[0].n === 0, String(active.rows[0].n));
   console.log(`RESULT PASS=${pass} FAIL=${process.exitCode ? 1 : 0}`);
   await admin.end();

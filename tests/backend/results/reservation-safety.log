@@ -1,0 +1,8 @@
+PASS audit-failing request fails closed
+PASS failed finalization releases exactly one reservation
+PASS successful request still completes after the failed finalization
+PASS all reservations are consumed after success
+CLEANUP_MS=3.5
+PASS stale pending is reset but finalized failures preserved
+PASS active locked bucket is untouched
+RESULT PASS=6 FAIL=0

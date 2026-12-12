@@ -1,7 +1,7 @@
 "use strict";
 const { Pool } = require("pg");
 const argon2 = require("argon2");
-const admin = new Pool({ host: "127.0.0.1", port: 55441, database: "nissomarket_lockopt", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
+const admin = new Pool({ host: "127.0.0.1", port: 55442, database: "nissomarket_pending", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
 const OWNER = "owner@example.invalid";
 const PASSWORD = process.env.TEST_ADMIN_PASSWORD;
 let pass = 0;
@@ -19,11 +19,11 @@ async function emergencyTotal() {
 (async () => {
   if (!PASSWORD) { console.error("TEST_ADMIN_PASSWORD required"); process.exit(2); }
   await admin.query("TRUNCATE public.auth_rate_limits");
-  const A = "http://127.0.0.1:4220";
-  const E = "http://127.0.0.1:4221";
-  const S = "http://127.0.0.1:4220";
-  const M1 = "http://127.0.0.1:4223";
-  const M2 = "http://127.0.0.1:4224";
+  const A = "http://127.0.0.1:4240";
+  const E = "http://127.0.0.1:4241";
+  const S = "http://127.0.0.1:4240";
+  const M1 = "http://127.0.0.1:4243";
+  const M2 = "http://127.0.0.1:4244";
 
   // Wrong password consumes one emergency unit.
   let before = await emergencyTotal();

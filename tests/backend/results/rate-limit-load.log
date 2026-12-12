@@ -1,0 +1,7 @@
+PASS 100 mixed requests complete without server errors
+PASS mixed load has successes and controlled failures
+LATENCY p50=6006.5ms p95=10521.0ms p99=10566.7ms
+LOCK max_rate_limit_tx=0.000s max_waiting_locks=87 max_rate_limit_relation_waits=13
+PASS no auth_rate_limits transaction held for a long interval
+PASS no long auth_rate_limits transaction after load
+RESULT PASS=4 FAIL=0

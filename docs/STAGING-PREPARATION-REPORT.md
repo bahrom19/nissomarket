@@ -72,7 +72,7 @@ If `TRUSTED_PROXIES` is empty, XFF is ignored; the new proxy-safe limiter uses a
 
 Disposable staging DB, PostgreSQL 16.15:
 
-- clean install: 28/28 migrations;
+- clean install: 30/30 migrations;
 - rerun: exit 0, no duplicates;
 - tampered checksum: hard stop;
 - intentional failure: exit 3, transaction rollback, no partial probe table;
@@ -91,7 +91,7 @@ Actual results on the disposable staging DB:
 - `pg_restore -l` exit 0;
 - restore to a new empty DB exit 0, single transaction, ~1 second local;
 - source/restored counts equal:
-  - migrations 28/28;
+  - migrations 30/30;
   - public tables 40/40;
   - constraints 241/241;
   - users 8/8;

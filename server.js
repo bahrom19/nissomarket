@@ -542,7 +542,8 @@ async function handleApi(req, res, url) {
     return sendJson(res, ok ? 200 : 503, {
       ok,
       name: "Nissomarket",
-      checks: { auth: auth.ready, db, storage }
+      checks: { auth: auth.ready, db, storage },
+      authConcurrency: auth.metrics ? auth.metrics() : null
     });
   }
 

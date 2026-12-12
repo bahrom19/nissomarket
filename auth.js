@@ -14,7 +14,18 @@ const LOCK_SECONDS = Number(process.env.AUTH_LOCK_SECONDS || 900);
 const EMERGENCY_LIMIT = Number(process.env.AUTH_EMERGENCY_LIMIT || 300);
 const EMERGENCY_WINDOW_SECONDS = Number(process.env.AUTH_EMERGENCY_WINDOW_SECONDS || 300);
 const EMERGENCY_LOCK_SECONDS = Number(process.env.AUTH_EMERGENCY_LOCK_SECONDS || 60);
-const ARGON_MAX_CONCURRENCY = Number(process.env.AUTH_ARGON_MAX_CONCURRENCY || 10);
+function positiveIntegerEnv(name, fallback, min, max) {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}`);
+  }
+  return value;
+}
+
+const ARGON_MAX_CONCURRENCY = positiveIntegerEnv("AUTH_ARGON_MAX_CONCURRENCY", 10, 1, 64);
+const ARGON_MAX_QUEUE = positiveIntegerEnv("AUTH_ARGON_MAX_QUEUE", 100, 1, 1000);
 const RATE_LIMIT_KEY_ID = process.env.AUTH_RATE_LIMIT_KEY_ID || "v1";
 const COOKIE_SECURE = process.env.COOKIE_SECURE === "1" || process.env.NODE_ENV === "production";
 const COOKIE_PATH = "/";
@@ -171,11 +182,22 @@ class AuthService {
   }
 
   async acquireArgonPermit() {
-    if (this.argonActive < Math.max(ARGON_MAX_CONCURRENCY, 1)) {
+    if (this.argonActive < ARGON_MAX_CONCURRENCY) {
       this.argonActive += 1;
-      return;
+      return true;
     }
+    if (this.argonQueue.length >= ARGON_MAX_QUEUE) return false;
     await new Promise((resolve) => this.argonQueue.push(resolve));
+    return true;
+  }
+
+  metrics() {
+    return {
+      argonActive: this.argonActive,
+      argonQueued: this.argonQueue.length,
+      argonMaxConcurrency: ARGON_MAX_CONCURRENCY,
+      argonMaxQueue: ARGON_MAX_QUEUE
+    };
   }
 
   releaseArgonPermit() {
@@ -280,7 +302,11 @@ class AuthService {
       preflight.release();
     }
 
-    await this.acquireArgonPermit();
+    const permit = await this.acquireArgonPermit();
+    if (!permit) {
+      await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
+      return { ok: false, status: 429, reason: "overloaded" };
+    }
     try {
       const userResult = await this.query(
         `SELECT u.id,u.email,u.phone,u.full_name,u.status,u.is_super_admin,u.password_hash
@@ -297,7 +323,9 @@ class AuthService {
         return { ok: false, status: 401 };
       }
 
-      return await this.finalizeSuccess({ accountKey, ipKey, emergencyKey, user, hash, store: null, trustedIp, userAgent });
+      const result = await this.finalizeSuccess({ accountKey, ipKey, emergencyKey, user, hash, store: null, trustedIp, userAgent });
+      if (!result.ok) await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
+      return result;
     } catch (error) {
       await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
       throw error;
@@ -323,7 +351,6 @@ class AuthService {
       await client.query("COMMIT");
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
-      await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
       throw error;
     } finally {
       client.release();
@@ -346,7 +373,6 @@ class AuthService {
       );
       if (!current || current.password_hash !== hash || current.status !== "active" || !storeResult.rows[0]) {
         await client.query("ROLLBACK");
-        await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
         return { ok: false, status: 401 };
       }
       await this.rateSuccess(client, "account", accountKey, true);
@@ -382,7 +408,6 @@ class AuthService {
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => {});
-      await this.releaseReservations(accountKey, ipKey, emergencyKey).catch(() => {});
       throw error;
     } finally {
       client.release();

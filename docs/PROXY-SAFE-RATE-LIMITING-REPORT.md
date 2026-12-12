@@ -138,12 +138,14 @@ New migrations:
 - `20261211195000__fix_rate_limit_function_ambiguity.sql` — forward fix for qualified PL/pgSQL column references.
 - `20261211196000__two_phase_emergency_rate_limit.sql` — pending/failure split and two-phase functions.
 - `20261211197000__fix_rate_cleanup_timestamp.sql` — bounded cleanup timestamp fix.
+- `20261211198000__bounded_pending_cleanup.sql` — batch-bounded stale pending recovery.
+- `20261211199000__reserve_capacity_includes_failures.sql` — capacity counts finalized failures plus pending attempts.
 
-Total production migrations: **28**.
+Total production migrations: **30**.
 
 Regression on disposable PostgreSQL 16.15:
 
-- clean install 28/28;
+- clean install 30/30;
 - rerun no duplicates;
 - checksum mismatch hard stop;
 - failed migration rollback;
