@@ -17,9 +17,13 @@ Do not commit values. Use the hosting secret manager and inject them at runtime.
 | `AUTH_RATE_LIMIT_HMAC_SECRET` | secret manager | separate ≥32-char IP/account HMAC key; staging only |
 | `AUTH_RATE_LIMIT_KEY_ID` | config | rotate independently; stale buckets expire |
 | `PUBLIC_ORIGIN` | config | exact HTTPS staging origin |
-| `TRUSTED_PROXIES` | platform config | exact proxy IP/CIDR; empty means socket address |
+| `TRUSTED_PROXIES` | platform config | exact proxy IP/CIDR; empty = no trusted proxy / unknown shared mode, no per-client IP bucket |
 | `COOKIE_SECURE` | config | `1` in staging |
 | `STORAGE_DIR` | Railway volume | `/app/storage` |
+| `AUTH_ARGON_MAX_CONCURRENCY` | config | per-instance hash limit, default 10 |
+| `AUTH_ARGON_MAX_QUEUE` | config | bounded waiting queue, default 100 |
+| `AUTH_RESERVATION_LEASE_SECONDS` | config | default 120; heartbeat must be < half |
+| `AUTH_RESERVATION_HEARTBEAT_MS` | config | default 30000 |
 | `DATA_DIR` | optional | defaults under storage |
 | `UPLOAD_DIR` | optional | defaults under storage |
 

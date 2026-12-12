@@ -1,6 +1,6 @@
 # Railway staging plan
 
-This is a plan only. No Railway project, service, variable, volume or production database was modified.
+This is a plan only. No Railway project, service, variable, volume or production database was modified. Practical execution steps are in [`STAGING-EXECUTION-CHECKLIST.md`](STAGING-EXECUTION-CHECKLIST.md).
 
 ## 1. Topology
 
@@ -47,7 +47,7 @@ The second option is required before enabling per-client IP limiting through Rai
 2. Run `scripts/bootstrap.sh` once with the provisioning role.
 3. Verify roles `owner`, `migrator`, `auth`, `app` and login roles.
 4. Run `PGUSER=nissomarket_migrator_login scripts/migrate.sh`.
-5. Verify `schema_migrations` = 22 and checksums.
+5. Verify `schema_migrations` = 31 and checksums.
 6. Run `SELECT` smoke tests and `/api/health`.
 7. If a migration fails: transaction rollback is automatic; do not edit an applied migration; restore PITR/backup or write a forward-fix migration.
 
@@ -67,7 +67,7 @@ The second option is required before enabling per-client IP limiting through Rai
 - [ ] `PUBLIC_ORIGIN` exact
 - [ ] trusted proxy chain verified (BLOCKED until confirmed)
 - [ ] volume mounted and healthcheck passes
-- [ ] bootstrap and 28 migrations applied
+- [ ] bootstrap and 31 migrations applied
 - [ ] backup restored to a new DB
 - [ ] rollback rehearsal
 - [ ] no production secrets/data used
