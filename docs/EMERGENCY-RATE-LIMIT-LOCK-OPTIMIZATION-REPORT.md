@@ -4,7 +4,7 @@ Status: **READY FOR STAGING REVALIDATION**. Not a production deployment claim.
 
 Branch: `feature/emergency-rate-limit-lock-optimization`  
 Base HEAD: `d4db5267962f69b8647268ac0d460e18674b1c12`  
-Commit: `<to-be-filled-after-commit>`
+Commit: `66d548f` (this report is a follow-up documentation commit)
 
 ## 1. Defect
 
