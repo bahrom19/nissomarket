@@ -15,7 +15,7 @@ async function login(base, login, xff) {
   await admin.query("REVOKE EXECUTE ON FUNCTION public.auth_rate_limit_reserve(text,text,integer,integer,integer) FROM nissomarket_auth");
   let status;
   try {
-    status = await login("http://127.0.0.1:4217", `dbfail-${Date.now()}@example.invalid`, "203.0.113.250");
+    status = await login("http://127.0.0.1:4220", `dbfail-${Date.now()}@example.invalid`, "203.0.113.250");
   } finally {
     await admin.query("GRANT EXECUTE ON FUNCTION public.auth_rate_limit_reserve(text,text,integer,integer,integer) TO nissomarket_auth");
   }
@@ -24,11 +24,11 @@ async function login(base, login, xff) {
   ok("failed limiter creates no session", sessionRows.rows[0].n === beforeSessions.rows[0].n, `${beforeSessions.rows[0].n}/${sessionRows.rows[0].n}`);
 
   const badLogin = `badcfg-${Date.now()}@example.invalid`;
-  status = await login("http://127.0.0.1:4219", badLogin, "203.0.113.251");
+  status = await login("http://127.0.0.1:4225", badLogin, "203.0.113.251");
   ok("corrupt TRUSTED_PROXIES is fail-safe", status === 401, String(status));
   const event = await admin.query("SELECT host(ip) AS ip, detail->>'ip_mode' AS mode FROM public.auth_events WHERE login=$1 ORDER BY id DESC LIMIT 1", [badLogin]);
   ok("corrupt config never becomes trusted IP", event.rows[0] && event.rows[0].ip === null && event.rows[0].mode === "unknown", JSON.stringify(event.rows[0]));
-  status = await login("http://127.0.0.1:4219", `badcfg-other-${Date.now()}@example.invalid`, "203.0.113.252");
+  status = await login("http://127.0.0.1:4225", `badcfg-other-${Date.now()}@example.invalid`, "203.0.113.252");
   ok("corrupt config does not globally block others", status === 401, String(status));
 
   // Session insert failure after all successful checks must roll back.
@@ -36,7 +36,7 @@ async function login(base, login, xff) {
   await admin.query("REVOKE INSERT ON public.sessions FROM nissomarket_auth");
   let sessionFailure;
   try {
-    const r = await fetch("http://127.0.0.1:4217/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4217" }, body: JSON.stringify({ login: "owner@example.invalid", password: process.env.TEST_ADMIN_PASSWORD }) });
+    const r = await fetch("http://127.0.0.1:4220/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4220" }, body: JSON.stringify({ login: "owner@example.invalid", password: process.env.TEST_ADMIN_PASSWORD }) });
     sessionFailure = r.status;
     await r.text();
   } finally {
@@ -50,7 +50,7 @@ async function login(base, login, xff) {
   await admin.query("REVOKE INSERT ON public.auth_events FROM nissomarket_auth");
   let auditFailure;
   try {
-    const r = await fetch("http://127.0.0.1:4217/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4217" }, body: JSON.stringify({ login: `audit-fail-${Date.now()}@example.invalid`, password: "wrong" }) });
+    const r = await fetch("http://127.0.0.1:4220/api/auth/login", { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1:4220" }, body: JSON.stringify({ login: `audit-fail-${Date.now()}@example.invalid`, password: "wrong" }) });
     auditFailure = r.status;
     await r.text();
   } finally {

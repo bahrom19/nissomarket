@@ -67,7 +67,7 @@ The second option is required before enabling per-client IP limiting through Rai
 - [ ] `PUBLIC_ORIGIN` exact
 - [ ] trusted proxy chain verified (BLOCKED until confirmed)
 - [ ] volume mounted and healthcheck passes
-- [ ] bootstrap and 26 migrations applied
+- [ ] bootstrap and 28 migrations applied
 - [ ] backup restored to a new DB
 - [ ] rollback rehearsal
 - [ ] no production secrets/data used

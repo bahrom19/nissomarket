@@ -1,7 +1,7 @@
 "use strict";
 const { Pool } = require("pg");
 const argon2 = require("argon2");
-const admin = new Pool({ host: "127.0.0.1", port: 55440, database: "nissomarket_emergency", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
+const admin = new Pool({ host: "127.0.0.1", port: 55441, database: "nissomarket_lockopt", user: "postgres", password: process.env.ADMIN_DB_PASSWORD, max: 2 });
 const OWNER = "owner@example.invalid";
 const PASSWORD = process.env.TEST_ADMIN_PASSWORD;
 let pass = 0;
@@ -13,16 +13,17 @@ async function login(base, login, password) {
   return { status: r.status, data };
 }
 async function emergencyTotal() {
-  const r = await admin.query("SELECT COALESCE(sum(attempt_count),0)::int AS n FROM public.auth_rate_limits WHERE scope='emergency'");
+  const r = await admin.query("SELECT COALESCE(sum(failure_count),0)::int AS n FROM public.auth_rate_limits WHERE scope='emergency'");
   return r.rows[0].n;
 }
 (async () => {
   if (!PASSWORD) { console.error("TEST_ADMIN_PASSWORD required"); process.exit(2); }
-  const A = "http://127.0.0.1:4217";
-  const E = "http://127.0.0.1:4216";
-  const S = "http://127.0.0.1:4212";
-  const M1 = "http://127.0.0.1:4214";
-  const M2 = "http://127.0.0.1:4215";
+  await admin.query("TRUNCATE public.auth_rate_limits");
+  const A = "http://127.0.0.1:4220";
+  const E = "http://127.0.0.1:4221";
+  const S = "http://127.0.0.1:4220";
+  const M1 = "http://127.0.0.1:4223";
+  const M2 = "http://127.0.0.1:4224";
 
   // Wrong password consumes one emergency unit.
   let before = await emergencyTotal();
@@ -74,7 +75,7 @@ async function emergencyTotal() {
   const hash = await argon2.hash(successPassword, { type: argon2.argon2id, memoryCost: 65536, timeCost: 3, parallelism: 4 });
   const role = await admin.query("SELECT id FROM public.roles WHERE code='manager'");
   const successEmails = [];
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < 20; i++) {
     const email = `em-success-${Date.now()}-${i}@example.invalid`;
     const user = await admin.query("INSERT INTO public.users(email,full_name,password_hash,status,is_super_admin) VALUES ($1,'Emergency Success',$2,'active',false) RETURNING id", [email, hash]);
     await admin.query("INSERT INTO public.user_store_roles(user_id,store_id,role_id) VALUES ($1,'00000000-0000-0000-0000-000000000001',$2)", [user.rows[0].id, role.rows[0].id]);

@@ -22,7 +22,7 @@ Do not run against the Railway database, a restored production dump, or a databa
 
 ## 1.1 Foundation implementation status
 
-The Phase 1/2 database foundation was implemented on 2026-12-11 under `migrations/` and `scripts/migrate.sh`, separate from these validation fixtures. A disposable PostgreSQL 16.15 run applied 26 migrations and executed role/status/refund/idempotency tests; see [`POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md`](POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md). The historical validation results in [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md) remain unchanged and FAIL.
+The Phase 1/2 database foundation was implemented on 2026-12-11 under `migrations/` and `scripts/migrate.sh`, separate from these validation fixtures. A disposable PostgreSQL 16.15 run applied 28 migrations and executed role/status/refund/idempotency tests; see [`POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md`](POSTGRESQL-FOUNDATION-IMPLEMENTATION-REPORT.md). The historical validation results in [`POSTGRESQL-VALIDATION-REPORT.md`](POSTGRESQL-VALIDATION-REPORT.md) remain unchanged and FAIL.
 
 ## 2. Disposable database procedure
 

@@ -136,12 +136,14 @@ New migrations:
 - `20261211193000__rate_limit_lock_semantics.sql` — forward fix so the threshold attempt can be verified and the next attempt is blocked.
 - `20261211194000__emergency_rate_limit_semantics.sql` — reservation/status/release/fail functions for failure-only emergency accounting.
 - `20261211195000__fix_rate_limit_function_ambiguity.sql` — forward fix for qualified PL/pgSQL column references.
+- `20261211196000__two_phase_emergency_rate_limit.sql` — pending/failure split and two-phase functions.
+- `20261211197000__fix_rate_cleanup_timestamp.sql` — bounded cleanup timestamp fix.
 
-Total production migrations: **26**.
+Total production migrations: **28**.
 
 Regression on disposable PostgreSQL 16.15:
 
-- clean install 26/26;
+- clean install 28/28;
 - rerun no duplicates;
 - checksum mismatch hard stop;
 - failed migration rollback;

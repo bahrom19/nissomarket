@@ -42,3 +42,10 @@ Backups contain password hashes, session hashes and the HMAC key table. Encrypt 
 ## Rotation of DB credentials
 
 Create a new login role/membership, deploy the new credential, verify sessions/migrations, then revoke the old login. Do not edit an applied migration.
+
+## Rate-limit and login concurrency
+
+- `AUTH_RATE_LIMIT_HMAC_SECRET` / `AUTH_RATE_LIMIT_KEY_ID` are separate from the HMAC auth key.
+- `AUTH_ARGON_MAX_CONCURRENCY` bounds per-instance password hashing (default 10).
+- `AUTH_DB_POOL_MAX` must be sized with PostgreSQL `max_connections` across all instances.
+- Emergency/account/IP pending reservations are cleaned in bounded batches; finalized failure counts are retained for the policy window.

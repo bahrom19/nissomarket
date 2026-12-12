@@ -72,7 +72,7 @@ If `TRUSTED_PROXIES` is empty, XFF is ignored; the new proxy-safe limiter uses a
 
 Disposable staging DB, PostgreSQL 16.15:
 
-- clean install: 26/26 migrations;
+- clean install: 28/28 migrations;
 - rerun: exit 0, no duplicates;
 - tampered checksum: hard stop;
 - intentional failure: exit 3, transaction rollback, no partial probe table;
@@ -91,7 +91,7 @@ Actual results on the disposable staging DB:
 - `pg_restore -l` exit 0;
 - restore to a new empty DB exit 0, single transaction, ~1 second local;
 - source/restored counts equal:
-  - migrations 26/26;
+  - migrations 28/28;
   - public tables 40/40;
   - constraints 241/241;
   - users 8/8;
@@ -151,7 +151,7 @@ Migration readiness (26 clean, rerun, checksum, failure, unknown, concurrent, cr
 2. Inject staging-only DB/HMAC secrets through secret manager.
 3. Configure `PUBLIC_ORIGIN`, `COOKIE_SECURE=1`, `STORAGE_DIR=/app/storage`.
 4. Verify Railway ingress proxy chain; set exact `TRUSTED_PROXIES`; otherwise leave empty and accept coarse IP limits.
-5. Run DBA bootstrap, then 26 migrations as `nissomarket_migrator_login`.
+5. Run DBA bootstrap, then 28 migrations as `nissomarket_migrator_login`.
 6. Verify `/api/health` 200 and migration/role checks.
 7. Create encrypted backup, restore to a new DB, verify counts and login.
 8. Deploy staging service and run two-admin browser E2E plus smoke catalog/admin tests.

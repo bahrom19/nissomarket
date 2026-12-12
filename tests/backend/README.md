@@ -29,3 +29,5 @@ No production passwords/secrets are used or stored here.
 `rate-limit.test.js`, `rate-limit-failure.test.js` and `proxy.test.js` require the test server environment to include `AUTH_RATE_LIMIT_HMAC_SECRET` and `AUTH_RATE_LIMIT_KEY_ID`. They exercise account, trusted-IP, unknown/shared, emergency, parallel and fail-closed behavior against real PostgreSQL.
 
 `emergency-rate-limit.test.js` verifies that successes and locked-account requests do not consume emergency capacity, while real failures do. Test servers use distinct `AUTH_RATE_LIMIT_KEY_ID` values to isolate buckets. `AUTH_DB_POOL_MAX` may be raised for 100-way success tests.
+
+`rate-limit-load.test.js` measures 100-way mixed login latency and samples `pg_stat_activity`/`pg_locks`; it reports p50/p95/p99 and confirms no long `auth_rate_limits` transaction is held during Argon2. Argon concurrency is bounded by `AUTH_ARGON_MAX_CONCURRENCY` (default 10).
