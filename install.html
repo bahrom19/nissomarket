@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Nissomarket в телефоне — установить приложение</title>
+  <meta name="description" content="Nissomarket — твой любимый магазин теперь в телефоне. Выбирай товары онлайн и заказывай с доставкой.">
+  <meta name="theme-color" content="#F3EBDD">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Nissomarket — твой магазин в телефоне">
+  <meta property="og:description" content="Установи Nissomarket на iPhone или Android и заказывай продукты с доставкой.">
+  <meta property="og:image" content="assets/img/logo.png">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Nissomarket">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon-180.png">
+  <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32">
+  <link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/install.css">
+</head>
+<body class="install-page">
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M14 6l6 6-6 6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M8 7l4-4 4 4"/><path d="M5 12v7.5h14V12"/></symbol>
+    <symbol id="i-add-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="16" rx="2.5"/><path d="M12 8v6M9 11h6"/></symbol>
+    <symbol id="i-menu-dots" viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8.5h13l1 11h-15l1-11Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/></symbol>
+    <symbol id="i-safari" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><path d="m15.5 8.5-2 5-5 2 2-5 5-2Z"/></symbol>
+    <symbol id="i-chrome" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3"/><path d="M12 3.5h8.5M4.2 8l4.3 7.4M19.8 8l-4.4 7.5"/></symbol>
+  </svg>
+
+  <header class="install-header">
+    <div class="container install-header-inner">
+      <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+        <span class="logo-text">Nissomarket</span>
+      </a>
+      <nav class="install-nav" aria-label="Основная навигация">
+        <a href="catalog.html" data-catalog-link>Каталог</a>
+        <a href="index.html">Главная</a>
+        <a href="orders.html">Заказы</a>
+      </nav>
+      <div class="lang-switch" role="group" aria-label="Язык / Тіл"><button type="button" class="is-active" data-lang="ru">RU</button><button type="button" data-lang="kz">KZ</button></div>
+      <a class="btn btn-dark install-header-cta" href="catalog.html" data-catalog-link>Открыть каталог</a>
+    </div>
+  </header>
+
+  <main class="install-main">
+    <section class="install-hero">
+      <div class="container install-hero-inner">
+        <div class="install-hero-copy">
+          <p class="install-eyebrow"><span class="install-dot"></span> Nissomarket</p>
+          <h1>Nissomarket — твой любимый магазин <span class="install-serif">теперь в телефоне</span>.</h1>
+          <p class="install-subtitle">Выбирай товары онлайн и заказывай с доставкой.</p>
+          <div class="install-actions">
+            <button class="btn btn-dark install-android-button" type="button" data-install-android-button hidden>Установить Nissomarket</button>
+            <a class="btn btn-light install-ios-link" href="#install-guide" data-ios-guide-link hidden>Как установить</a>
+            <a class="btn btn-light" href="catalog.html" data-catalog-link>Открыть каталог <svg class="icon"><use href="#i-arrow"/></svg></a>
+          </div>
+          <p class="install-status" data-install-status role="status" aria-live="polite">Определяем устройство…</p>
+          <p class="install-privacy">Без навязчивых уведомлений. Устанавливается только по вашему желанию.</p>
+        </div>
+
+        <div class="install-phone-wrap" aria-hidden="true">
+          <div class="install-orbit install-orbit-one"></div>
+          <div class="install-orbit install-orbit-two"></div>
+          <div class="install-phone">
+            <div class="install-phone-top"><span>9:41</span><span class="install-phone-notch"></span><span>● ● ●</span></div>
+            <div class="install-phone-screen">
+              <div class="install-phone-brand"><img src="assets/img/logo.png" alt="" width="26" height="26"><span>Nissomarket</span></div>
+              <p class="install-phone-kicker">Сатпаев · доставка сегодня</p>
+              <div class="install-phone-card">
+                <span class="install-phone-icon"><svg class="icon"><use href="#i-grid"/></svg></span>
+                <div><strong>Онлайн-магазин</strong><small>Продукты и доставка</small></div>
+              </div>
+              <span class="install-phone-cta">Смотреть каталог <svg class="icon"><use href="#i-arrow"/></svg></span>
+            </div>
+            <div class="install-phone-home"></div>
+          </div>
+          <span class="install-floating install-floating-one"><svg class="icon"><use href="#i-truck"/></svg> Доставка</span>
+          <span class="install-floating install-floating-two"><svg class="icon"><use href="#i-bag"/></svg> Онлайн</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="install-benefits" aria-label="Преимущества">
+      <div class="container install-benefit-grid">
+        <article class="install-benefit">
+          <span class="install-benefit-icon"><svg class="icon"><use href="#i-grid"/></svg></span>
+          <h2>Все продукты в одном месте</h2>
+          <p>Свежие овощи, фрукты, молочные продукты, хлеб и бакалея.</p>
+        </article>
+        <article class="install-benefit">
+          <span class="install-benefit-icon"><svg class="icon"><use href="#i-bag"/></svg></span>
+          <h2>Заказ в пару касаний</h2>
+          <p>Соберите корзину онлайн, подтверждение — в WhatsApp.</p>
+        </article>
+        <article class="install-benefit">
+          <span class="install-benefit-icon"><svg class="icon"><use href="#i-truck"/></svg></span>
+          <h2>Доставка по Сатпаеву</h2>
+          <p>Быстрая доставка продуктов на дом в удобное время.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="install-state-section" id="install-guide">
+      <div class="container">
+        <div class="install-state-card">
+          <div class="install-state-head">
+            <p class="install-eyebrow" data-install-eyebrow>Установка</p>
+            <h2 class="install-state-title" data-install-title>Nissomarket в вашем телефоне</h2>
+            <p class="install-state-copy" data-install-copy>Выберите способ установки для вашего устройства.</p>
+          </div>
+
+          <div class="install-state-block" data-install-installed hidden>
+            <div class="install-installed-mark"><svg class="icon"><use href="#i-check"/></svg></div>
+            <p>Приложение установлено. Откройте каталог и продолжайте покупки.</p>
+            <a class="btn btn-dark" href="catalog.html" data-catalog-link>Открыть каталог <svg class="icon"><use href="#i-arrow"/></svg></a>
+          </div>
+
+          <div class="install-state-block" data-install-ios hidden>
+            <div data-ios-safari>
+              <div class="install-platform-label"><svg class="icon"><use href="#i-safari"/></svg> iPhone · Safari</div>
+              <p class="install-state-intro">Это займёт несколько секунд. После установки магазин будет открываться как приложение.</p>
+              <div class="install-steps">
+                <article class="install-step">
+                  <div class="install-step-visual"><span class="install-step-share"><svg class="icon"><use href="#i-share"/></svg></span><span class="install-step-phone-bar"></span></div>
+                  <span class="install-step-num">01</span>
+                  <h4>Нажмите «Поделиться»</h4>
+                  <p>В нижней панели Safari найдите кнопку с квадратом и стрелкой вверх.</p>
+                </article>
+                <article class="install-step">
+                  <div class="install-step-visual"><span class="install-step-menu"><svg class="icon"><use href="#i-add-home"/></svg><small>На экран «Домой»</small></span></div>
+                  <span class="install-step-num">02</span>
+                  <h4>Выберите «На экран „Домой“»</h4>
+                  <p>Прокрутите меню и нажмите этот пункт.</p>
+                </article>
+                <article class="install-step">
+                  <div class="install-step-visual"><span class="install-step-add">Добавить</span></div>
+                  <span class="install-step-num">03</span>
+                  <h4>Нажмите «Добавить»</h4>
+                  <p>Иконка Nissomarket появится на главном экране.</p>
+                </article>
+              </div>
+              <p class="install-note"><svg class="icon"><use href="#i-check"/></svg> Готово — открывайте Nissomarket с главного экрана.</p>
+            </div>
+            <div data-ios-other hidden>
+              <div class="install-platform-label"><svg class="icon"><use href="#i-safari"/></svg> iPhone · другой браузер</div>
+              <p class="install-state-intro">На iPhone установка доступна через Safari. Скопируйте адрес страницы и откройте его в Safari — затем нажмите «Поделиться» → «На экран „Домой“».</p>
+              <div class="install-browser-tip"><span class="install-tip-icon"><svg class="icon"><use href="#i-safari"/></svg></span><span>Safari — стандартный браузер iPhone. Установка из встроенных браузеров приложений недоступна.</span></div>
+              <a class="btn btn-light" href="catalog.html" data-catalog-link>Продолжить в браузере <svg class="icon"><use href="#i-arrow"/></svg></a>
+            </div>
+          </div>
+
+          <div class="install-state-block" data-install-android hidden>
+            <div class="install-platform-label"><svg class="icon"><use href="#i-chrome"/></svg> Android · Chrome</div>
+            <div data-android-prompt hidden>
+              <p class="install-state-intro">Нажмите кнопку — браузер покажет системное окно установки. Это займёт несколько секунд.</p>
+              <button class="btn btn-dark install-android-button" type="button" data-install-android-button>Установить Nissomarket</button>
+              <p class="install-note"><svg class="icon"><use href="#i-check"/></svg> После установки приложение появится на главном экране.</p>
+            </div>
+            <div data-android-manual hidden>
+              <p class="install-state-intro">Системная установка в этом браузере недоступна. Добавьте Nissomarket вручную через меню браузера.</p>
+              <div class="install-steps install-steps-compact">
+                <article class="install-step">
+                  <div class="install-step-visual"><span class="install-step-menu"><svg class="icon"><use href="#i-menu-dots"/></svg><small>Меню</small></span></div>
+                  <span class="install-step-num">01</span>
+                  <h4>Откройте меню</h4>
+                  <p>Нажмите ⋮ в правом верхнем углу Chrome.</p>
+                </article>
+                <article class="install-step">
+                  <div class="install-step-visual"><span class="install-step-menu"><svg class="icon"><use href="#i-add-home"/></svg><small>Добавить на главный экран</small></span></div>
+                  <span class="install-step-num">02</span>
+                  <h4>Выберите «Добавить на главный экран»</h4>
+                  <p>В некоторых версиях пункт называется «Установить приложение».</p>
+                </article>
+                <article class="install-step">
+                  <div class="install-step-visual"><span class="install-step-add">Добавить</span></div>
+                  <span class="install-step-num">03</span>
+                  <h4>Подтвердите</h4>
+                  <p>Иконка появится на главном экране.</p>
+                </article>
+              </div>
+            </div>
+          </div>
+
+          <div class="install-state-block" data-install-unknown hidden>
+            <div class="install-platform-label"><svg class="icon"><use href="#i-grid"/></svg> Браузер</div>
+            <p class="install-state-intro">Установка доступна на iPhone в Safari и на Android в Chrome. Каталог и оформление заказа работают в любом современном браузере.</p>
+            <a class="btn btn-dark" href="catalog.html" data-catalog-link>Открыть каталог <svg class="icon"><use href="#i-arrow"/></svg></a>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="install-catalog-cta">
+      <div class="container install-catalog-cta-inner">
+        <div>
+          <p class="install-eyebrow">Без установки</p>
+          <h2>Можно начать покупки прямо сейчас</h2>
+          <p>Каталог, корзина и оформление заказа работают в браузере.</p>
+        </div>
+        <a class="btn btn-dark" href="catalog.html" data-catalog-link>Перейти в каталог <svg class="icon"><use href="#i-arrow"/></svg></a>
+      </div>
+    </section>
+  </main>
+
+  <footer class="install-footer">
+    <div class="container install-footer-inner">
+      <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="32" height="32">
+        <span class="logo-text">Nissomarket</span>
+      </a>
+      <p>Сатпаев · продукты с доставкой</p>
+      <div class="install-footer-links">
+        <a href="catalog.html" data-catalog-link>Каталог</a>
+        <a href="index.html#delivery">Доставка</a>
+        <a href="orders.html">Заказы</a>
+        <a href="profile.html">Профиль</a>
+      </div>
+    </div>
+  </footer>
+
+  <script src="js/config.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/install.js" defer></script>
+</body>
+</html>

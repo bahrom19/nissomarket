@@ -1,0 +1,7 @@
+# Nissomarket 2.0 — Phase 19 PostgreSQL 16 migration job image
+FROM postgres:16-alpine
+RUN apk add --no-cache bash
+WORKDIR /app
+COPY migrations ./migrations
+COPY scripts/bootstrap.sh scripts/migrate.sh ./scripts/
+ENTRYPOINT ["bash", "-c", "set -e; if [ \"${RUN_BOOTSTRAP:-0}\" = \"1\" ]; then bash scripts/bootstrap.sh; fi; exec bash scripts/migrate.sh"]

@@ -1,0 +1,21 @@
+/* Delivery scroll recovery.
+   Loaded after cached PWA CSS so an installed PWA receives the fix
+   without changing the Service Worker cache. */
+.delivery {
+  touch-action: pan-y;
+}
+
+
+/* Avoid making body a vertical scroll container on Android.
+   The older overflow-x:hidden rule can interfere with nested modal scrolling. */
+@supports (overflow: clip) {
+  body {
+    overflow-x: clip;
+  }
+}
+
+/* The shipped PWA cache may still contain the old html/body clip rules.
+   Keep horizontal clipping on body, but do not make html a scroll container. */
+html {
+  overflow-x: visible;
+}

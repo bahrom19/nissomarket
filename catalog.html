@@ -1,0 +1,602 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Каталог товаров — Nissomarket</title>
+  <meta name="description" content="Каталог Nissomarket: свежие продукты, поиск, категории, фильтры и доставка по Сатпаеву.">
+  <meta name="theme-color" content="#F6F2EA">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="Nissomarket — свежие продукты каждый день">
+  <meta property="og:description" content="Продукты на каждый день с доставкой по Сатпаеву. Заказ на сайте — подтверждение в WhatsApp.">
+  <meta property="og:image" content="assets/img/hero.jpg">
+  <link rel="icon" href="assets/img/favicon.png">
+  <link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Nissomarket">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon-180.png">
+  <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32">
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/pwa.css">
+  <link rel="stylesheet" href="css/checkout-scroll.css">
+  <link rel="stylesheet" href="css/delivery-scroll.css">
+  <link rel="stylesheet" href="css/marketplace.css">
+  <link rel="stylesheet" href="css/catalog.css">
+</head>
+<body class="catalog-page">
+
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M14 6l6 6-6 6"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8.5h13l1 11h-15l1-11Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M7 7l1 13h8l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-filter" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M7 12h10M10 18h4"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+    <symbol id="i-whatsapp" viewBox="0 0 24 24" fill="currentColor"><path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.626.712.226 1.36.194 1.872.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347M12.05 21.785h-.004a9.87 9.87 0 0 1-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 0 1-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 0 1 2.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0 0 12.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 0 0 5.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 0 0-3.48-8.413Z"/></symbol>
+    <symbol id="i-instagram" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="3" width="18" height="18" rx="5"/><circle cx="12" cy="12" r="4"/><circle cx="17.2" cy="6.8" r="1" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-truck" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h11v10H3zM14 9h4l3 3v4h-7z"/><circle cx="7" cy="18" r="1.8"/><circle cx="18" cy="18" r="1.8"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5.5" width="18" height="13" rx="2.5"/><path d="M3 10h18M7 15h3"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 8h16M4 16h16"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 5H5v11"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 10.5 8.5-7 8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M9.5 20v-6h5v6"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.8-4 3.3-6 7.5-6s6.7 2 7.5 6"/></symbol>
+  </svg>
+
+  <div class="topbar">
+    <div class="container topbar-inner">
+      <p data-i18n-html="topbar"><span class="topbar-dot"></span> Бесплатная доставка в <span data-cfg-text="city">Сатпаев</span> от <span data-cfg-money="freeDeliveryFrom">20 000 ₸</span></p>
+      <a class="topbar-link" data-wa-link data-wa-text="Здравствуйте! Пишу с сайта Nissomarket. Хочу задать вопрос." href="#" target="_blank" rel="noopener">
+        Написать в WhatsApp
+        <svg class="icon icon-sm"><use href="#i-arrow-up"/></svg>
+      </a>
+    </div>
+  </div>
+
+  <header class="site-header" id="siteHeader">
+    <div class="container header-inner">
+      <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+        <span class="logo-text">Nissomarket</span>
+      </a>
+
+      <nav class="main-nav" aria-label="Основная навигация">
+        <a href="index.html">Главная</a>
+        <a href="catalog.html" aria-current="page">Каталог</a>
+        <a href="orders.html">Заказы</a>
+        <a href="profile.html">Профиль</a>
+        <a href="index.html#delivery">Доставка</a>
+      </nav>
+
+      <div class="header-search" data-header-search>
+        <form class="header-search-form" id="globalSearchForm" role="search" data-global-search-form aria-label="Поиск по каталогу">
+          <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+          <input type="search" placeholder="Найти продукт" data-global-search aria-label="Поиск по каталогу" autocomplete="off">
+          <button class="header-search-clear" type="button" data-global-search-clear aria-label="Очистить поиск" hidden>
+            <svg class="icon"><use href="#i-close"/></svg>
+          </button>
+        </form>
+      </div>
+
+      <div class="header-actions">
+        <button class="header-search-toggle" type="button" data-toggle-global-search aria-label="Открыть поиск" aria-expanded="false" aria-controls="globalSearchForm">
+          <svg class="icon"><use href="#i-search"/></svg>
+        </button>
+        <div class="lang-switch" role="group" aria-label="Язык / Тіл">
+          <button class="is-active" type="button" data-lang="ru">RU</button>
+          <button type="button" data-lang="kz">KZ</button>
+        </div>
+        <a class="header-instagram" data-ig-link href="#" target="_blank" rel="noopener" aria-label="Nissomarket в Instagram">
+          <svg class="icon"><use href="#i-instagram"/></svg>
+          <span>Instagram</span>
+        </a>
+        <button class="cart-button" type="button" data-open-cart aria-label="Открыть корзину">
+          <svg class="icon"><use href="#i-bag"/></svg>
+          <span class="cart-button-text">Корзина</span>
+          <span class="cart-count" data-cart-count>0</span>
+        </button>
+        <button class="menu-button" type="button" data-open-menu aria-label="Открыть меню">
+          <svg class="icon"><use href="#i-menu"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="catalog-page-main">
+
+    <section class="section catalog" id="catalog">
+      <div class="container">
+        <div class="catalog-head">
+          <div>
+            <p class="eyebrow">Каталог Nissomarket</p>
+            <h2 class="section-title">Каталог товаров</h2>
+            <p class="catalog-count-line"><span data-catalog-count></span> <span data-catalog-count-word>Загружаем товары…</span></p>
+          </div>
+          <p class="section-note">Свежие продукты небольшими партиями. Если чего-то нет — напишите в WhatsApp, привезём под заказ.</p>
+        </div>
+
+        <div class="catalog-search-row">
+          <label class="search-field catalog-search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input type="search" placeholder="Найти товар в каталоге" data-search aria-label="Поиск по каталогу" autocomplete="off">
+            <button class="search-clear" type="button" data-search-clear aria-label="Очистить поиск" hidden>
+              <svg class="icon"><use href="#i-close"/></svg>
+            </button>
+          </label>
+          <button class="catalog-filter-trigger" type="button" data-open-catalog-filters>
+            <svg class="icon"><use href="#i-filter"/></svg>
+            Фильтры
+            <span class="catalog-filter-count" data-filter-count hidden>0</span>
+          </button>
+        </div>
+
+        <div class="catalog-category-strip" data-catalog-categories aria-label="Категории каталога"></div>
+
+        <div class="catalog-toolbar">
+          <label class="catalog-sort">
+            <span>Сортировка</span>
+            <select data-catalog-sort aria-label="Сортировка товаров">
+              <option value="default">По умолчанию</option>
+              <option value="price-asc">Сначала дешевле</option>
+              <option value="price-desc">Сначала дороже</option>
+            </select>
+          </label>
+          <p class="catalog-result-count"><strong data-catalog-count></strong> <span data-catalog-count-word>Загружаем товары…</span></p>
+        </div>
+
+        <div class="catalog-active" data-catalog-active aria-live="polite"></div>
+
+        <div class="catalog-load-error" data-catalog-error hidden role="alert">
+          <div>
+            <strong data-catalog-error-title>Не удалось загрузить каталог</strong>
+            <p data-catalog-error-text>Проверьте соединение и попробуйте ещё раз.</p>
+          </div>
+          <button class="btn btn-dark" type="button" data-catalog-retry>Повторить</button>
+        </div>
+
+        <div class="catalog-layout">
+          <aside class="catalog-sidebar" aria-label="Фильтры каталога">
+            <div class="catalog-sidebar-head">
+              <strong>Фильтры</strong>
+              <button type="button" class="catalog-text-button" data-catalog-reset>Сбросить</button>
+            </div>
+            <div class="catalog-filter-group">
+              <span class="catalog-filter-label">Цена, ₸</span>
+              <div class="catalog-price-row">
+                <label><span class="sr-only">Минимальная цена</span><input type="number" min="0" inputmode="numeric" placeholder="от" data-price-min></label>
+                <span>—</span>
+                <label><span class="sr-only">Максимальная цена</span><input type="number" min="0" inputmode="numeric" placeholder="до" data-price-max></label>
+              </div>
+            </div>
+            <label class="catalog-switch">
+              <input type="checkbox" data-only-discount>
+              <span class="catalog-switch-track" aria-hidden="true"></span>
+              <span>Только со скидкой</span>
+            </label>
+            <p class="catalog-sidebar-note">Скидка показывается только там, где указана старая цена.</p>
+          </aside>
+
+          <div class="catalog-main">
+            <div class="products-grid catalog-grid" data-products-grid aria-live="polite"></div>
+
+            <div class="catalog-empty" data-catalog-empty hidden>
+              <div class="empty-icon"><svg class="icon"><use href="#i-search"/></svg></div>
+              <h3>Ничего не нашлось</h3>
+              <p>Попробуйте другой запрос или снимите часть фильтров.</p>
+              <button class="btn btn-dark" type="button" data-reset-filters>Сбросить фильтры</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- hidden native select keeps the existing app.js category contract -->
+        <select class="catalog-native-select" data-category-filter aria-label="Категория" tabindex="-1">
+          <option value="all">Все категории</option>
+        </select>
+
+        <noscript><p class="noscript-note">Для работы каталога и корзины включите JavaScript в браузере. Заказать можно в WhatsApp: <a data-wa-link href="#">написать нам</a>.</p></noscript>
+      </div>
+    </section>
+
+    <div class="catalog-sheet" data-catalog-sheet aria-hidden="true">
+      <div class="catalog-sheet-backdrop" data-close-catalog-sheet></div>
+      <section class="catalog-sheet-panel" role="dialog" aria-modal="true" aria-labelledby="catalogFilterTitle">
+        <div class="catalog-sheet-head">
+          <h2 id="catalogFilterTitle">Фильтры</h2>
+          <button type="button" class="catalog-sheet-close" data-close-catalog-sheet aria-label="Закрыть фильтры">
+            <svg class="icon"><use href="#i-close"/></svg>
+          </button>
+        </div>
+        <div class="catalog-sheet-body">
+          <div class="catalog-filter-group">
+            <span class="catalog-filter-label">Цена, ₸</span>
+            <div class="catalog-price-row">
+              <label><span class="sr-only">Минимальная цена</span><input type="number" min="0" inputmode="numeric" placeholder="от" data-price-min></label>
+              <span>—</span>
+              <label><span class="sr-only">Максимальная цена</span><input type="number" min="0" inputmode="numeric" placeholder="до" data-price-max></label>
+            </div>
+          </div>
+          <label class="catalog-switch">
+            <input type="checkbox" data-only-discount>
+            <span class="catalog-switch-track" aria-hidden="true"></span>
+            <span>Только со скидкой</span>
+          </label>
+          <p class="catalog-sidebar-note">Бренд, наличие и подкатегории появятся, когда будут в данных товаров.</p>
+        </div>
+        <div class="catalog-sheet-actions">
+          <button type="button" class="btn btn-ghost" data-catalog-reset>Сбросить</button>
+          <button type="button" class="btn btn-dark" data-catalog-apply>Применить</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-top">
+      <div class="footer-brand">
+        <a class="logo logo-light" href="index.html" aria-label="Nissomarket — на главную">
+          <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+          <span class="logo-text">Nissomarket</span>
+        </a>
+        <p>Свежие продукты на каждый день. Овощи, фрукты, молочное, хлеб и бакалея с доставкой по Сатпаеву.</p>
+        <div class="footer-socials">
+          <a data-ig-link href="#" target="_blank" rel="noopener" aria-label="Instagram">
+            <svg class="icon"><use href="#i-instagram"/></svg>
+          </a>
+          <a data-wa-link href="#" target="_blank" rel="noopener" aria-label="WhatsApp">
+            <svg class="icon"><use href="#i-whatsapp"/></svg>
+          </a>
+        </div>
+      </div>
+
+      <div class="footer-col">
+        <h4>Магазин</h4>
+        <a href="catalog.html">Каталог</a>
+        <a href="index.html#about">О магазине</a>
+        <a href="index.html#how">Как заказать</a>
+        <a href="orders.html">Мои заказы</a>
+      </div>
+
+      <div class="footer-col">
+        <h4>Помощь</h4>
+        <a href="index.html#delivery">Доставка и оплата</a>
+        <a data-wa-link data-wa-text="Здравствуйте! У меня вопрос по заказу с сайта Nissomarket." href="#" target="_blank" rel="noopener">Обмен и возврат</a>
+        <a data-wa-link data-wa-text="Здравствуйте! Помогите, пожалуйста, собрать заказ." href="#" target="_blank" rel="noopener">Помощь с заказом</a>
+      </div>
+
+      <div class="footer-col footer-contacts">
+        <h4>Контакты</h4>
+        <a data-wa-link href="#" target="_blank" rel="noopener" data-wa-display>+7 700 123 45 67</a>
+        <a data-ig-link href="#" target="_blank" rel="noopener" data-ig-handle>@nissomarket</a>
+        <p><span data-cfg-text="pickupAddress">Сатпаев, ул. Мангилик Ел, 17 — Nissomarket</span><br><span data-cfg-text="workingHours">Без выходных, 09:00–21:00</span></p>
+      </div>
+    </div>
+
+    <div class="container footer-bottom">
+      <span>© <span data-year>2026</span> Nissomarket</span>
+      <span>Наличные · Удалённая оплата · QR</span>
+      <a href="orders.html">Мои заказы</a>
+    </div>
+  </footer>
+
+  <div class="page-overlay" data-overlay hidden></div>
+  <aside class="cart-drawer" data-cart-drawer role="dialog" aria-modal="true" aria-labelledby="cartTitle" aria-hidden="true">
+    <div class="cart-head">
+      <div>
+        <p class="eyebrow">Ваш заказ</p>
+        <h2 id="cartTitle">Корзина <span class="cart-head-count" data-cart-count>0</span></h2>
+      </div>
+      <div class="cart-head-actions">
+        <button class="cart-clear" type="button" data-clear-cart hidden>Очистить</button>
+        <button class="icon-button icon-button-lg" type="button" data-close-cart aria-label="Закрыть корзину">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="shipping-progress" data-shipping-progress>
+      <div class="shipping-text"><span data-shipping-text>До бесплатной доставки — 20 000 ₸</span><svg class="icon"><use href="#i-truck"/></svg></div>
+      <div class="shipping-bar"><i data-shipping-bar style="width:0%"></i></div>
+    </div>
+
+    <div class="cart-items" data-cart-items></div>
+
+    <div class="cart-empty" data-cart-empty>
+      <div class="empty-icon"><svg class="icon"><use href="#i-bag"/></svg></div>
+      <h3>Пока пусто</h3>
+      <p>Добавьте пару продуктов — и оформим заказ за минуту.</p>
+      <div class="cart-empty-actions">
+        <button class="btn btn-dark" type="button" data-empty-catalog>В каталог</button>
+        <button class="cart-undo" type="button" data-cart-undo hidden>Вернуть товары</button>
+      </div>
+    </div>
+
+    <div class="cart-foot" data-cart-foot>
+      <div class="cart-summary-row"><span>Товары</span><b data-cart-subtotal>0 ₸</b></div>
+      <div class="cart-summary-row"><span>Доставка</span><b data-cart-delivery>—</b></div>
+      <div class="cart-total"><span>Итого</span><b data-cart-total>0 ₸</b></div>
+      <button class="btn btn-dark btn-full" type="button" data-checkout>
+        Оформить заказ
+        <span class="btn-icon"><svg class="icon"><use href="#i-arrow"/></svg></span>
+      </button>
+      <p class="cart-note">Наличные, удалённая оплата или QR</p>
+    </div>
+  </aside>
+
+  <!-- Товар -->
+  <div class="modal" data-product-modal aria-hidden="true">
+    <button class="modal-close modal-close-float" type="button" data-close-product aria-label="Закрыть">
+      <svg class="icon"><use href="#i-close"/></svg>
+    </button>
+    <div class="modal-backdrop" data-close-product></div>
+    <div class="modal-panel product-panel" role="dialog" aria-modal="true" aria-labelledby="productTitle">
+      <button class="modal-close" type="button" data-close-product aria-label="Закрыть">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+      <div class="product-media">
+        <span class="product-badge" data-product-badge hidden></span>
+        <img data-product-image src="assets/img/tomatoes.jpg" alt="">
+      </div>
+      <div class="product-info">
+        <div class="product-category-row">
+          <p class="product-category" data-product-category>Овощи, фрукты, зелень</p>
+          <button class="product-category-link" type="button" data-product-category-link>Все в категории</button>
+        </div>
+        <h2 id="productTitle" data-product-name>Томаты «Черри»</h2>
+        <div class="product-price"><span data-product-price></span><s data-product-old-price hidden></s></div>
+        <p class="product-in-cart" data-product-in-cart hidden>В корзине: <b data-product-in-cart-count>0</b></p>
+        <p class="product-description" data-product-description></p>
+
+        <div class="product-sizes" data-product-sizes>
+          <div class="product-label-row"><span>Фасовка</span><button class="size-guide" type="button" data-size-guide>Уточнить наличие</button></div>
+          <div class="size-options" data-size-options></div>
+          <p class="field-error" data-size-error hidden>Выберите фасовку</p>
+        </div>
+
+        <div class="product-buy">
+          <div class="qty-stepper" aria-label="Количество">
+            <button type="button" data-product-minus aria-label="Уменьшить количество"><svg class="icon"><use href="#i-minus"/></svg></button>
+            <span data-product-qty>1</span>
+            <button type="button" data-product-plus aria-label="Увеличить количество"><svg class="icon"><use href="#i-plus"/></svg></button>
+          </div>
+          <button class="btn btn-dark btn-grow" type="button" data-add-to-cart>
+            Добавить в корзину
+            <span class="btn-icon"><svg class="icon"><use href="#i-plus"/></svg></span>
+          </button>
+        </div>
+
+        <ul class="product-details" data-product-details></ul>
+
+        <div class="product-related" data-product-related hidden>
+          <div class="product-related-head">
+            <strong>Ещё из категории</strong>
+            <span data-product-related-category></span>
+          </div>
+          <div class="product-related-list" data-product-related-list></div>
+        </div>
+
+        <div class="product-note">
+          <svg class="icon"><use href="#i-truck"/></svg>
+          <span data-i18n-html="productNote">Доставка в <span data-cfg-text="city">Сатпаев</span> <span data-cfg-text="deliveryTime">1–2 часа</span>. Бесплатно от <span data-cfg-money="freeDeliveryFrom">20 000 ₸</span>.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Оформление заказа -->
+  <div class="modal" data-checkout-modal aria-hidden="true">
+    <div class="modal-backdrop" data-close-checkout></div>
+    <button class="modal-close modal-close-float" type="button" data-close-checkout aria-label="Закрыть">
+      <svg class="icon"><use href="#i-close"/></svg>
+    </button>
+    <div class="modal-panel checkout-panel" role="dialog" aria-modal="true" aria-labelledby="checkoutTitle">
+      <button class="modal-close" type="button" data-close-checkout aria-label="Закрыть">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+
+      <div class="checkout-grid">
+        <div class="checkout-form-col">
+          <p class="eyebrow">Оформление</p>
+          <h2 id="checkoutTitle">Куда доставить?</h2>
+          <p class="checkout-subtitle">Заполните контакты — заказ откроется в WhatsApp, останется нажать «Отправить».</p>
+
+          <form id="checkoutForm" novalidate>
+            <div class="form-row">
+              <div class="field">
+                <label for="customerName">Имя</label>
+                <input type="text" id="customerName" name="name" placeholder="Как к вам обращаться" autocomplete="given-name" required>
+                <p class="field-error" data-error-for="name" hidden></p>
+              </div>
+              <div class="field">
+                <label for="customerPhone">Телефон</label>
+                <input type="tel" id="customerPhone" name="phone" placeholder="+7 700 000 00 00" autocomplete="tel" inputmode="tel" required>
+                <p class="field-error" data-error-for="phone" hidden></p>
+              </div>
+            </div>
+
+            <fieldset class="field">
+              <legend>Способ получения</legend>
+              <div class="segmented">
+                <label>
+                  <input type="radio" name="method" value="delivery" checked>
+                  <span><svg class="icon"><use href="#i-truck"/></svg> Доставка</span>
+                </label>
+                <label>
+                  <input type="radio" name="method" value="pickup">
+                  <span><svg class="icon"><use href="#i-pin"/></svg> Самовывоз</span>
+                </label>
+              </div>
+            </fieldset>
+
+            <div class="field" data-address-field>
+              <label for="customerAddress">Адрес</label>
+              <input type="text" id="customerAddress" name="address" placeholder="Улица, дом, квартира" autocomplete="street-address">
+              <p class="field-error" data-error-for="address" hidden></p>
+            </div>
+
+            <div class="pickup-note" data-pickup-note hidden>
+              <svg class="icon"><use href="#i-pin"/></svg>
+              <span data-i18n-html="pickupNote">Заберите бесплатно: <b data-cfg-text="pickupAddress">Сатпаев, ул. Мангилик Ел, 17 — Nissomarket</b><br><span data-cfg-text="workingHours">Без выходных, 09:00–21:00</span>.</span>
+            </div>
+
+            <fieldset class="field">
+              <legend>Оплата</legend>
+              <div class="segmented segmented-3">
+                <label><input type="radio" name="payment" value="Наличные" checked><span>Наличные</span></label>
+                <label><input type="radio" name="payment" value="Удалённая оплата"><span>Удалённая оплата</span></label>
+                <label><input type="radio" name="payment" value="QR"><span>QR</span></label>
+              </div>
+            </fieldset>
+
+            <div class="field">
+              <label for="customerComment">Комментарий <span>необязательно</span></label>
+              <textarea id="customerComment" name="comment" rows="3" placeholder="Например: позвоните за час до доставки"></textarea>
+            </div>
+
+            <button class="btn btn-whatsapp btn-full btn-lg" type="submit" data-submit-order>
+              <svg class="icon"><use href="#i-whatsapp"/></svg>
+              <span data-submit-label>Отправить заказ в WhatsApp</span>
+              <span class="btn-icon"><svg class="icon"><use href="#i-arrow"/></svg></span>
+            </button>
+            <p class="form-note">Нажимая кнопку, вы соглашаетесь на обработку персональных данных. Заказ не спишется автоматически — оплата после подтверждения.</p>
+          </form>
+        </div>
+
+        <aside class="checkout-summary">
+          <div class="summary-head">
+            <h3>Ваш заказ</h3>
+            <span data-summary-count>0 товаров</span>
+          </div>
+          <div class="summary-items" data-checkout-items></div>
+          <div class="summary-totals">
+            <div><span>Товары</span><b data-summary-subtotal>0 ₸</b></div>
+            <div><span>Доставка</span><b data-summary-delivery>—</b></div>
+            <div class="summary-total"><span>Итого</span><b data-summary-total>0 ₸</b></div>
+          </div>
+          <div class="summary-note">
+            <svg class="icon"><use href="#i-whatsapp"/></svg>
+            <p><strong>Уведомление в WhatsApp</strong>Заказ придёт нам в чат с составом, адресом и суммой. Мы подтвердим наличие и срок доставки.</p>
+          </div>
+          <div class="summary-secure">
+            <svg class="icon"><use href="#i-check"/></svg>
+            <span>Без предоплаты. Оплата после подтверждения.</span>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Успешный заказ -->
+  <div class="modal" data-success-modal aria-hidden="true">
+    <div class="modal-backdrop" data-close-success></div>
+    <div class="modal-panel success-panel" role="dialog" aria-modal="true" aria-labelledby="successTitle">
+      <div class="success-icon">
+        <svg class="icon"><use href="#i-check"/></svg>
+      </div>
+      <p class="eyebrow">Заказ сформирован</p>
+      <h2 id="successTitle">Остался один шаг</h2>
+      <p class="success-text" data-i18n-html="successText">Мы подготовили сообщение с заказом. В открывшемся WhatsApp нажмите <strong>«Отправить»</strong> — и заказ сразу попадёт к нам. Если чат не открылся, используйте кнопку ниже.</p>
+      <div class="success-order">
+        <span>Номер заказа</span>
+        <b data-success-id>—</b>
+        <span data-success-total></span>
+        <span data-success-state>Подготовлен</span>
+      </div>
+      <a class="btn btn-whatsapp btn-full btn-lg" data-success-wa href="#" target="_blank" rel="noopener">
+        <svg class="icon"><use href="#i-whatsapp"/></svg>
+        Открыть WhatsApp с заказом
+      </a>
+      <button class="btn btn-dark btn-full success-confirm" type="button" data-confirm-order>
+        <svg class="icon"><use href="#i-check"/></svg>
+        Я отправил заказ в WhatsApp
+      </button>
+      <p class="success-note">Корзина сохранится, пока вы не отметите отправку. Магазин ещё не подтвердил получение заказа. Если WhatsApp не открылся, используйте кнопку выше.</p>
+      <button class="btn btn-ghost btn-full" type="button" data-copy-order>
+        <svg class="icon"><use href="#i-copy"/></svg>
+        Скопировать текст заказа
+      </button>
+      <button class="text-link success-close" type="button" data-close-success>Вернуться в магазин</button>
+    </div>
+  </div>
+
+  <!-- Мобильное меню -->
+  <div class="mobile-menu" data-mobile-menu aria-hidden="true">
+    <div class="mobile-menu-head">
+      <a class="logo" href="index.html">
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+        <span class="logo-text">Nissomarket</span>
+      </a>
+      <button class="icon-button icon-button-lg" type="button" data-close-menu aria-label="Закрыть меню">
+        <svg class="icon"><use href="#i-close"/></svg>
+      </button>
+    </div>
+    <nav class="mobile-nav" aria-label="Мобильная навигация">
+      <a href="catalog.html" data-close-menu><span>01</span> Каталог</a>
+      <a href="index.html#how" data-close-menu><span>02</span> Как заказать</a>
+      <a href="index.html#about" data-close-menu><span>03</span> О магазине</a>
+      <a href="index.html#delivery" data-close-menu><span>04</span> Доставка</a>
+      <a href="orders.html"><span>05</span> Мои заказы</a>
+    </nav>
+    <div class="mobile-menu-foot">
+      <div class="lang-switch lang-switch-menu" role="group" aria-label="Язык / Тіл">
+        <button class="is-active" type="button" data-lang="ru">RU</button>
+        <button type="button" data-lang="kz">KZ</button>
+      </div>
+      <a class="btn btn-whatsapp btn-full" data-wa-link data-wa-text="Здравствуйте! Пишу с сайта Nissomarket. Хочу сделать заказ." href="#" target="_blank" rel="noopener">
+        <svg class="icon"><use href="#i-whatsapp"/></svg>
+        Написать в WhatsApp
+      </a>
+      <a class="mobile-ig" data-ig-link href="#" target="_blank" rel="noopener">
+        <svg class="icon"><use href="#i-instagram"/></svg>
+        <span data-ig-handle>@nissomarket</span>
+      </a>
+    </div>
+  </div>
+
+
+
+  <nav class="app-nav" aria-label="Основная навигация">
+    <a class="app-nav__item" href="index.html">
+      <svg class="icon"><use href="#i-home"/></svg><span>Главная</span>
+    </a>
+    <a class="app-nav__item is-active" href="catalog.html" aria-current="page">
+      <svg class="icon"><use href="#i-grid"/></svg><span>Каталог</span>
+    </a>
+    <button class="app-nav__item app-nav__item--cart" type="button" data-open-cart aria-label="Открыть корзину">
+      <svg class="icon"><use href="#i-bag"/></svg><span>Корзина</span>
+      <span class="app-nav__badge" data-cart-count>0</span>
+    </button>
+    <a class="app-nav__item" href="orders.html">
+      <svg class="icon"><use href="#i-receipt"/></svg><span>Заказы</span>
+    </a>
+    <a class="app-nav__item" href="profile.html">
+      <svg class="icon"><use href="#i-user"/></svg><span>Профиль</span>
+    </a>
+  </nav>
+
+  <div class="toast" data-toast role="status" aria-live="polite">
+    <span class="toast-icon"><svg class="icon"><use href="#i-check"/></svg></span>
+    <span data-toast-text></span>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/product-translations.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/products.js"></script>
+  <script src="js/order-store.js"></script>
+  <script src="js/server-cart.js"></script>
+  <script src="js/app.js"></script>
+  <script src="js/catalog.js"></script>
+  <script src="js/pwa.js"></script>
+  <script src="js/app-shell.js"></script>
+</body>
+</html>

@@ -1,0 +1,16 @@
+/* Checkout scroll lock/override.
+   Loaded after the cached stylesheet so installed PWAs get the fix
+   without changing the Service Worker cache. */
+.checkout-panel {
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y;
+}
+
+@media (max-width: 680px) {
+  .checkout-panel {
+    max-height: calc(100vh - 20px);
+    max-height: calc(100dvh - 20px);
+  }
+}

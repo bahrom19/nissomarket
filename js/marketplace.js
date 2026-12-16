@@ -1,0 +1,413 @@
+/* Marketplace 2.0 — home sections, slider, categories, rails.
+   Loaded separately from app.js so installed PWAs with a cached app.js
+   still receive the marketplace UI. */
+(function () {
+  "use strict";
+
+  const $ = (selector, root = document) => root.querySelector(selector);
+  const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  const I18n = window.NissoI18n;
+  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const esc = (value) => String(value == null ? "" : value).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
+  }[c]));
+  const money = (value) => Number(value || 0).toLocaleString("ru-RU").replace(/\s/g, " ") + " ₸";
+  const products = () => (Array.isArray(window.PRODUCTS) ? window.PRODUCTS : []);
+  const findProduct = (id) => products().find((product) => product.id === id);
+
+  function openProduct(id) {
+    if (window.NissoStore && typeof window.NissoStore.openProduct === "function") {
+      window.NissoStore.openProduct(id);
+      return;
+    }
+    triggerGrid(id, "data-quick-view");
+  }
+
+  function addProduct(id) {
+    const product = findProduct(id);
+    if (!product) return;
+    if (product.sizes && product.sizes.length) {
+      openProduct(id);
+      return;
+    }
+    if (window.NissoStore && typeof window.NissoStore.addToCart === "function") {
+      window.NissoStore.addToCart(id, null, 1);
+      return;
+    }
+    triggerGrid(id, "data-quick-add");
+  }
+
+  function triggerGrid(id, attribute) {
+    const grid = $("[data-products-grid]");
+    if (!grid) return;
+    const existing = grid.querySelector('[' + attribute + '="' + id.replace(/"/g, '\\"') + '"]');
+    if (existing) {
+      existing.click();
+      return;
+    }
+    const button = document.createElement("button");
+    button.type = "button";
+    button.setAttribute(attribute, id);
+    button.hidden = true;
+    grid.appendChild(button);
+    button.click();
+    button.remove();
+  }
+
+  function productCard(product) {
+    const badge = product.badge ? '<span class="product-badge" data-tone="' +
+      (product.badge === "Хит" ? "accent" : "green") + '">' + esc(product.badge) + "</span>" : "";
+    const old = Number(product.oldPrice) > Number(product.price) ? "<s>" + money(product.oldPrice) + "</s>" : "";
+    return '<article class="product-card" data-mk-product="' + esc(product.id) + '">' +
+      '<div class="card-media">' +
+        '<img src="' + esc(product.image) + '" alt="' + esc(product.name) + '" width="600" height="720" loading="lazy">' +
+        '<button class="card-open" type="button" data-mk-open="' + esc(product.id) + '" aria-label="Открыть ' + esc(product.name) + '"></button>' +
+        badge +
+        '<button class="quick-add" type="button" data-mk-add="' + esc(product.id) + '" aria-label="Добавить ' + esc(product.name) + ' в корзину">' +
+          '<svg class="icon"><use href="#i-plus"/></svg>' +
+        "</button>" +
+      "</div>" +
+      '<div class="card-info">' +
+        '<p class="product-category">' + esc(product.category) + "</p>" +
+        '<h3 class="product-name"><button type="button" data-mk-open="' + esc(product.id) + '">' + esc(product.name) + "</button></h3>" +
+        '<div class="product-price-row"><span>' + money(product.price) + "</span>" + old + "</div>" +
+        '<span class="product-color">' + esc(product.color || "") + "</span>" +
+      "</div>" +
+    "</article>";
+  }
+
+  function renderProducts(selector, items) {
+    const root = $(selector);
+    if (!root) return;
+    const section = root.closest(".mk-product-section");
+    if (!items.length) {
+      if (section) section.hidden = true;
+      return;
+    }
+    if (section) section.hidden = false;
+    root.innerHTML = items.map(productCard).join("");
+  }
+
+  function uniqueProducts(items) {
+    const seen = new Set();
+    return items.filter((item) => {
+      if (!item || seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  }
+
+  function renderRails() {
+    const all = products();
+    if (!all.length) return;
+    const hits = all.filter((p) => p.badge === "Хит");
+    const superItems = uniqueProducts(all.filter((p) => Number(p.oldPrice) > Number(p.price)).concat(hits)).slice(0, 6);
+    const popular = uniqueProducts(hits.concat(all)).slice(0, 6);
+    const fresh = uniqueProducts(all.filter((p) => ["New", "Свежее", "Сезон"].includes(p.badge)).concat(all)).slice(0, 6);
+    const recommended = uniqueProducts(all.filter((p) => !superItems.some((x) => x.id === p.id)).concat(all)).slice(0, 6);
+    renderProducts("[data-superprice-grid]", superItems);
+    renderProducts("[data-popular-grid]", popular);
+    renderProducts("[data-new-grid]", fresh);
+    renderProducts("[data-recommend-grid]", recommended);
+  }
+
+  function renderCategoryGrid() {
+    const root = $("[data-category-grid]");
+    if (!root) return;
+    const all = products();
+    const categories = [];
+    const seen = new Set();
+    all.forEach((product) => {
+      if (!product || seen.has(product.category)) return;
+      seen.add(product.category);
+      const count = all.filter((item) => item.category === product.category).length;
+      categories.push({ name: product.category, count, image: product.image });
+    });
+    root.innerHTML = categories.slice(0, 8).map((item) =>
+      '<button class="mk-category-tile" type="button" data-mk-category="' + esc(item.name) + '">' +
+        '<span class="mk-category-tile__image"><img src="' + esc(item.image) + '" alt="" loading="lazy"></span>' +
+        '<b>' + esc(I18n && I18n.isKz() ? I18n.categoryName(item.name) : item.name) + "</b><span>" + item.count + " " +
+        (I18n ? I18n.productWord(item.count) : (item.count === 1 ? "товар" : item.count < 5 ? "товара" : "товаров")) + "</span>" +
+      "</button>"
+    ).join("");
+  }
+
+  function banners() {
+    const all = products();
+    return all.slice(0, 6).map((product) => {
+      const isSale = Number(product.oldPrice) > Number(product.price);
+      return {
+        productId: product.id,
+        eyebrow: isSale ? "Суперцена" : (product.badge === "Хит" ? "Хит продаж" : "Свежий выбор"),
+        title: product.name,
+        copy: isSale
+          ? "Специальная цена на любимый продукт — пока действует предложение."
+          : "Свежий продукт из подборки Nissomarket. Доставим сегодня.",
+        product
+      };
+    });
+  }
+
+  function slideMarkup(banner) {
+    const p = banner.product;
+    return '<article class="mk-slide">' +
+      '<img class="mk-slide__image" src="' + esc(p.image) + '" alt="" loading="lazy">' +
+      '<div class="mk-slide__overlay"></div>' +
+      '<div class="mk-slide__body">' +
+        '<p class="mk-slide__eyebrow">' + esc(banner.eyebrow) + "</p>" +
+        "<h3>" + esc(banner.title) + "</h3>" +
+        '<p class="mk-slide__copy">' + esc(banner.copy) + "</p>" +
+        '<div class="mk-slide__footer">' +
+          '<span class="mk-slide__price">' + money(p.price) + "</span>" +
+          (Number(p.oldPrice) > Number(p.price) ? '<span class="mk-slide__old">' + money(p.oldPrice) + "</span>" : "") +
+          '<button class="mk-slide__action" type="button" data-mk-banner="' + esc(p.id) + '">Смотреть</button>' +
+        "</div>" +
+      "</div>" +
+    "</article>";
+  }
+
+  let sliderTimer = null;
+
+  function setupSlider() {
+    const root = $("[data-promo-slider]");
+    if (!root) return;
+    const track = $("[data-slider-track]", root);
+    const dots = $("[data-slider-dots]", root);
+    const viewport = $(".mk-slider__viewport", root);
+    if (!track || !dots || !viewport) return;
+    const items = banners();
+    if (items.length < 1) {
+      root.hidden = true;
+      return;
+    }
+    root.hidden = false;
+    const markup = items.map(slideMarkup);
+    track.innerHTML = markup[markup.length - 1] + markup.join("") + markup[0];
+    dots.innerHTML = items.map((_, index) =>
+      '<button class="mk-slider__dot' + (index === 0 ? " is-active" : "") + '" type="button" data-slide-dot="' + index + '" aria-label="Акция ' + (index + 1) + '"></button>'
+    ).join("");
+
+    let index = 1;
+    let animating = false;
+    let stopped = false;
+    let startX = null;
+    const count = items.length;
+
+    function step() {
+      const first = track.children[0];
+      if (!first) return 0;
+      const gap = parseFloat(getComputedStyle(track).gap || "0") || 0;
+      return first.getBoundingClientRect().width + gap;
+    }
+
+    function apply(animate) {
+      track.style.transition = animate && !reduceMotion ? "transform .55s cubic-bezier(.22,.61,.36,1)" : "none";
+      track.style.transform = "translate3d(" + (-index * step()) + "px,0,0)";
+      $$(".mk-slider__dot", dots).forEach((dot, i) => dot.classList.toggle("is-active", i === (index - 1 + count) % count));
+    }
+
+    function move(delta) {
+      if (animating) return;
+      animating = true;
+      index += delta;
+      apply(true);
+    }
+
+    function stopAuto() {
+      stopped = true;
+      if (sliderTimer) clearInterval(sliderTimer);
+      sliderTimer = null;
+    }
+
+    function startAuto() {
+      if (stopped || reduceMotion || count < 2) return;
+      if (sliderTimer) clearInterval(sliderTimer);
+      sliderTimer = setInterval(() => move(1), 5000);
+    }
+
+    track.addEventListener("transitionend", function () {
+      animating = false;
+      if (index === 0) {
+        index = count;
+        apply(false);
+      } else if (index === count + 1) {
+        index = 1;
+        apply(false);
+      }
+    });
+    track.addEventListener("pointerdown", function (event) {
+      startX = event.clientX;
+      stopAuto();
+    });
+    track.addEventListener("pointerup", function (event) {
+      if (startX == null) return;
+      const delta = event.clientX - startX;
+      startX = null;
+      if (Math.abs(delta) > 40) move(delta < 0 ? 1 : -1);
+    });
+    track.addEventListener("pointercancel", function () { startX = null; });
+    track.addEventListener("touchstart", function (event) {
+      if (!event.touches.length) return;
+      startX = event.touches[0].clientX;
+      stopAuto();
+    }, { passive: true });
+    track.addEventListener("touchend", function (event) {
+      if (startX == null || !event.changedTouches.length) return;
+      const delta = event.changedTouches[0].clientX - startX;
+      startX = null;
+      if (Math.abs(delta) > 40) move(delta < 0 ? 1 : -1);
+    }, { passive: true });
+    track.addEventListener("touchcancel", function () { startX = null; });
+    $$(".mk-slider__arrow", root).forEach((button) => {
+      button.addEventListener("click", function () {
+        stopAuto();
+        move(button.hasAttribute("data-slider-prev") ? -1 : 1);
+      });
+    });
+    dots.addEventListener("click", function (event) {
+      const dot = event.target.closest("[data-slide-dot]");
+      if (!dot) return;
+      stopAuto();
+      index = Number(dot.dataset.slideDot) + 1;
+      apply(true);
+    });
+    window.addEventListener("resize", function () { apply(false); });
+    apply(false);
+    startAuto();
+    return { stopAuto };
+  }
+
+  function selectCategory(value) {
+    const select = $("[data-category-filter]");
+    if (!select) {
+      window.location.href = "catalog.html" + (value && value !== "all"
+        ? "?category=" + encodeURIComponent(value)
+        : "");
+      return;
+    }
+    select.value = value;
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+    renderChips();
+    const catalog = $("#catalog");
+    if (catalog) catalog.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+  }
+
+  function selectAllCategories() {
+    window.location.href = "catalog.html";
+  }
+
+  function categoryOptions() {
+    const select = $("[data-category-filter]");
+    if (!select) return [];
+    return Array.from(select.options).map((option) => ({
+      value: option.value,
+      label: option.value === "all" ? "Все" : option.textContent.split("·")[0].trim()
+    }));
+  }
+
+  function renderChips() {
+    const wrap = $("[data-category-chips]");
+    if (!wrap) return;
+    const active = $("[data-category-filter]")?.value || "all";
+    wrap.innerHTML = categoryOptions().map((item) =>
+      '<button class="mk-chip' + (active === item.value ? " is-active" : "") +
+      '" type="button" data-category-chip="' + esc(item.value) + '" aria-pressed="' + (active === item.value) + '">' +
+      esc(item.label) + "</button>"
+    ).join("");
+  }
+
+  function setupChips() {
+    const wrap = $("[data-category-chips]");
+    if (!wrap) return;
+    renderChips();
+    wrap.addEventListener("click", function (event) {
+      const chip = event.target.closest("[data-category-chip]");
+      if (chip) selectCategory(chip.dataset.categoryChip);
+    });
+    const select = $("[data-category-filter]");
+    if (select) new MutationObserver(renderChips).observe(select, { childList: true });
+  }
+
+  function setupHomeSearch() {
+    const home = $("[data-home-search]");
+    const form = $("[data-home-search-form]");
+    if (!home) return;
+    const catalog = $("[data-search]");
+    const clear = $("[data-home-search-clear]");
+    const syncClear = () => { if (clear) clear.hidden = !home.value; };
+    const apply = () => {
+      if (catalog) {
+        catalog.value = home.value;
+        catalog.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+      syncClear();
+    };
+    home.addEventListener("input", apply);
+    if (clear) clear.addEventListener("click", function () {
+      home.value = "";
+      apply();
+      home.focus();
+    });
+    syncClear();
+    if (form) form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      const value = home.value.trim();
+      window.location.href = "catalog.html" + (value ? "?q=" + encodeURIComponent(value) : "");
+    });
+    window.addEventListener("load", function () { if (home.value) apply(); });
+  }
+
+  function setupActions() {
+    document.addEventListener("click", function (event) {
+      const open = event.target.closest("[data-mk-open]");
+      if (open) { openProduct(open.dataset.mkOpen); return; }
+      const add = event.target.closest("[data-mk-add]");
+      if (add) { addProduct(add.dataset.mkAdd); return; }
+      const banner = event.target.closest("[data-mk-banner]");
+      if (banner) { openProduct(banner.dataset.mkBanner); return; }
+      const all = event.target.closest("[data-category-all]");
+      if (all) { event.preventDefault(); selectAllCategories(); return; }
+      const category = event.target.closest("[data-mk-category]");
+      if (category) selectCategory(category.dataset.mkCategory);
+    });
+  }
+
+  function renderAll() {
+    renderCategoryGrid();
+    renderRails();
+    if (!$("[data-promo-slider]")?.dataset.ready) {
+      const root = $("[data-promo-slider]");
+      if (root) root.dataset.ready = "1";
+      setupSlider();
+    }
+  }
+
+  function retriggerSlider() {
+    const root = $("[data-promo-slider]");
+    if (!root) return;
+    delete root.dataset.ready;
+    if (sliderTimer) clearInterval(sliderTimer);
+    sliderTimer = null;
+    setupSlider();
+  }
+
+  function start() {
+    setupChips();
+    setupHomeSearch();
+    setupActions();
+    renderAll();
+    window.addEventListener("nissomarket:products", function () {
+      renderCategoryGrid();
+      renderRails();
+      renderChips();
+      retriggerSlider();
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", start, { once: true });
+  } else {
+    start();
+  }
+})();

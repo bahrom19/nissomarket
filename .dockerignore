@@ -1,0 +1,14 @@
+.git
+.gitignore
+backups
+storage
+tests
+staging-data
+reports
+*.md
+!README.md
+Dockerfile.migrate
+railway.toml
+.env*
+*.log
+node_modules

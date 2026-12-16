@@ -1,0 +1,570 @@
+/* ============================================================
+   Nissomarket — install landing / QR acquisition
+   ============================================================ */
+
+.install-page {
+  background: var(--bg);
+  color: var(--ink);
+}
+
+.install-page [hidden] { display: none !important; }
+
+.install-header {
+  position: relative;
+  z-index: 5;
+  border-bottom: 1px solid var(--line);
+  background: rgba(243, 235, 221, 0.94);
+  backdrop-filter: blur(14px);
+}
+
+.install-header-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 76px;
+}
+
+.install-nav {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  margin-left: auto;
+}
+
+.install-nav a {
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 800;
+  text-decoration: none;
+}
+
+.install-nav a:hover { color: var(--green); }
+
+.install-header-cta {
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 10px;
+}
+
+.install-main { overflow: clip; }
+
+.install-hero {
+  position: relative;
+  overflow: hidden;
+  background: #1e5a38;
+  color: var(--surface);
+  border-radius: 0 0 34px 34px;
+}
+
+.install-hero::before {
+  content: "";
+  position: absolute;
+  width: 460px;
+  height: 460px;
+  right: -170px;
+  top: -230px;
+  border: 1px solid rgba(243, 235, 221, 0.18);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.install-hero-inner {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(320px, 0.95fr);
+  align-items: center;
+  gap: 50px;
+  min-height: 590px;
+  padding-top: 52px;
+  padding-bottom: 52px;
+}
+
+.install-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 16px;
+  color: inherit;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  opacity: 0.82;
+}
+
+.install-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #dfb85d;
+}
+
+.install-hero h1 {
+  max-width: 720px;
+  margin: 0;
+  font-family: var(--font-body);
+  font-size: clamp(34px, 4.3vw, 60px);
+  font-weight: 700;
+  letter-spacing: -0.045em;
+  line-height: 1.03;
+}
+
+.install-serif {
+  font-family: var(--font-serif);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+
+.install-subtitle {
+  max-width: 500px;
+  margin: 18px 0 0;
+  color: rgba(252, 247, 238, 0.74);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 28px;
+}
+
+.install-actions .btn { min-height: 48px; padding: 0 20px; font-size: 11px; }
+
+.install-status {
+  min-height: 18px;
+  margin: 16px 0 0;
+  color: rgba(252, 247, 238, 0.72);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.install-privacy {
+  max-width: 420px;
+  margin: 12px 0 0;
+  color: rgba(252, 247, 238, 0.47);
+  font-size: 9.5px;
+  line-height: 1.55;
+}
+
+/* Phone visual */
+.install-phone-wrap {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  min-height: 480px;
+}
+
+.install-orbit {
+  position: absolute;
+  border: 1px solid rgba(243, 235, 221, 0.17);
+  border-radius: 50%;
+  pointer-events: none;
+}
+.install-orbit-one { width: 460px; height: 460px; top: 10px; }
+.install-orbit-two { width: 350px; height: 350px; top: 65px; opacity: 0.65; }
+
+.install-phone {
+  position: relative;
+  z-index: 1;
+  width: 236px;
+  height: 468px;
+  margin-top: 10px;
+  padding: 12px;
+  border: 1px solid rgba(252, 247, 238, 0.3);
+  border-radius: 38px;
+  background: #fcf7ee;
+  color: var(--ink);
+  box-shadow: 0 34px 80px rgba(4, 20, 10, 0.35);
+  transform: rotate(3deg);
+}
+
+.install-phone-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1px 5px 7px;
+  color: #49433a;
+  font-size: 7px;
+  font-weight: 800;
+}
+
+.install-phone-notch {
+  width: 57px;
+  height: 13px;
+  border-radius: 100px;
+  background: #1b1a16;
+}
+
+.install-phone-screen {
+  display: flex;
+  flex-direction: column;
+  height: calc(100% - 38px);
+  padding: 18px 14px 16px;
+  border-radius: 27px;
+  background: #f3ebdd;
+}
+
+.install-phone-brand {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.install-phone-kicker {
+  margin: 13px 0 0;
+  color: #817665;
+  font-size: 7px;
+  font-weight: 700;
+}
+
+.install-phone-card {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 14px;
+  padding: 14px 11px;
+  border-radius: 16px;
+  background: #fcf7ee;
+  box-shadow: 0 8px 20px rgba(34, 28, 20, 0.06);
+}
+
+.install-phone-icon {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  flex: 0 0 auto;
+  place-items: center;
+  border-radius: 10px;
+  background: #dae5d6;
+  color: #24512f;
+}
+.install-phone-icon .icon { width: 15px; height: 15px; }
+
+.install-phone-card strong { display: block; font-size: 8px; }
+.install-phone-card small { display: block; margin-top: 3px; color: #817665; font-size: 7px; }
+
+.install-phone-cta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: auto;
+  padding: 12px 12px;
+  border-radius: 13px;
+  background: #1e5a38;
+  color: #fcf7ee;
+  font-size: 8px;
+  font-weight: 800;
+}
+.install-phone-cta .icon { width: 13px; height: 13px; }
+
+.install-phone-home {
+  width: 74px;
+  height: 3px;
+  margin: 9px auto 0;
+  border-radius: 100px;
+  background: #cfc6b7;
+}
+
+.install-floating {
+  position: absolute;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 12px;
+  border: 1px solid rgba(252, 247, 238, 0.23);
+  border-radius: 100px;
+  background: rgba(252, 247, 238, 0.95);
+  color: #1e5a38;
+  font-size: 8px;
+  font-weight: 800;
+  box-shadow: 0 12px 26px rgba(4, 20, 10, 0.18);
+}
+.install-floating .icon { width: 13px; height: 13px; }
+.install-floating-one { left: -4px; top: 120px; transform: rotate(-4deg); }
+.install-floating-two { right: -8px; top: 300px; transform: rotate(4deg); }
+
+/* Benefits */
+.install-benefits { padding: 30px 0 0; }
+
+.install-benefit-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.install-benefit {
+  padding: 22px 20px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: rgba(252, 247, 238, 0.5);
+}
+
+.install-benefit-icon {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border-radius: 12px;
+  background: var(--green-soft);
+  color: var(--green);
+}
+.install-benefit-icon .icon { width: 17px; height: 17px; }
+.install-benefit h2 { margin: 14px 0 6px; font-size: 13px; letter-spacing: -0.02em; }
+.install-benefit p { margin: 0; color: var(--muted); font-size: 10.5px; line-height: 1.55; }
+
+/* Install state */
+.install-state-section { padding: 44px 0 18px; }
+
+.install-state-card {
+  padding: 28px;
+  border: 1px solid var(--line);
+  border-radius: 28px;
+  background: var(--surface);
+  box-shadow: 0 20px 54px rgba(36, 30, 22, 0.07);
+}
+
+.install-state-head { max-width: 620px; }
+.install-state-head .install-eyebrow { color: var(--green); opacity: 1; }
+.install-state-title { margin: 0; font-size: clamp(23px, 2.7vw, 34px); letter-spacing: -0.04em; line-height: 1.08; }
+.install-state-copy { margin: 10px 0 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+
+.install-state-block { margin-top: 24px; }
+.install-state-block > div[data-ios-safari] > h3,
+.install-state-block > div[data-ios-other] > h3,
+.install-state-block > div[data-android-prompt] > h3,
+.install-state-block > div[data-android-manual] > h3,
+.install-state-block > [data-install-unknown] > h3 { margin: 0; font-size: 18px; letter-spacing: -0.035em; }
+
+.install-state-intro { max-width: 620px; margin: 8px 0 20px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+
+.install-platform-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 14px;
+  padding: 7px 10px;
+  border-radius: 100px;
+  background: #edf3e9;
+  color: #24512f;
+  font-size: 9px;
+  font-weight: 800;
+}
+.install-platform-label .icon { width: 14px; height: 14px; }
+
+.install-steps {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 18px;
+}
+
+.install-step {
+  position: relative;
+  min-height: 220px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #f8f1e5;
+}
+
+.install-step-visual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 105px;
+  margin-bottom: 14px;
+  overflow: hidden;
+  border-radius: 13px;
+  background: #eee3d1;
+}
+
+.install-step-share {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border-radius: 13px;
+  background: #1e5a38;
+  color: #fff;
+}
+.install-step-share .icon { width: 21px; height: 21px; }
+.install-step-phone-bar {
+  position: absolute;
+  width: 92px;
+  height: 2px;
+  margin-top: 78px;
+  border-radius: 100px;
+  background: #c2b7a5;
+}
+
+.install-step-menu {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: #fcf7ee;
+  color: #1e5a38;
+  font-size: 8px;
+  font-weight: 800;
+  box-shadow: 0 6px 14px rgba(34, 28, 20, 0.08);
+}
+.install-step-menu .icon { width: 17px; height: 17px; }
+.install-step-menu small { max-width: 95px; line-height: 1.25; }
+
+.install-step-add {
+  padding: 10px 15px;
+  border-radius: 100px;
+  background: #1e5a38;
+  color: #fff;
+  font-size: 9px;
+  font-weight: 800;
+}
+
+.install-step-num { color: #9b8f7e; font-size: 8px; font-weight: 800; letter-spacing: 0.12em; }
+.install-step h4 { margin: 5px 0 5px; font-size: 12px; line-height: 1.3; }
+.install-step p { margin: 0; color: var(--muted); font-size: 9.5px; line-height: 1.55; }
+
+.install-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 17px 0 0;
+  color: #24512f;
+  font-size: 10px;
+  font-weight: 700;
+}
+.install-note .icon { width: 14px; height: 14px; }
+
+.install-browser-tip {
+  display: flex;
+  gap: 10px;
+  max-width: 620px;
+  margin: 16px 0;
+  padding: 12px;
+  border: 1px solid #ded2bf;
+  border-radius: 14px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.55;
+}
+.install-tip-icon { flex: 0 0 auto; color: var(--green); }
+.install-tip-icon .icon { width: 19px; height: 19px; }
+
+.install-steps-compact .install-step { min-height: 205px; }
+
+.install-installed-mark {
+  display: grid;
+  width: 46px;
+  height: 46px;
+  margin-bottom: 12px;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--green);
+  color: var(--surface);
+}
+.install-installed-mark .icon { width: 21px; height: 21px; }
+.install-state-block h3 { margin: 0 0 6px; font-size: 18px; letter-spacing: -0.03em; }
+.install-state-block p { max-width: 600px; margin: 0 0 16px; color: var(--muted); font-size: 11.5px; line-height: 1.6; }
+
+/* Catalog CTA */
+.install-catalog-cta { padding: 38px 0 54px; }
+.install-catalog-cta-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px 26px;
+  border-radius: 22px;
+  background: #e7ddcb;
+}
+.install-catalog-cta .install-eyebrow { margin-bottom: 7px; color: #24512f; opacity: 1; }
+.install-catalog-cta h2 { margin: 0; font-size: 19px; letter-spacing: -0.035em; }
+.install-catalog-cta p:not(.install-eyebrow) { margin: 6px 0 0; color: #645a4d; font-size: 10.5px; }
+
+.install-footer { border-top: 1px solid var(--line); padding: 22px 0; }
+.install-footer-inner { display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.install-footer p { margin: 0; color: var(--muted); font-size: 9.5px; }
+.install-footer-links { display: flex; flex-wrap: wrap; gap: 16px; }
+.install-footer-links a { color: var(--ink-soft); font-size: 9.5px; font-weight: 700; text-decoration: none; }
+.install-footer-links a:hover { color: var(--green); }
+
+/* Responsive */
+@media (max-width: 880px) {
+  .install-hero-inner { grid-template-columns: 1fr; gap: 16px; min-height: 0; padding-top: 38px; padding-bottom: 34px; }
+  .install-phone-wrap { min-height: 430px; margin-top: 4px; }
+  .install-phone { transform: rotate(2deg) scale(0.92); transform-origin: top center; }
+  .install-benefit-grid { gap: 8px; }
+  .install-benefit { padding: 18px 15px; }
+  .install-steps { gap: 8px; }
+}
+
+@media (max-width: 680px) {
+  .install-header-inner { min-height: 64px; gap: 10px; }
+  .install-nav { display: none; }
+  .install-header-cta { min-height: 38px; padding: 0 12px; font-size: 9px; }
+  .install-hero { border-radius: 0 0 22px 22px; }
+  .install-hero h1 { font-size: clamp(32px, 10vw, 44px); }
+  .install-subtitle { font-size: 12.5px; }
+  .install-actions .btn { min-height: 46px; font-size: 10px; }
+  .install-phone-wrap { min-height: 380px; }
+  .install-phone { transform: rotate(2deg) scale(0.8); }
+  .install-orbit-one { width: 350px; height: 350px; }
+  .install-orbit-two { width: 270px; height: 270px; top: 40px; }
+  .install-floating { font-size: 7px; }
+  .install-floating-one { left: 4px; top: 95px; }
+  .install-floating-two { right: 0; top: 250px; }
+  .install-benefits { padding-top: 18px; }
+  .install-benefit-grid { grid-template-columns: 1fr; gap: 7px; }
+  .install-benefit { display: grid; grid-template-columns: 40px 1fr; column-gap: 11px; padding: 13px 14px; }
+  .install-benefit-icon { grid-row: span 2; width: 34px; height: 34px; }
+  .install-benefit h2 { margin: 0 0 3px; font-size: 12px; }
+  .install-benefit p { font-size: 10px; }
+  .install-state-section { padding: 26px 0 10px; }
+  .install-state-card { padding: 18px; border-radius: 21px; }
+  .install-state-title { font-size: 24px; }
+  .install-state-copy { font-size: 10.5px; }
+  .install-steps, .install-steps-compact { grid-template-columns: 1fr; }
+  .install-step { display: grid; grid-template-columns: 84px 1fr; grid-template-rows: auto auto auto; column-gap: 12px; min-height: 0; padding: 10px; }
+  .install-step-visual { grid-row: span 3; height: 94px; margin: 0; }
+  .install-step-num { grid-column: 2; }
+  .install-step h4 { grid-column: 2; margin: 2px 0 3px; font-size: 11.5px; }
+  .install-step p { grid-column: 2; font-size: 9.5px; }
+  .install-step-share { width: 35px; height: 35px; }
+  .install-step-phone-bar { width: 65px; margin-top: 66px; }
+  .install-step-menu { padding: 7px 8px; font-size: 7px; }
+  .install-step-menu .icon { width: 14px; height: 14px; }
+  .install-step-menu small { max-width: 64px; }
+  .install-step-add { padding: 8px 10px; font-size: 8px; }
+  .install-state-intro { font-size: 10.5px; }
+  .install-catalog-cta { padding: 28px 0 38px; }
+  .install-catalog-cta-inner { align-items: flex-start; flex-direction: column; padding: 19px; }
+  .install-catalog-cta h2 { font-size: 17px; }
+  .install-footer-inner { align-items: flex-start; flex-direction: column; gap: 12px; }
+  .install-footer-links { gap: 12px; }
+}
+
+@media (max-width: 380px) {
+  .install-hero h1 { font-size: 30px; }
+  .install-actions { flex-direction: column; align-items: stretch; }
+  .install-actions .btn, .install-actions .install-android-button { width: 100%; justify-content: center; }
+  .install-phone-wrap { min-height: 330px; }
+  .install-phone { transform: rotate(2deg) scale(0.68); }
+  .install-orbit-one { width: 300px; height: 300px; margin-top: 18px; }
+  .install-orbit-two { width: 230px; height: 230px; margin-top: 52px; }
+  .install-floating-one { top: 75px; }
+  .install-floating-two { top: 215px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .install-page { scroll-behavior: auto; }
+}

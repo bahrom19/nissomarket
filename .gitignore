@@ -1,0 +1,49 @@
+# Nissomarket — safe ignore rules for source recovery
+node_modules/
+.env
+.env.*
+!.env.staging.example
+
+# Local credentials, secrets and private keys
+secrets/
+credentials/
+*.pem
+*.key
+*.crt
+*.p12
+id_rsa*
+id_ed25519*
+
+# Local backups, data and dynamic storage/uploads
+/backups/
+/staging-data/
+/storage/
+/uploads/
+
+# Database dumps and local databases
+*.dump
+*.sql
+!migrations/*.sql
+*.sqlite
+*.sqlite3
+*.db
+
+# Logs and test artifacts
+logs/
+*.log
+playwright-report/
+test-results/
+
+# Temporary and OS artifacts
+*.tmp
+*.swp
+*.swo
+*.bak
+.DS_Store
+
+# Phase 22B temporary artifact, not source
+/scripts/backup-crypto.js.phase187-tmp
+
+# Note: assets/uploads/** is part of the 131-file Staging runtime source and is
+# intentionally NOT ignored. Dynamic /app/storage/uploads and top-level uploads
+# are excluded by /storage/ and /uploads/ above.

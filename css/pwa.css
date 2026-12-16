@@ -1,0 +1,497 @@
+/* ============================================================
+   Nissomarket — PWA Phase 0
+   App shell, search-first header, safe areas, bottom navigation.
+   No Service Worker / offline behavior in this phase.
+   ============================================================ */
+
+:root {
+  --app-nav-height: 64px;
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-top: env(safe-area-inset-top, 0px);
+}
+
+body {
+  padding-bottom: calc(var(--app-nav-height) + var(--safe-bottom));
+}
+
+/* iPhone status bar / standalone safe area */
+@supports (padding: env(safe-area-inset-top)) {
+  .topbar {
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+/* ---------- Search-first header ---------- */
+.header-search {
+  position: relative;
+  flex: 1 1 280px;
+  max-width: 380px;
+  min-width: 0;
+}
+
+.header-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 10px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 100px;
+  background: rgba(252, 247, 238, 0.72);
+  transition: border-color 0.2s, background 0.2s, box-shadow 0.2s;
+}
+
+.header-search-form:focus-within {
+  border-color: rgba(27, 26, 22, 0.36);
+  background: var(--surface);
+  box-shadow: 0 6px 22px rgba(36, 30, 22, 0.08);
+}
+
+.header-search-form .icon {
+  width: 17px;
+  height: 17px;
+  color: var(--muted);
+}
+
+.header-search-form input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+
+.header-search-form input::placeholder {
+  color: var(--muted);
+}
+
+.header-search-form input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.header-search-clear {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.header-search-clear .icon {
+  width: 11px;
+  height: 11px;
+}
+
+.header-search-toggle {
+  display: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--ink);
+  background: transparent;
+}
+
+.header-search-toggle:hover,
+.header-search-link:hover {
+  background: var(--surface);
+}
+
+.header-search-link {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--ink);
+  background: transparent;
+}
+
+.header-search-link .icon,
+.header-search-toggle .icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* ---------- Bottom navigation ---------- */
+.app-nav {
+  display: none;
+}
+
+.catalog-toolbar,
+[data-products-grid] {
+  scroll-margin-top: calc(env(safe-area-inset-top) + 92px);
+}
+
+@media (max-width: 860px) {
+  .header-inner {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+
+  .header-search {
+    display: none;
+    flex: 1 0 100%;
+    order: 5;
+    max-width: none;
+    padding: 0 0 10px;
+  }
+
+  .header-search.is-open {
+    display: block;
+  }
+
+  .header-search-form {
+    min-height: 50px;
+    background: var(--surface);
+  }
+
+  .header-search-form input {
+    height: 48px;
+    font-size: 16px;
+  }
+
+  .header-search-toggle {
+    display: grid;
+  }
+
+  .header-search-link {
+    display: grid;
+  }
+
+  .app-nav {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    height: calc(var(--app-nav-height) + var(--safe-bottom));
+    padding: 5px 6px calc(5px + var(--safe-bottom));
+    border-top: 1px solid var(--line);
+    background: rgba(252, 247, 238, 0.97);
+    box-shadow: 0 -10px 30px rgba(36, 30, 22, 0.06);
+    backdrop-filter: blur(18px) saturate(1.15);
+    -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  }
+
+  .app-nav__item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-width: 0;
+    min-height: 48px;
+    padding: 4px 2px;
+    border-radius: 14px;
+    color: var(--muted);
+    font-size: 9px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    text-align: center;
+    transition: color 0.2s, background 0.2s;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  .app-nav__item .icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .app-nav__item.is-active {
+    color: var(--green);
+    background: rgba(36, 81, 47, 0.08);
+  }
+
+  .app-nav__item:focus-visible {
+    outline-offset: 0;
+  }
+
+  .app-nav__badge {
+    position: absolute;
+    top: 5px;
+    left: 50%;
+    display: grid;
+    place-items: center;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 100px;
+    background: var(--accent);
+    color: #fff;
+    font-size: 8px;
+    font-weight: 800;
+    transform: translateX(12px);
+  }
+
+  .app-nav__item--cart {
+    position: relative;
+  }
+
+  .app-nav__item--search {
+    position: relative;
+  }
+
+  .app-nav__item--search .icon {
+    width: 21px;
+    height: 21px;
+  }
+
+  /* Keep full-screen cart/checkout above the fixed nav. */
+  .cart-foot {
+    padding-bottom: calc(18px + var(--safe-bottom));
+  }
+
+  .checkout-form-col {
+    padding-bottom: calc(22px + var(--safe-bottom));
+  }
+
+  .mobile-menu-foot {
+    padding-bottom: calc(16px + var(--safe-bottom));
+  }
+}
+
+/* Compact header at tablet widths: keep search, move secondary nav to menu. */
+@media (min-width: 861px) and (max-width: 1080px) {
+  .main-nav {
+    display: none;
+  }
+
+  .menu-button {
+    display: grid;
+  }
+
+  .header-search {
+    flex-basis: 320px;
+    max-width: 420px;
+  }
+}
+
+
+@media (max-width: 360px) {
+  .logo-text {
+    display: none;
+  }
+
+  .header-search-toggle,
+  .header-search-link,
+  .menu-button {
+    width: 38px;
+    height: 38px;
+  }
+
+  .app-nav__item {
+    font-size: 8.5px;
+  }
+}
+
+@media (min-width: 861px) {
+  body {
+    padding-bottom: 0;
+  }
+}
+
+@keyframes appSearchIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .header-search.is-open {
+    animation: none;
+  }
+}
+
+/* ---------- Installation prompt ---------- */
+
+.pwa-install {
+  position: fixed;
+  right: 20px;
+  bottom: 24px;
+  z-index: 60;
+  width: min(360px, calc(100vw - 24px));
+  padding: 14px;
+  border: 1px solid var(--line, #d4c7b5);
+  border-radius: 18px;
+  background: var(--surface, #fcf7ee);
+  color: var(--ink, #1b1a16);
+  box-shadow: 0 18px 50px rgba(36, 30, 22, 0.18);
+}
+
+.pwa-install[hidden] {
+  display: none;
+}
+
+.pwa-install__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pwa-install__title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.35;
+}
+
+.pwa-install__copy {
+  margin: 4px 0 12px;
+  color: var(--muted, #6d665c);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.pwa-install__action {
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 100px;
+  background: var(--green, #24512f);
+  color: #fff;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pwa-install__close {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2, #e7dccb);
+  color: var(--ink, #1b1a16);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.pwa-install__instructions {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line, #d4c7b5);
+  color: var(--muted, #6d665c);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.pwa-install__instructions[hidden] {
+  display: none;
+}
+
+.pwa-install__instructions p {
+  margin: 0 0 6px;
+}
+
+@media (max-width: 860px) {
+  .pwa-install {
+    right: 12px;
+    bottom: calc(var(--app-nav-height) + var(--safe-bottom) + 10px);
+    left: 12px;
+    width: auto;
+    max-width: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pwa-install {
+    transition: none;
+  }
+}
+
+/* ---------- Update notice ---------- */
+.pwa-update {
+  position: fixed;
+  top: calc(env(safe-area-inset-top, 0px) + 10px);
+  right: 12px;
+  left: 12px;
+  z-index: 70;
+  width: min(420px, calc(100vw - 24px));
+  margin: 0 auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line, #d4c7b5);
+  border-radius: 16px;
+  background: var(--surface, #fcf7ee);
+  color: var(--ink, #1b1a16);
+  box-shadow: 0 14px 40px rgba(36, 30, 22, 0.16);
+}
+
+.pwa-update[hidden] {
+  display: none;
+}
+
+.pwa-update__row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pwa-update__title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+
+.pwa-update__copy {
+  margin: 3px 0 8px;
+  color: var(--muted, #6d665c);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.pwa-update__action {
+  min-height: 34px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 100px;
+  background: var(--green, #24512f);
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.pwa-update__close {
+  flex: 0 0 auto;
+  border: 0;
+  background: transparent;
+  color: var(--muted, #6d665c);
+  font: inherit;
+  font-size: 11px;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.pwa-update__status {
+  margin: 8px 0 0;
+  color: #9a3b2f;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.pwa-update__status[hidden] {
+  display: none;
+}
