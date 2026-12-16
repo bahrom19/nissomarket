@@ -1,0 +1,143 @@
+"use strict";
+
+const { before, after, test } = require("node:test");
+const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
+
+const { startApp } = require("../support/app-server");
+const { openAdminClient } = require("../support/test-db");
+const { TestHttpClient } = require("../support/http");
+const fx = require("../support/fixtures");
+
+let app;
+let admin;
+let owner;
+let manager;
+let support;
+let category;
+let product;
+
+async function loginAs(user) {
+  const client = new TestHttpClient(app.base);
+  const result = await client.login(user.email, user.password);
+  assert.equal(result.status, 200);
+  return client;
+}
+
+async function deleteApiProduct(id, internalId) {
+  await admin.query("DELETE FROM public.product_images WHERE product_id=$1", [internalId]);
+  await admin.query("DELETE FROM public.product_variants WHERE product_id=$1", [internalId]);
+  await admin.query("DELETE FROM public.product_translations WHERE product_id=$1", [internalId]);
+  await admin.query("DELETE FROM public.products WHERE id=$1", [internalId]);
+}
+
+before(async () => {
+  admin = await openAdminClient();
+  await fx.resetTestFixtures(admin);
+  app = await startApp();
+  owner = await fx.createUser(admin, { superAdmin: true, label: "api-owner" });
+  manager = await fx.createUser(admin, { role: "manager", label: "api-manager" });
+  support = await fx.createUser(admin, { role: "support", label: "api-support" });
+  category = await fx.createCategory(admin, "api");
+  product = await fx.createProduct(admin, { categoryId: category.id, name: "Synthetic public catalog product" });
+});
+
+after(async () => {
+  try {
+    if (app) await app.stop();
+    if (admin) await fx.resetTestFixtures(admin);
+  } finally {
+    if (admin) await admin.end().catch(() => {});
+  }
+});
+
+test("public catalog is returned without authentication", async () => {
+  const client = new TestHttpClient(app.base);
+  const result = await client.request("/api/products");
+  assert.equal(result.status, 200);
+  assert.ok(Array.isArray(result.body.products));
+  assert.ok(result.body.products.some((p) => p.id === product.legacyId));
+});
+
+test("admin product listing is unauthorized without a session", async () => {
+  const client = new TestHttpClient(app.base);
+  const result = await client.request("/api/admin/products");
+  assert.equal(result.status, 401);
+});
+
+test("admin product listing enforces read permission", async () => {
+  const ownerClient = await loginAs(owner);
+  const managerClient = await loginAs(manager);
+  const supportClient = await loginAs(support);
+  assert.equal((await ownerClient.request("/api/admin/products")).status, 200);
+  assert.equal((await managerClient.request("/api/admin/products")).status, 200);
+  assert.equal((await supportClient.request("/api/admin/products")).status, 403);
+});
+
+test("manager can create a product with image, while support cannot", async () => {
+  const managerClient = await loginAs(manager);
+  const supportClient = await loginAs(support);
+  const id = fx.uid("test-api-create");
+  const body = {
+    id,
+    name: "Synthetic API created product",
+    category: category.code,
+    price: 432,
+    oldPrice: 500,
+    image: "assets/img/tomatoes.jpg",
+    description: "Synthetic product created via API"
+  };
+  const forbidden = await supportClient.request("/api/admin/products", {
+    method: "POST",
+    headers: { ...supportClient.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body
+  });
+  assert.equal(forbidden.status, 403);
+  const created = await managerClient.request("/api/admin/products", {
+    method: "POST",
+    headers: { ...managerClient.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  assert.equal(created.body.product.id, id);
+  await deleteApiProduct(id, created.body.product.internalId);
+});
+
+test("product input validation rejects malformed values and traversal", async () => {
+  const client = await loginAs(manager);
+  const base = { id: fx.uid("test-api-invalid"), name: "Synthetic invalid product", category: category.code, price: 100, image: "assets/img/tomatoes.jpg" };
+  const cases = [
+    { name: "missing name", body: { ...base, name: "" }, expected: 400 },
+    { name: "negative price", body: { ...base, price: -1 }, expected: 400 },
+    { name: "missing category", body: { ...base, category: "not-a-category" }, expected: 400 },
+    { name: "path traversal", body: { ...base, image: "../../server.js" }, expected: 400 },
+    { name: "remote image URL", body: { ...base, image: "https://example.invalid/image.jpg" }, expected: 400 }
+  ];
+  for (const entry of cases) {
+    const result = await client.request("/api/admin/products", {
+      method: "POST",
+      headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+      body: entry.body
+    });
+    assert.equal(result.status, entry.expected, `${entry.name}: ${JSON.stringify(result.body)}`);
+  }
+});
+
+test("unknown or injection-like product identifiers are not found", async () => {
+  const client = await loginAs(manager);
+  const result = await client.request("/api/admin/products/'%20OR%201=1--", {
+    method: "DELETE",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" }
+  });
+  assert.equal(result.status, 404);
+});
+
+test("invalid JSON is rejected without a server error", async () => {
+  const client = await loginAs(manager);
+  const result = await client.request("/api/admin/products", {
+    method: "POST",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin", "Content-Type": "application/json" },
+    body: "{"
+  });
+  assert.equal(result.status, 400);
+});
