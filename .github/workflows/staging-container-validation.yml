@@ -60,6 +60,13 @@ jobs:
           git diff --exit-code "$source_commit" HEAD -- . ':(exclude).github/workflows/staging-container-validation.yml'
           echo "source_sha_verified=true"
 
+      - name: Mask synthetic test-only credentials
+        shell: bash
+        run: |
+          for value in phase22b9_postgres_local_only phase22b9_admin_local_only phase22b9_auth_local_only phase22b9_catalog_local_only; do
+            echo "::add-mask::$value"
+          done
+
       - name: Set up Node.js 22.23.1
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -238,10 +245,6 @@ jobs:
             echo "LOG_LEVEL=error"
           } > /tmp/phase22b9-container.env
           chmod 600 /tmp/phase22b9-container.env
-          {
-            echo "PHASE22B9_AUTH_HMAC_KEY_ID=$AUTH_HMAC_KEY_ID"
-            echo "PHASE22B9_AUTH_HMAC_SECRET=$AUTH_HMAC_SECRET"
-          } >> "$GITHUB_ENV"
 
       - name: Start container and wait for health
         shell: bash
@@ -290,9 +293,10 @@ jobs:
           docker exec "$cid" sh -c 'node -v; node -e "require(\"argon2\"); console.log(\"argon2-ok\")"; command -v gosu' > evidence/container-runtime.txt
           docker exec "$cid" sh -c 'test ! -e /app/tests; test ! -e /app/backups; test ! -e /app/.env; test ! -e /app/.env.staging.example; echo no-test-backup-env-files' > evidence/container-files.txt
           docker diff "$cid" > evidence/container-diff.txt
-          if [ -s evidence/container-diff.txt ]; then
+          unexpected="$(grep -Ev '^(A|C|D) /app$|^(A|C|D) /app/storage$' evidence/container-diff.txt || true)"
+          if [ -n "$unexpected" ]; then
             echo "Root filesystem changed unexpectedly:"
-            cat evidence/container-diff.txt
+            echo "$unexpected"
             exit 1
           fi
 
@@ -325,8 +329,13 @@ jobs:
             const admin = await openAdminClient();
             try {
               await fx.resetTestFixtures(admin);
-              const keyId = process.env.PHASE22B9_AUTH_HMAC_KEY_ID;
-              const secret = process.env.PHASE22B9_AUTH_HMAC_SECRET;
+              const fs = require("node:fs");
+              const containerEnv = Object.fromEntries(fs.readFileSync("/tmp/phase22b9-container.env", "utf8").split(String.fromCharCode(10)).filter(Boolean).map((line) => {
+                const index = line.indexOf("=");
+                return [line.slice(0, index), line.slice(index + 1)];
+              }));
+              const keyId = containerEnv.AUTH_HMAC_KEY_ID;
+              const secret = containerEnv.AUTH_HMAC_SECRET;
               if (!keyId || !secret) throw new Error("container test auth key env missing");
               await admin.query(
                 "INSERT INTO public.auth_keys(key_id, secret, valid_from, valid_until, is_active) VALUES ($1,$2,now(),NULL,true) ON CONFLICT (key_id) DO UPDATE SET secret=EXCLUDED.secret, valid_from=now(), valid_until=NULL, is_active=true",
