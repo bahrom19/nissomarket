@@ -1,0 +1,419 @@
+# Isolated GitHub-hosted Linux container build/validation.
+# Database credentials below are synthetic, ephemeral test-only values; they are not
+# repository secrets and are never used against Staging or Production.
+name: Staging container validation
+
+on:
+  push:
+    branches:
+      - release/staging-p0-22b7
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-container-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    if: github.ref_name == 'release/staging-p0-22b7'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: phase22b9_postgres_local_only
+          POSTGRES_DB: nissomarket_test_22b9
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d nissomarket_test_22b9"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      EXPECTED_SOURCE_SHA: e916ab5d48564d7bc62375a62ece61ce6b7be309
+
+    steps:
+      - name: Checkout release commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify exact source and workflow-only delta
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflow_commit="$(git rev-parse HEAD)"
+          source_commit="$(git rev-parse HEAD^)"
+          echo "workflow_commit=$workflow_commit"
+          echo "source_commit=$source_commit"
+          test "$source_commit" = "$EXPECTED_SOURCE_SHA"
+          changed="$(git diff --name-only HEAD^ HEAD)"
+          test "$changed" = ".github/workflows/staging-container-validation.yml"
+          echo "source_sha_verified=true"
+
+      - name: Set up Node.js 22.23.1
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+          cache: npm
+
+      - name: Install PostgreSQL client and jq
+        shell: bash
+        run: |
+          missing=()
+          command -v psql >/dev/null 2>&1 || missing+=(postgresql-client)
+          command -v jq >/dev/null 2>&1 || missing+=(jq)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
+
+      - name: Prepare isolated PostgreSQL test database
+        shell: bash
+        env:
+          PGHOST: 127.0.0.1
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGDATABASE: nissomarket_test_22b9
+          PGPASSWORD: phase22b9_postgres_local_only
+        run: |
+          set -euo pipefail
+          bash scripts/bootstrap.sh
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nissomarket_catalog') THEN
+              CREATE ROLE nissomarket_catalog NOLOGIN;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nissomarket_catalog_login') THEN
+              CREATE ROLE nissomarket_catalog_login LOGIN PASSWORD 'phase22b9_catalog_local_only';
+            END IF;
+          END
+          $$;
+          ALTER ROLE nissomarket_catalog_login PASSWORD 'phase22b9_catalog_local_only';
+          GRANT nissomarket_catalog TO nissomarket_catalog_login WITH INHERIT FALSE, SET TRUE;
+          SQL
+          bash scripts/migrate.sh
+          CATALOG_DB_PASSWORD=phase22b9_catalog_local_only bash scripts/provision-catalog-role.sh
+          psql -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER ROLE nissomarket_auth_login PASSWORD 'phase22b9_auth_local_only';
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'nissomarket_test_admin') THEN
+              CREATE ROLE nissomarket_test_admin LOGIN PASSWORD 'phase22b9_admin_local_only';
+            END IF;
+          END
+          $$;
+          GRANT nissomarket_owner TO nissomarket_test_admin;
+          GRANT USAGE ON SCHEMA public TO nissomarket_test_admin;
+          CREATE TABLE IF NOT EXISTS public.test_environment_marker (
+            id integer PRIMARY KEY CHECK (id = 1),
+            kind text NOT NULL,
+            database_name text NOT NULL,
+            phase text NOT NULL,
+            created_at timestamptz NOT NULL DEFAULT now()
+          );
+          INSERT INTO public.test_environment_marker(id, kind, database_name, phase)
+          VALUES (1, 'nissomarket_test', 'nissomarket_test_22b9', '22B.9')
+          ON CONFLICT (id) DO UPDATE SET
+            kind = EXCLUDED.kind,
+            database_name = EXCLUDED.database_name,
+            phase = EXCLUDED.phase;
+          GRANT SELECT ON public.test_environment_marker TO nissomarket_test_admin;
+          SQL
+
+      - name: Configure isolated test environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >> "$GITHUB_ENV" <<'ENV'
+          TEST_ENV=local-test
+          TEST_DATABASE_NAME=nissomarket_test_22b9
+          TEST_DB_PORT=5432
+          TEST_DATABASE_URL=postgresql://nissomarket_test_admin:phase22b9_admin_local_only@127.0.0.1:5432/nissomarket_test_22b9
+          TEST_AUTH_DATABASE_URL=postgresql://nissomarket_auth_login:phase22b9_auth_local_only@127.0.0.1:5432/nissomarket_test_22b9
+          TEST_CATALOG_DATABASE_URL=postgresql://nissomarket_catalog_login:phase22b9_catalog_local_only@127.0.0.1:5432/nissomarket_test_22b9
+          ENV
+
+      - name: Install locked test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm --version
+          npm ci --no-audit --no-fund
+
+      - name: Resolve headless browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          chrome="$(command -v google-chrome || command -v google-chrome-stable || true)"
+          if [ -z "$chrome" ]; then
+            node node_modules/playwright-core/cli.js install chromium
+            chrome="$(node -e "const {chromium}=require('playwright-core'); process.stdout.write(chromium.executablePath());")"
+          fi
+          test -x "$chrome"
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
+          "$chrome" --version
+
+      - name: Initialize evidence directory
+        shell: bash
+        run: mkdir -p evidence
+
+      - name: Run host regression suite
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm test 2>&1 | tee evidence/npm-test.log
+          npm run test:orders 2>&1 | tee evidence/test-orders.log
+          npm run test:all 2>&1 | tee evidence/test-all.log
+
+      - name: Build Linux x86_64 image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build --no-cache --platform linux/amd64 --iidfile evidence/image.iid -t nissomarket:22b9-e916 . 2>&1 | tee evidence/docker-build.log
+          test "$(docker image inspect --format '{{.Architecture}}' nissomarket:22b9-e916)" = "amd64"
+          docker image inspect nissomarket:22b9-e916 | jq '{Id,Architecture,Os,Size,Created,Config:{User,ExposedPorts,Entrypoint,Cmd,Healthcheck,WorkingDir}}' > evidence/image-inspect.json
+          docker history --no-trunc nissomarket:22b9-e916 > evidence/image-history.txt
+
+      - name: Check image runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=nissomarket:22b9-e916
+          docker run --rm --entrypoint node "$image" --version | tee evidence/image-node-version.txt
+          docker run --rm --entrypoint npm "$image" --version | tee evidence/image-npm-version.txt
+          docker run --rm --entrypoint node "$image" -e "require('argon2'); console.log('argon2-ok')" | tee evidence/image-argon2.txt
+          docker run --rm --entrypoint sh "$image" -c 'command -v gosu' | tee evidence/image-gosu.txt
+          docker run --rm --entrypoint sh "$image" -c 'test ! -e /app/tests; test ! -e /app/backups; test ! -e /app/.env; test ! -e /app/.env.staging.example; echo image-no-test-backup-env-files' | tee evidence/image-files.txt
+
+      - name: Prepare isolated container environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_HMAC_KEY_ID=phase22b9-key
+          AUTH_HMAC_SECRET="$(openssl rand -hex 32)"
+          AUTH_RATE_LIMIT_HMAC_SECRET="$(openssl rand -hex 32)"
+          ORDER_TOKEN_SECRET="$(openssl rand -hex 32)"
+          PUBLIC_RATE_LIMIT_SECRET="$(openssl rand -hex 32)"
+          {
+            echo "NODE_ENV=production"
+            echo "HOST=0.0.0.0"
+            echo "PORT=3100"
+            echo "PUBLIC_ORIGIN=http://127.0.0.1:3100"
+            echo "COOKIE_SECURE=0"
+            echo "STORE_ID=00000000-0000-0000-0000-000000000001"
+            echo "AUTH_DB_HOST=127.0.0.1"
+            echo "AUTH_DB_PORT=5432"
+            echo "AUTH_DB_NAME=nissomarket_test_22b9"
+            echo "AUTH_DB_USER=nissomarket_auth_login"
+            echo "AUTH_DB_PASSWORD=phase22b9_auth_local_only"
+            echo "AUTH_DB_ROLE=nissomarket_auth"
+            echo "AUTH_DB_SSL_MODE=disable"
+            echo "CATALOG_DB_HOST=127.0.0.1"
+            echo "CATALOG_DB_PORT=5432"
+            echo "CATALOG_DB_NAME=nissomarket_test_22b9"
+            echo "CATALOG_DB_USER=nissomarket_catalog_login"
+            echo "CATALOG_DB_PASSWORD=phase22b9_catalog_local_only"
+            echo "CATALOG_DB_ROLE=nissomarket_catalog"
+            echo "CATALOG_DB_SSL_MODE=disable"
+            echo "AUTH_HMAC_KEY_ID=$AUTH_HMAC_KEY_ID"
+            echo "AUTH_HMAC_SECRET=$AUTH_HMAC_SECRET"
+            echo "AUTH_RATE_LIMIT_KEY_ID=phase22b9-rate"
+            echo "AUTH_RATE_LIMIT_HMAC_SECRET=$AUTH_RATE_LIMIT_HMAC_SECRET"
+            echo "ORDER_TOKEN_SECRET=$ORDER_TOKEN_SECRET"
+            echo "PUBLIC_RATE_LIMIT_SECRET=$PUBLIC_RATE_LIMIT_SECRET"
+            echo "STORAGE_DIR=/app/storage"
+            echo "DATA_DIR=/app/storage"
+            echo "LOG_LEVEL=error"
+          } > /tmp/phase22b9-container.env
+          chmod 600 /tmp/phase22b9-container.env
+          {
+            echo "PHASE22B9_AUTH_HMAC_KEY_ID=$AUTH_HMAC_KEY_ID"
+            echo "PHASE22B9_AUTH_HMAC_SECRET=$AUTH_HMAC_SECRET"
+          } >> "$GITHUB_ENV"
+
+      - name: Start container and wait for health
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/phase22b9-storage
+          mkdir -p /tmp/phase22b9-storage
+          docker rm -f nissomarket-22b9 >/dev/null 2>&1 || true
+          docker run -d --name nissomarket-22b9 --network host --read-only \
+            --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --env-file /tmp/phase22b9-container.env \
+            -v /tmp/phase22b9-storage:/app/storage \
+            nissomarket:22b9-e916 | tee evidence/container-id.txt
+          ok=0
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:3100/api/health/live > evidence/health-live.json 2>/dev/null \
+              && curl -fsS http://127.0.0.1:3100/api/health/ready > evidence/health-ready.json 2>/dev/null; then
+              ok=1
+              break
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' nissomarket-22b9 2>/dev/null || echo false)" != "true" ]; then
+              docker logs nissomarket-22b9 >&2 || true
+              exit 1
+            fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            docker logs nissomarket-22b9 >&2 || true
+            exit 1
+          fi
+          cat evidence/health-live.json
+          echo
+          cat evidence/health-ready.json
+
+      - name: Container security checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          cid="$(cat evidence/container-id.txt)"
+          docker top "$cid" > evidence/container-top.txt
+          docker exec "$cid" sh -c 'cat /proc/1/status | grep -E "^(Name|Uid|Gid):"' > evidence/container-process-user.txt
+          if docker exec "$cid" sh -c 'grep "^Uid:" /proc/1/status | grep -q "Uid:[[:space:]]*0[[:space:]]"'; then
+            echo "PID1 is running as root"
+            exit 1
+          fi
+          docker exec "$cid" sh -c 'node -v; node -e "require(\"argon2\"); console.log(\"argon2-ok\")"; command -v gosu' > evidence/container-runtime.txt
+          docker exec "$cid" sh -c 'test ! -e /app/tests; test ! -e /app/backups; test ! -e /app/.env; test ! -e /app/.env.staging.example; echo no-test-backup-env-files' > evidence/container-files.txt
+          docker diff "$cid" > evidence/container-diff.txt
+          if [ -s evidence/container-diff.txt ]; then
+            echo "Root filesystem changed unexpectedly:"
+            cat evidence/container-diff.txt
+            exit 1
+          fi
+
+      - name: Run container functional and P0 tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/phase22b9-container-functional.js <<'JS'
+          "use strict";
+          const assert = require("node:assert/strict");
+          const path = require("node:path");
+          const root = process.cwd();
+          const { openAdminClient } = require(path.join(root, "tests/support/test-db"));
+          const { TestHttpClient } = require(path.join(root, "tests/support/http"));
+          const fx = require(path.join(root, "tests/support/fixtures"));
+          const BASE = "http://127.0.0.1:3100";
+
+          function sensitive(info) {
+            return [info.order.customer.name, info.order.customer.phone, info.order.customer.address, info.order.customer.comment, info.order.number, String(info.order.totalMinor), info.accessToken, ...info.order.items.map((i) => i.name)];
+          }
+          function assertDenied(result, info) {
+            assert.equal(result.status, 404);
+            assert.ok(!result.body || !result.body.order);
+            for (const value of sensitive(info)) {
+              assert.equal(result.text.includes(String(value)), false, "unauthorized response leaked order data");
+            }
+          }
+
+          (async () => {
+            const admin = await openAdminClient();
+            try {
+              await fx.resetTestFixtures(admin);
+              const keyId = process.env.PHASE22B9_AUTH_HMAC_KEY_ID;
+              const secret = process.env.PHASE22B9_AUTH_HMAC_SECRET;
+              if (!keyId || !secret) throw new Error("container test auth key env missing");
+              await admin.query(
+                "INSERT INTO public.auth_keys(key_id, secret, valid_from, valid_until, is_active) VALUES ($1,$2,now(),NULL,true) ON CONFLICT (key_id) DO UPDATE SET secret=EXCLUDED.secret, valid_from=now(), valid_until=NULL, is_active=true",
+                [keyId, secret]
+              );
+              const owner = await fx.createUser(admin, { superAdmin: true, label: "container-owner" });
+              const category = await fx.createCategory(admin, "container");
+              const product = await fx.createProduct(admin, { categoryId: category.id, name: "Synthetic container test product" });
+              const customer = await fx.createCustomer(admin, { label: "container customer" });
+              const anonymous = new TestHttpClient(BASE);
+              const info = await fx.createOrderViaApi(anonymous, admin, { product, customer });
+              assert.equal(info.response.status, 201);
+              assert.ok(info.order && info.accessToken);
+
+              const path = `/api/orders/${info.order.id}`;
+              const correct = await anonymous.request(path, { headers: { "X-Order-Token": info.accessToken } });
+              assert.equal(correct.status, 200);
+              assert.equal(correct.body.order.id, info.order.id);
+              assert.equal(correct.body.order.customer.phone, customer.phone);
+              assert.equal(correct.body.order.items[0].name, product.name);
+
+              assertDenied(await anonymous.request(path), info);
+              assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": "" } }), info);
+              assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": "   " } }), info);
+              assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": "wrong-token" } }), info);
+              assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": require("node:crypto").randomBytes(24).toString("base64url") } }), info);
+              assertDenied(await anonymous.request(`${path}?x-order-token=${encodeURIComponent(info.accessToken)}`), info);
+
+              const replayBody = {
+                customer: { name: customer.name, phone: customer.phone, address: "Synthetic test address, Satpayev", method: "delivery", payment: "QR", comment: "synthetic test order" },
+                expectedTotalMinor: info.totalMinor
+              };
+              const replay = await anonymous.request("/api/orders", {
+                method: "POST",
+                headers: { "X-Cart-Token": info.cartToken, "Idempotency-Key": info.idempotencyKey },
+                body: replayBody
+              });
+              assert.equal(replay.status, 201);
+              assert.equal(replay.body.replayed, true);
+              assert.equal(replay.body.order.id, info.order.id);
+
+              const ownerClient = new TestHttpClient(BASE);
+              const login = await ownerClient.login(owner.email, owner.password);
+              assert.equal(login.status, 200);
+              const list = await ownerClient.request("/api/admin/orders");
+              assert.equal(list.status, 200);
+              assert.ok(list.body.orders.some((order) => order.id === info.order.id));
+              const detail = await ownerClient.request(`/api/admin/orders/${info.order.id}`);
+              assert.equal(detail.status, 200);
+              assert.equal(detail.body.order.id, info.order.id);
+
+              await admin.query("UPDATE public.orders SET public_token_expires_at=now() - interval '1 day' WHERE id=$1", [info.order.id]);
+              assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": info.accessToken } }), info);
+              await admin.query("UPDATE public.orders SET public_token_expires_at=now() + interval '1 day', public_token_revoked_at=now() WHERE id=$1", [info.order.id]);
+              assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": info.accessToken } }), info);
+
+              console.log("container functional tests: PASS");
+            } finally {
+              await fx.resetTestFixtures(admin).catch(() => {});
+              await admin.end().catch(() => {});
+            }
+          })().catch((error) => { console.error(error.stack || error); process.exit(1); });
+          JS
+          node /tmp/phase22b9-container-functional.js 2>&1 | tee evidence/container-functional.log
+
+      - name: Stop container and check graceful shutdown
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if docker inspect nissomarket-22b9 >/dev/null 2>&1; then
+            docker logs nissomarket-22b9 > evidence/container-app.log 2>&1 || true
+            docker stop -t 15 nissomarket-22b9 > evidence/container-stop.txt 2>&1 || true
+            docker inspect -f 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' nissomarket-22b9 | tee evidence/container-exit.txt
+            test "$(docker inspect -f '{{.State.ExitCode}}' nissomarket-22b9)" = "0"
+          fi
+
+      - name: Remove transient credential files
+        if: always()
+        shell: bash
+        run: rm -f /tmp/phase22b9-container.env /tmp/phase22b9-test.env /tmp/phase22b9-container-functional.js
+
+      - name: Upload isolated validation evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: staging-container-validation-${{ github.run_id }}
+          path: evidence
+          retention-days: 7
+          if-no-files-found: warn
