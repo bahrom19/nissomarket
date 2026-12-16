@@ -56,6 +56,33 @@ function orderBody(overrides = {}) {
   };
 }
 
+function sensitiveOrderValues(info) {
+  const order = info.order;
+  return {
+    name: order.customer.name,
+    phone: order.customer.phone,
+    address: order.customer.address,
+    comment: order.customer.comment,
+    orderNumber: order.number,
+    total: String(order.totalMinor),
+    token: info.accessToken,
+    items: order.items.map((item) => item.name)
+  };
+}
+
+function assertNoOrderLeak(result, info) {
+  assert.equal(result.status, 404);
+  assert.ok(!result.body || !result.body.order, "order object must not be returned");
+  const values = sensitiveOrderValues(info);
+  for (const [label, value] of Object.entries(values)) {
+    if (Array.isArray(value)) {
+      for (const item of value) assert.equal(result.text.includes(String(item)), false, `${label} leaked`);
+    } else if (value !== null && value !== undefined) {
+      assert.equal(result.text.includes(String(value)), false, `${label} leaked`);
+    }
+  }
+}
+
 before(async () => {
   admin = await openAdminClient();
   await fx.resetTestFixtures(admin);
@@ -197,29 +224,108 @@ test("price changes require explicit confirmation and recompute the total", asyn
   }
 });
 
-test("public order lookup requires the correct token; admin lookup requires a session", async () => {
+test("public order lookup rejects absent, empty, blank, wrong and random tokens without PII", async () => {
   const info = await fx.createOrderViaApi(new TestHttpClient(app.base), admin, { product, customer });
   createdOrderIds.push(info.order.id);
   createdCartTokens.push(info.cartToken);
   const anonymous = new TestHttpClient(app.base);
-  assert.equal((await anonymous.request(`/api/orders/${info.order.id}`, { headers: { "X-Order-Token": info.accessToken } })).status, 200);
-  assert.equal((await anonymous.request(`/api/orders/${info.order.id}`, { headers: { "X-Order-Token": "wrong-token" } })).status, 404);
+  const path = `/api/orders/${info.order.id}`;
+  const attempts = [
+    ["absent", undefined],
+    ["empty", ""],
+    ["blank", "   "],
+    ["wrong", "wrong-token"],
+    ["random", crypto.randomBytes(24).toString("base64url")]
+  ];
+  for (const [label, value] of attempts) {
+    const result = value === undefined
+      ? await anonymous.request(path)
+      : await anonymous.request(path, { headers: { "X-Order-Token": value } });
+    assertNoOrderLeak(result, info);
+    if (label !== "random") assert.equal(result.body.error, "Заказ не найден", label);
+  }
+  const queryToken = await anonymous.request(`${path}?x-order-token=${encodeURIComponent(info.accessToken)}`);
+  assertNoOrderLeak(queryToken, info);
 
-  assert.equal((await anonymous.request(`/api/admin/orders/${info.order.id}`)).status, 401);
+  const existing = await anonymous.request(path);
+  const missing = await anonymous.request(`/api/orders/${crypto.randomUUID()}`);
+  assertNoOrderLeak(existing, info);
+  assertNoOrderLeak(missing, info);
+  assert.equal(existing.body.error, missing.body.error);
+  assert.equal(existing.body.request_id === undefined, false);
+
+  const wrong = await anonymous.request(path, { headers: { "X-Order-Token": "wrong-token" } });
+  const missingWrong = await anonymous.request(`/api/orders/${crypto.randomUUID()}`, { headers: { "X-Order-Token": "wrong-token" } });
+  assertNoOrderLeak(wrong, info);
+  assertNoOrderLeak(missingWrong, info);
+  assert.equal(wrong.body.error, missingWrong.body.error);
+  assert.equal(wrong.body.request_id === undefined, false);
+
+  const invalidId = await anonymous.request("/api/orders/not-a-uuid");
+  assertNoOrderLeak(invalidId, info);
+  const invalidWithToken = await anonymous.request("/api/orders/not-a-uuid", { headers: { "X-Order-Token": "wrong-token" } });
+  assertNoOrderLeak(invalidWithToken, info);
+});
+
+test("correct token still returns order data and admin order details remain authorized", async () => {
+  const info = await fx.createOrderViaApi(new TestHttpClient(app.base), admin, { product, customer });
+  createdOrderIds.push(info.order.id);
+  createdCartTokens.push(info.cartToken);
+  const anonymous = new TestHttpClient(app.base);
+  const correct = await anonymous.request(`/api/orders/${info.order.id}`, {
+    headers: { "X-Order-Token": info.accessToken }
+  });
+  assert.equal(correct.status, 200, JSON.stringify(correct.body));
+  assert.equal(correct.body.order.id, info.order.id);
+  assert.equal(correct.body.order.customer.phone, customer.phone);
+  assert.equal(correct.body.order.items[0].name, product.name);
+
+  const unauthenticatedAdmin = await anonymous.request(`/api/admin/orders/${info.order.id}`);
+  assert.equal(unauthenticatedAdmin.status, 401);
+  assert.equal(unauthenticatedAdmin.text.includes(customer.phone), false);
+  const unauthenticatedRevoke = await anonymous.request(`/api/admin/orders/${info.order.id}/revoke-token`, { method: "POST" });
+  assert.equal(unauthenticatedRevoke.status, 401);
+  assert.equal(unauthenticatedRevoke.text.includes(customer.phone), false);
+
   const ownerClient = await loginAs(owner);
+  const list = await ownerClient.request("/api/admin/orders");
+  assert.equal(list.status, 200);
+  assert.ok(list.body.orders.some((order) => order.id === info.order.id));
   const detail = await ownerClient.request(`/api/admin/orders/${info.order.id}`);
   assert.equal(detail.status, 200);
   assert.equal(detail.body.order.id, info.order.id);
   const supportClient = await loginAs(support);
   assert.equal((await supportClient.request(`/api/admin/orders/${info.order.id}`)).status, 200);
+
+  assert.equal(app.output().includes(info.accessToken), false, "order token must not be logged");
+  assert.equal(app.output().includes(customer.phone), false, "customer phone must not be logged");
 });
 
-test("KNOWN P0 FINDING: public order lookup without X-Order-Token must be denied", { skip: "Discovered in audit: GET /api/orders/:uuid without X-Order-Token returns order data. Backend fix is outside Phase 22B.3 test-infrastructure authorization; see security report." }, async () => {
+test("a token for one order cannot authorize another order", async () => {
+  const first = await fx.createOrderViaApi(new TestHttpClient(app.base), admin, { product, customer });
+  const second = await fx.createOrderViaApi(new TestHttpClient(app.base), admin, { product, customer });
+  createdOrderIds.push(first.order.id, second.order.id);
+  createdCartTokens.push(first.cartToken, second.cartToken);
+  const anonymous = new TestHttpClient(app.base);
+  const crossed = await anonymous.request(`/api/orders/${second.order.id}`, {
+    headers: { "X-Order-Token": first.accessToken }
+  });
+  assertNoOrderLeak(crossed, second);
+});
+
+test("expired and revoked order tokens are rejected", async () => {
   const info = await fx.createOrderViaApi(new TestHttpClient(app.base), admin, { product, customer });
   createdOrderIds.push(info.order.id);
   createdCartTokens.push(info.cartToken);
   const anonymous = new TestHttpClient(app.base);
-  assert.equal((await anonymous.request(`/api/orders/${info.order.id}`)).status, 404);
+  const path = `/api/orders/${info.order.id}`;
+  assert.equal((await anonymous.request(path, { headers: { "X-Order-Token": info.accessToken } })).status, 200);
+
+  await admin.query("UPDATE public.orders SET public_token_expires_at=now() - interval '1 day' WHERE id=$1", [info.order.id]);
+  assertNoOrderLeak(await anonymous.request(path, { headers: { "X-Order-Token": info.accessToken } }), info);
+
+  await admin.query("UPDATE public.orders SET public_token_expires_at=now() + interval '1 day', public_token_revoked_at=now() WHERE id=$1", [info.order.id]);
+  assertNoOrderLeak(await anonymous.request(path, { headers: { "X-Order-Token": info.accessToken } }), info);
 });
 
 test("cart and checkout input validation rejects SQL-injection-like identifiers", async () => {

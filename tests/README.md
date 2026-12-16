@@ -76,7 +76,6 @@ schema. They are never deleted by application code; the isolated test database u
 No Staging or Production database is ever touched.
 
 Tests generate all passwords, sessions, customers, products, orders and HMAC keys
-at runtime. No test credential or production secret is committed. One intentionally
-skipped security test documents a verified P0 finding (public order lookup without
-`X-Order-Token`); see the Phase 22B.3 security report. A skipped test is reported as
-skipped, never as a pass.
+at runtime. No test credential or production secret is committed. The order-token
+authorization regression is enforced by the Orders suite; the Phase 22B.3 P0 public
+order lookup finding was fixed in Phase 22B.4 and is no longer skipped.

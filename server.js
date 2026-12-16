@@ -749,9 +749,14 @@ async function handleApi(req, res, url) {
 
   const publicOrderMatch = pathname.match(/^\/api\/orders\/([0-9a-f-]+)$/);
   if (publicOrderMatch && method === "GET") {
-    const rl = await publicRateLimit(req, "order-lookup", Number(process.env.PUBLIC_ORDER_LOOKUP_LIMIT || 60), 60000, req.headers["x-order-token"] || publicOrderMatch[1]);
+    const orderToken = typeof req.headers["x-order-token"] === "string" ? req.headers["x-order-token"] : "";
+    // A UUID is an identifier, not an authorization credential. Do not even perform
+    // the order lookup without a non-blank access token; return the same response as
+    // any other failed public order lookup.
+    if (!orderToken.trim()) return sendJson(res, 404, { error: "Заказ не найден" });
+    const rl = await publicRateLimit(req, "order-lookup", Number(process.env.PUBLIC_ORDER_LOOKUP_LIMIT || 60), 60000, orderToken);
     if (rl.blocked) return rateLimitResponse(res, rl);
-    try { return sendJson(res, 200, { order: await commerceService.publicGetOrder(publicOrderMatch[1], req.headers["x-order-token"] || "") }); }
+    try { return sendJson(res, 200, { order: await commerceService.publicGetOrder(publicOrderMatch[1], orderToken) }); }
     catch (error) { return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 404, { error: "Заказ не найден" }); }
   }
 

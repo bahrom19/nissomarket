@@ -214,11 +214,7 @@ async function orderByToken(client, orderId, token) {
   return result.rows[0] || null;
 }
 
-async function publicOrder(client, orderId, token) {
-  const order = token ? await orderByToken(client, orderId, token) : (await client.query(
-    "SELECT * FROM public.orders WHERE id=$1", [orderId]
-  )).rows[0];
-  if (!order) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
+async function serializeOrder(client, order) {
   const items = await client.query(
     `SELECT oi.line_no, oi.product_id, p.legacy_id, oi.name_ru, oi.quantity,
             oi.unit_price_minor, oi.line_total_minor, oi.sku, oi.unit_label,
@@ -226,7 +222,7 @@ async function publicOrder(client, orderId, token) {
        FROM public.order_items oi JOIN public.products p ON p.id=oi.product_id
        LEFT JOIN public.product_images pi ON pi.product_id=p.id AND pi.is_primary
       WHERE oi.order_id=$1 ORDER BY oi.line_no`,
-    [orderId]
+    [order.id]
   );
   return {
     id: order.id,
@@ -253,6 +249,23 @@ async function publicOrder(client, orderId, token) {
       unitLabel: item.unit_label
     }))
   };
+}
+
+// Public order access is authorized only by the order access token. A caller that
+// knows the UUID but not the token must not be able to load customer data.
+async function publicOrder(client, orderId, token) {
+  if (!token || !String(token).trim()) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
+  const order = await orderByToken(client, orderId, token);
+  if (!order) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
+  return serializeOrder(client, order);
+}
+
+// Internal order loading for authenticated admin routes and idempotent replays.
+// It must never be used by an unauthenticated public route.
+async function internalOrder(client, orderId) {
+  const order = (await client.query("SELECT * FROM public.orders WHERE id=$1", [orderId])).rows[0];
+  if (!order) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
+  return serializeOrder(client, order);
 }
 
 async function createOrder(token, body, idempotencyKey) {
@@ -283,7 +296,7 @@ async function createOrder(token, body, idempotencyKey) {
     if (prior.rows[0]) {
       if (prior.rows[0].request_hash !== reqHash) throw Object.assign(new Error("Idempotency key conflict"), { status: 409 });
       const existingId = prior.rows[0].order_id;
-      const existingOrder = await publicOrder(client, existingId, null);
+      const existingOrder = await internalOrder(client, existingId);
       await client.query("COMMIT");
       return { order: existingOrder, accessToken: orderToken(existingId), replayed: true };
     }
@@ -361,7 +374,7 @@ async function createOrder(token, body, idempotencyKey) {
       [cart.store_id, orderId, JSON.stringify({ order_number: orderNumber, total_minor: totalMinor })]
     ).catch(() => {});
     await client.query("COMMIT");
-    return { order: await publicOrder(client, orderId, null), accessToken, replayed: false };
+    return { order: await internalOrder(client, orderId), accessToken, replayed: false };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -369,6 +382,7 @@ async function createOrder(token, body, idempotencyKey) {
 }
 
 async function publicGetOrder(orderId, token) {
+  if (!token || !String(token).trim()) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
   const client = await getPool().connect();
   try { return await publicOrder(client, orderId, token); } finally { client.release(); }
 }
@@ -387,7 +401,7 @@ async function adminGetOrder(storeId, orderId) {
   try {
     const ownership = await client.query("SELECT store_id FROM public.orders WHERE id=$1", [orderId]);
     if (!ownership.rows[0] || ownership.rows[0].store_id !== storeId) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
-    return await publicOrder(client, orderId, null);
+    return await internalOrder(client, orderId);
   } finally { client.release(); }
 }
 
