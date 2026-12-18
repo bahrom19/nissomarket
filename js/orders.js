@@ -80,6 +80,7 @@
         const data = await response.json();
         if (data && data.order) {
           order.serverStatus = data.order.status;
+          if (data.order.number) order.number = data.order.number;
           order.total = Number(data.order.totalMinor) / 100;
           order.subtotal = Number(data.order.subtotalMinor) / 100;
           order.delivery = Number(data.order.deliveryMinor) / 100;
@@ -87,6 +88,10 @@
       } catch (error) { /* keep local order on network failure */ }
     }
     render();
+  }
+
+  function orderDisplayNumber(order) {
+    return order && (order.number || order.id) || "—";
   }
 
   function orderDate(order) {
@@ -98,10 +103,20 @@
   }
 
   function buildMessage(order) {
-    if (order.message) return order.message;
+    if (order.message) {
+      if (order.number) {
+        const lines = String(order.message).split("\n");
+        const index = lines.findIndex((line) => line.startsWith("№ "));
+        if (index >= 0) {
+          lines[index] = "№ " + order.number;
+          return lines.join("\n");
+        }
+      }
+      return order.message;
+    }
     const lines = [];
     lines.push(t("Новый заказ") + " " + cfg.name);
-    lines.push("№ " + order.id);
+    lines.push("№ " + orderDisplayNumber(order));
     lines.push(orderDate(order));
     lines.push("");
     lines.push(t("Состав заказа") + ":");
@@ -237,7 +252,7 @@
       return (
         '<article class="order-card">' +
           '<header class="order-card-head">' +
-            '<div><span class="order-id">№ ' + esc(order.id) + "</span><time>" + esc(orderDate(order)) + "</time></div>" +
+            '<div><span class="order-id">№ ' + esc(orderDisplayNumber(order)) + "</span><time>" + esc(orderDate(order)) + "</time></div>" +
             '<span class="order-status"><i></i> ' + esc(orderStatusLabel(order)) + '</span>' +
           "</header>" +
           '<div class="order-card-body">' +

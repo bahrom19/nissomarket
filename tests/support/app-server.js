@@ -32,12 +32,14 @@ async function waitForExit(child, timeoutMs = 5000) {
   ]);
 }
 
-async function startApp({ secureCookies = false } = {}) {
+async function startApp({ secureCookies = false, customerAuthMode = "test", customerOtpMode = "test", nodeEnv = "test", publicOrigin } = {}) {
   assertTestEnvironment();
   const dbEnv = appDatabaseEnv();
   const admin = await openAdminClient();
   const keyId = "test-key-" + crypto.randomBytes(8).toString("hex");
   const hmacSecret = crypto.randomBytes(32).toString("base64url");
+  const customerOtpSecret = crypto.randomBytes(32).toString("base64url");
+  const customerRateSecret = crypto.randomBytes(32).toString("base64url");
   let tempDir;
   let child;
   let stopped = false;
@@ -61,11 +63,21 @@ async function startApp({ secureCookies = false } = {}) {
       TMPDIR: process.env.TMPDIR || os.tmpdir(),
       LANG: process.env.LANG || "en_US.UTF-8",
       LC_ALL: process.env.LC_ALL || process.env.LANG || "en_US.UTF-8",
-      NODE_ENV: "test",
+      NODE_ENV: nodeEnv,
+      CUSTOMER_AUTH_MODE: customerAuthMode,
+      CUSTOMER_AUTH_OTP_MODE: customerOtpMode,
+      CUSTOMER_OTP_HMAC_SECRET: customerOtpSecret,
+      CUSTOMER_RATE_LIMIT_HMAC_SECRET: customerRateSecret,
+      CUSTOMER_OTP_COOLDOWN_SECONDS: "0",
+      CUSTOMER_OTP_PHONE_LIMIT: "1000",
+      CUSTOMER_OTP_IP_LIMIT: "1000",
+      CUSTOMER_AUTH_VERIFY_IP_LIMIT: "1000",
+      CUSTOMER_AUTH_LOGIN_PHONE_LIMIT: "1000",
+      CUSTOMER_AUTH_LOGIN_IP_LIMIT: "1000",
+      CUSTOMER_AUTH_COMPLETION_IP_LIMIT: "1000",
       HOST: "127.0.0.1",
       PORT: String(port),
       STORE_ID,
-      PUBLIC_ORIGIN: `http://127.0.0.1:${port}`,
       COOKIE_SECURE: secureCookies ? "1" : "0",
       AUTH_DB_HOST: dbEnv.AUTH_DB_HOST,
       AUTH_DB_PORT: dbEnv.AUTH_DB_PORT,
@@ -93,6 +105,8 @@ async function startApp({ secureCookies = false } = {}) {
       DATA_DIR: dataDir,
       LOG_LEVEL: "error"
     };
+    const testPublicOrigin = publicOrigin === undefined ? `http://127.0.0.1:${port}` : publicOrigin;
+    if (testPublicOrigin !== null) env.PUBLIC_ORIGIN = testPublicOrigin;
 
     child = spawn(process.execPath, ["server.js"], {
       cwd: ROOT,
@@ -139,6 +153,7 @@ async function startApp({ secureCookies = false } = {}) {
       base: `http://127.0.0.1:${port}`,
       port,
       keyId,
+      otpSecret: customerOtpSecret,
       tempDir,
       stop,
       output: () => output

@@ -40,6 +40,7 @@ The test application server receives a minimal environment built from those URLs
 ```sh
 npm test              # unit + auth + API + orders; no browser required
 npm run test:unit     # dictionary, storage and database guard tests
+npm run test:customer-auth # buyer auth core/OTP/session tests
 npm run test:auth     # real login/session/CSRF/RBAC/rate-limit tests
 npm run test:api      # public/admin Products API tests
 npm run test:orders   # cart, checkout, totals, idempotency and price-change tests

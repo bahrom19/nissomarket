@@ -1,0 +1,159 @@
+/* Nissomarket buyer account, auth and order pages */
+.buyer-visually-hidden {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.buyer-page { padding: 28px 0 100px; }
+.buyer-shell { width: min(100% - 32px, 1040px); margin-inline: auto; }
+.buyer-shell--narrow { width: min(100% - 32px, 560px); }
+.buyer-card {
+  padding: 28px;
+  border: 1px solid rgba(16, 35, 27, 0.08);
+  border-radius: 26px;
+  background: var(--surface);
+  box-shadow: 0 16px 40px rgba(15, 45, 32, 0.06);
+}
+.buyer-card + .buyer-card { margin-top: 20px; }
+.buyer-eyebrow {
+  margin: 0 0 7px;
+  color: var(--green);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+.buyer-title { margin: 0 0 8px; font-family: var(--font-display); font-size: clamp(26px, 4vw, 38px); line-height: 1.1; letter-spacing: -0.04em; }
+.buyer-subtitle { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.buyer-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.buyer-head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.buyer-header-account { white-space: nowrap; }
+.buyer-form { margin-top: 22px; }
+.buyer-field { margin-bottom: 17px; }
+.buyer-field label { display: block; margin-bottom: 7px; color: var(--ink-soft); font-size: 10px; font-weight: 800; letter-spacing: 0.09em; text-transform: uppercase; }
+.buyer-field input {
+  width: 100%;
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  font-size: 14px;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+.buyer-field input:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(36, 81, 47, 0.1); outline: none; }
+.buyer-field input[readonly] { background: #f3f6f1; color: var(--muted); }
+.buyer-field input[aria-invalid="true"] { border-color: #b23b26; }
+.buyer-hint { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
+.buyer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
+.buyer-actions .btn { min-width: 150px; }
+.buyer-actions .btn[disabled] { opacity: 0.6; cursor: wait; transform: none; }
+.buyer-link { color: var(--green); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.buyer-links { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.buyer-links a { color: var(--green); font-weight: 700; }
+.buyer-alert { margin: 16px 0 0; padding: 12px 14px; border-radius: 12px; font-size: 12px; line-height: 1.5; }
+.buyer-alert.is-error { background: #fbe8e4; color: #8b2d1f; }
+.buyer-alert.is-success { background: #e7f1e5; color: #24512f; }
+.buyer-panel[hidden] { display: none !important; }
+.buyer-steps { display: flex; gap: 8px; margin: 18px 0 0; padding: 0; list-style: none; }
+.buyer-steps li { flex: 1; padding: 8px 10px; border-radius: 100px; background: #f3f6f1; color: var(--muted); font-size: 10px; font-weight: 700; text-align: center; }
+.buyer-steps li.is-active { background: var(--green); color: var(--surface); }
+.buyer-steps li.is-done { background: var(--green-soft); color: var(--green); }
+.buyer-check { display: flex; align-items: flex-start; gap: 9px; margin: 0 0 10px; color: var(--muted); font-size: 12px; line-height: 1.45; }
+.buyer-check input { width: 17px; height: 17px; margin-top: 2px; accent-color: var(--green); flex: 0 0 auto; }
+.buyer-check strong { color: var(--ink-soft); }
+.buyer-two-col { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); gap: 20px; }
+.buyer-profile-card { height: fit-content; }
+.buyer-profile-top { display: flex; align-items: center; gap: 14px; margin-bottom: 20px; }
+.buyer-avatar { display: grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--green); color: #fff; font-family: var(--font-display); font-size: 19px; flex: 0 0 auto; }
+.buyer-profile-top h2 { margin: 0; font-family: var(--font-display); font-size: 19px; letter-spacing: -0.03em; }
+.buyer-profile-top p { margin: 3px 0 0; color: var(--muted); font-size: 11px; }
+.buyer-section-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 17px; }
+.buyer-section-head h2 { margin: 0 0 5px; font-family: var(--font-display); font-size: 23px; letter-spacing: -0.03em; }
+.buyer-section-head p { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.buyer-orders-list { display: grid; gap: 10px; }
+.buyer-order-card { display: block; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: #fff; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }
+.buyer-order-card:hover { border-color: var(--green); box-shadow: 0 8px 24px rgba(15, 45, 32, 0.07); transform: translateY(-1px); }
+.buyer-order-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
+.buyer-order-number { font-family: var(--font-display); font-size: 14px; letter-spacing: -0.02em; }
+.buyer-order-status { display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 100px; background: #f3f6f1; color: var(--green); font-size: 10px; font-weight: 800; }
+.buyer-order-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 11px; }
+.buyer-order-total { margin-left: auto; color: var(--ink); font-weight: 800; }
+.buyer-empty { padding: 26px 18px; border-radius: 16px; background: #f3f6f1; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.55; }
+.buyer-empty h3 { margin: 0 0 6px; color: var(--ink); font-family: var(--font-display); font-size: 17px; }
+.buyer-empty p { margin: 0 0 14px; }
+.buyer-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 16px; }
+.buyer-pagination .btn { min-width: 112px; }
+.buyer-pagination .btn[disabled] { opacity: 0.45; cursor: not-allowed; transform: none; }
+.buyer-loading, .buyer-error { padding: 14px; border-radius: 12px; font-size: 12px; }
+.buyer-loading { background: #f3f6f1; color: var(--muted); }
+.buyer-error { background: #fbe8e4; color: #8b2d1f; }
+.buyer-back { display: inline-flex; align-items: center; gap: 7px; margin-bottom: 16px; color: var(--green); font-size: 12px; font-weight: 700; }
+.buyer-back:hover { text-decoration: underline; }
+.buyer-order-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.buyer-order-item:last-child { border-bottom: 0; }
+.buyer-order-item img { width: 54px; height: 54px; border-radius: 10px; object-fit: cover; background: #f3f6f1; }
+.buyer-order-item-main { flex: 1; min-width: 0; }
+.buyer-order-item-main strong { display: block; font-size: 12px; line-height: 1.4; }
+.buyer-order-item-main span { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+.buyer-order-item-price { margin-left: auto; font-size: 12px; font-weight: 800; white-space: nowrap; }
+.buyer-summary { display: grid; gap: 7px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 12px; }
+.buyer-summary div { display: flex; justify-content: space-between; gap: 16px; }
+.buyer-summary div.is-total { padding-top: 7px; border-top: 1px solid var(--line); font-weight: 800; }
+.buyer-summary span:last-child { font-weight: 700; }
+.buyer-detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; margin-top: 16px; }
+.buyer-detail-box { padding: 14px; border-radius: 14px; background: #f3f6f1; }
+.buyer-detail-box h3 { margin: 0 0 6px; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.buyer-detail-box p { margin: 0; font-size: 12px; line-height: 1.5; white-space: pre-line; }
+.buyer-toast { position: fixed; right: 18px; bottom: 18px; z-index: 60; max-width: min(360px, calc(100% - 36px)); padding: 12px 14px; border-radius: 12px; background: var(--green); color: #fff; font-size: 12px; }
+.buyer-header-account:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 760px) {
+  .buyer-page { padding: 18px 0 92px; }
+  .buyer-shell { width: min(100% - 24px, 1040px); }
+  .buyer-card { padding: 20px; border-radius: 21px; }
+  .buyer-shell--narrow { width: min(100% - 24px, 560px); }
+  .buyer-two-col, .buyer-detail-grid { grid-template-columns: 1fr; }
+  .buyer-actions .btn { width: 100%; }
+  .buyer-pagination .btn { flex: 1; }
+  .buyer-profile-top { align-items: flex-start; }
+}
+@media (max-width: 420px) {
+  .buyer-card { padding: 17px; }
+  .buyer-title { font-size: 26px; }
+  .buyer-order-top { display: block; }
+  .buyer-order-status { margin-top: 6px; }
+}
+
+/* ---------- Buyer address book ---------- */
+.buyer-field textarea {
+  width: 100%;
+  min-height: 88px;
+  border: 1px solid var(--line);
+  border-radius: 13px;
+  background: var(--surface);
+  padding: 11px 14px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.buyer-field textarea:focus { border-color: var(--green); box-shadow: 0 0 0 3px rgba(36, 81, 47, 0.1); outline: none; }
+.address-list { display: grid; gap: 10px; }
+.address-card { padding: 15px; border: 1px solid var(--line); border-radius: 15px; background: var(--surface); }
+.address-card.is-default { border-color: var(--green); background: #f7faf5; }
+.address-card-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
+.address-card-head strong { font-family: var(--font-display); font-size: 15px; letter-spacing: -0.02em; }
+.address-default-badge { display: inline-flex; padding: 4px 9px; border-radius: 100px; background: var(--green-soft); color: var(--green); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.04em; }
+.address-card-text { margin: 0; color: var(--ink-soft); font-size: 12px; line-height: 1.55; }
+.address-card-comment { margin: 6px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; white-space: pre-line; }
+.address-card-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.address-card-actions .btn { min-height: 34px; padding-inline: 11px; font-size: 10px; }
+@media (max-width: 860px) {
+  .address-card-actions .btn { flex: 1 1 auto; }
+}

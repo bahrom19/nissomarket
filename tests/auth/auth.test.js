@@ -260,5 +260,11 @@ test("owner can read admin orders", async () => {
   const client = await loginAs(owner);
   const list = await client.request("/api/admin/orders");
   assert.equal(list.status, 200);
-  assert.ok(list.body.orders.some((o) => o.id === orderInfo.order.id));
+  assert.match(list.body.today, /^\d{4}-\d{2}-\d{2}$/);
+  const order = list.body.orders.find((o) => o.id === orderInfo.order.id);
+  assert.ok(order);
+  assert.equal(order.deliveryDate, "2099-01-01");
+  assert.equal(order.deliveryWindowStart, "2099-01-01T04:00:00.000Z");
+  assert.ok(order.deliveryAddress);
+  assert.ok(order.items.length > 0);
 });

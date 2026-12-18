@@ -121,10 +121,11 @@ async function deleteProduct(client, productId) {
 
 async function createCustomer(client, { label = "customer" } = {}) {
   const phone = syntheticPhone();
+  const normalized = "+7" + phone.slice(1);
   const inserted = await client.query(
-    `INSERT INTO public.customers(phone, full_name, locale)
-     VALUES ($1,$2,'ru') RETURNING id, phone`,
-    [phone, `Synthetic ${label}`]
+    `INSERT INTO public.customers(phone, full_name, locale, phone_normalized, phone_normalized_state)
+     VALUES ($1,$2,'ru',$3,'supported') RETURNING id, phone`,
+    [phone, `Synthetic ${label}`, normalized]
   );
   return { id: inserted.rows[0].id, phone: inserted.rows[0].phone, name: `Synthetic ${label}` };
 }
@@ -163,6 +164,11 @@ async function createOrderViaApi(http, client, { product, customer, quantity = 1
         payment,
         comment
       },
+      ...(method === "delivery" ? {
+        deliveryDate: "2099-01-01",
+        deliveryWindowStart: "2099-01-01T04:00:00.000Z",
+        deliveryWindowEnd: "2099-01-01T06:00:00.000Z"
+      } : {}),
       expectedTotalMinor: totalMinor
     }
   });
@@ -204,8 +210,9 @@ async function deleteCartByToken(client, token) {
 const TEST_DATA_TABLES = [
   "audit_logs", "auth_events", "auth_keys", "auth_nonces", "auth_operations",
   "auth_rate_limit_reservations", "auth_rate_limits", "cart_items", "carts",
-  "categories", "category_translations", "customer_addresses", "customer_consents",
-  "customers", "idempotency_keys", "inventory_movements", "order_counters",
+  "categories", "category_translations", "customer_accounts", "customer_addresses",
+  "customer_consents", "customer_order_claims", "customer_sessions",
+  "customer_verification_challenges", "customers", "idempotency_keys", "inventory_movements", "order_counters",
   "order_idempotency", "order_items", "order_status_history", "orders",
   "outbox_events", "payment_status_history", "payments", "privacy_requests",
   "product_images", "product_translations", "product_variants", "products",

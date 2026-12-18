@@ -153,8 +153,17 @@
     throw new Error("CART_CONFLICT");
   };
 
+  function withOrderNumber(message, number) {
+    if (!message) return "";
+    const lines = String(message).split("\n");
+    const index = lines.findIndex((line) => line.startsWith("№ "));
+    if (index >= 0) lines[index] = "№ " + number;
+    return lines.join("\n");
+  }
+
   function mapOrder(server, fallback, accessToken) {
     const customer = fallback.customer || {};
+    const canonicalNumber = server.number || fallback.number || fallback.id;
     const items = (server.items || []).map((item) => ({
       id: item.productId, name: item.name, image: item.image, size: item.unitLabel || null,
       qty: Number(item.quantity), price: Number(item.unitPriceMinor) / 100,
@@ -162,7 +171,10 @@
     }));
     return {
       id: server.id,
-      number: server.number,
+      number: canonicalNumber,
+      deliveryDate: server.deliveryDate || fallback.deliveryDate || "",
+      deliveryWindowStart: server.deliveryWindowStart || fallback.deliveryWindowStart || "",
+      deliveryWindowEnd: server.deliveryWindowEnd || fallback.deliveryWindowEnd || "",
       dateLabel: new Date(server.placedAt || Date.now()).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }),
       items, subtotal: Number(server.subtotalMinor) / 100, delivery: Number(server.deliveryMinor) / 100,
       total: Number(server.totalMinor) / 100,
@@ -170,9 +182,9 @@
       status: "prepared",
       serverStatus: server.status,
       serverId: server.id,
-      numberLabel: server.number,
+      numberLabel: canonicalNumber,
       accessToken: accessToken || fallback.accessToken || "",
-      message: fallback.message || ""
+      message: withOrderNumber(fallback.message, canonicalNumber)
     };
   }
   function rememberOrder(order) {
@@ -184,12 +196,24 @@
     } catch {}
   }
 
+  function paymentMethodCode(value) {
+    const raw = String(value == null ? "" : value).trim().toLowerCase().replace(/ё/g, "е");
+    if (raw === "cash" || raw === "наличные") return "cash";
+    if (raw === "remote" || raw === "удаленная оплата") return "remote";
+    if (raw === "qr") return "qr";
+    return "";
+  }
+
   store.prepareOrder = async function (payload) {
     await syncLocalToServer();
     const localOrder = payload.order;
     const customer = localOrder.customer || {};
     const body = {
-      customer: { name: customer.name, phone: customer.phone, address: customer.address, method: customer.method, payment: customer.payment, comment: customer.comment },
+      customer: { name: customer.name, phone: customer.phone, city: customer.city, address: customer.address, method: customer.method, payment: customer.payment, comment: customer.comment },
+      paymentMethod: paymentMethodCode(customer.payment),
+      deliveryDate: localOrder.deliveryDate || "",
+      deliveryWindowStart: localOrder.deliveryWindowStart || "",
+      deliveryWindowEnd: localOrder.deliveryWindowEnd || "",
       expectedTotalMinor: Math.round(Number(localOrder.total) * 100)
     };
     const key = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();

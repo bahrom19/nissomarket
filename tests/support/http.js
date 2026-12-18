@@ -40,8 +40,13 @@ class TestHttpClient {
     this.jar = new CookieJar();
   }
 
-  async request(pathname, { method = "GET", body, headers = {}, withCookies = true } = {}) {
-    const finalHeaders = { Accept: "application/json", ...headers };
+  async request(pathname, { method = "GET", body, headers = {}, withCookies = true, includeOrigin = true } = {}) {
+    const finalHeaders = { Accept: "application/json" };
+    const hasExplicitOrigin = Object.keys(headers).some((name) => name.toLowerCase() === "origin");
+    if (includeOrigin && method !== "GET" && method !== "HEAD" && !hasExplicitOrigin) {
+      finalHeaders.Origin = this.baseUrl;
+    }
+    Object.assign(finalHeaders, headers);
     if (body !== undefined && typeof body !== "string") {
       finalHeaders["Content-Type"] = finalHeaders["Content-Type"] || "application/json";
     }
@@ -69,6 +74,11 @@ class TestHttpClient {
   csrfHeaders() {
     const token = this.jar.decoded("nissomarket_csrf");
     return token ? { "X-CSRF-Token": token } : {};
+  }
+
+  customerCsrfHeaders() {
+    const token = this.jar.decoded("nissomarket_customer_csrf");
+    return token ? { "X-Customer-CSRF-Token": token } : {};
   }
 }
 

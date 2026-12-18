@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Адреса доставки — Nissomarket</title>
+  <meta name="description" content="Сохранённые адреса доставки покупателя Nissomarket.">
+  <meta name="theme-color" content="#F6F2EA">
+  <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32">
+  <link rel="preload" href="assets/fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/pwa.css">
+  <link rel="stylesheet" href="css/account.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon-180.png">
+</head>
+<body data-buyer-page="addresses">
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 10.5 8.5-7 8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M9.5 20v-6h5v6"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.8-4 3.3-6 7.5-6s6.7 2 7.5 6"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></symbol>
+  </svg>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+        <span class="logo-text">Nissomarket</span>
+      </a>
+      <nav class="main-nav" aria-label="Навигация">
+        <a href="index.html">Главная</a>
+        <a href="catalog.html">Каталог</a>
+        <a href="account.html#orders">Заказы</a>
+      </nav>
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Язык">
+          <button type="button" class="is-active" data-lang="ru">RU</button>
+          <button type="button" data-lang="kz">KZ</button>
+        </div>
+        <a class="btn btn-ghost btn-sm buyer-header-account buyer-nav-header" href="login.html" data-buyer-nav aria-busy="true"><span class="buyer-nav-label" data-buyer-nav-label>Войти</span></a>
+      </div>
+    </div>
+  </header>
+  <div class="buyer-toast" data-buyer-toast role="status" aria-live="polite" hidden></div>
+  <main class="buyer-page">
+    <div class="container buyer-shell" data-addresses-root>
+      <div class="buyer-loading" data-addresses-loading>Загрузка...</div>
+      <div class="buyer-error" data-addresses-error role="alert" hidden></div>
+      <div data-addresses-content hidden>
+        <div class="buyer-head">
+          <div>
+            <p class="buyer-eyebrow">Доставка</p>
+            <h1 class="buyer-title">Адреса доставки</h1>
+            <p class="buyer-subtitle">Сохраните адреса и выбирайте нужный при оформлении заказа.</p>
+          </div>
+          <a class="btn btn-ghost btn-sm" href="account.html">В кабинет</a>
+        </div>
+        <div class="buyer-alert" data-address-alert role="status" hidden></div>
+        <div class="buyer-two-col">
+          <section class="buyer-card">
+            <div class="buyer-section-head">
+              <div>
+                <p class="buyer-eyebrow">Адресная книга</p>
+                <h2>Сохранённые адреса</h2>
+              </div>
+            </div>
+            <div class="address-list" data-addresses-list></div>
+            <div class="buyer-empty" data-addresses-empty hidden>
+              <h3>Пока нет адресов</h3>
+              <p>Добавьте первый адрес, чтобы выбрать его при оформлении.</p>
+            </div>
+          </section>
+          <section class="buyer-card">
+            <h2 data-address-form-title>Добавить адрес</h2>
+            <form class="buyer-form" data-address-form novalidate>
+              <input type="hidden" name="id" data-address-id>
+              <div class="buyer-field">
+                <label for="addressLabel">Название <span>необязательно</span></label>
+                <input id="addressLabel" name="label" type="text" maxlength="80" placeholder="Дом, работа">
+              </div>
+              <div class="buyer-field">
+                <label for="addressCity">Город</label>
+                <input id="addressCity" name="city" type="text" maxlength="120" required placeholder="Сатпаев">
+              </div>
+              <div class="buyer-field">
+                <label for="addressStreet">Улица</label>
+                <input id="addressStreet" name="street" type="text" maxlength="200" required placeholder="Мангилик Ел">
+              </div>
+              <div class="form-row">
+                <div class="buyer-field">
+                  <label for="addressHouse">Дом</label>
+                  <input id="addressHouse" name="house" type="text" maxlength="40" required placeholder="17">
+                </div>
+                <div class="buyer-field">
+                  <label for="addressApartment">Квартира</label>
+                  <input id="addressApartment" name="apartment" type="text" maxlength="40" placeholder="42">
+                </div>
+              </div>
+              <div class="form-row">
+                <div class="buyer-field">
+                  <label for="addressEntrance">Подъезд</label>
+                  <input id="addressEntrance" name="entrance" type="text" maxlength="40" placeholder="1">
+                </div>
+                <div class="buyer-field">
+                  <label for="addressFloor">Этаж</label>
+                  <input id="addressFloor" name="floor" type="text" maxlength="40" placeholder="5">
+                </div>
+              </div>
+              <div class="buyer-field">
+                <label for="addressComment">Комментарий</label>
+                <textarea id="addressComment" name="comment" rows="3" maxlength="500" placeholder="Например: позвонить у ворот"></textarea>
+              </div>
+              <label class="buyer-check">
+                <input type="checkbox" name="isDefault">
+                <span><strong>Адрес по умолчанию</strong></span>
+              </label>
+              <div class="buyer-actions">
+                <button class="btn btn-dark" type="submit" data-address-save>Сохранить адрес</button>
+                <button class="btn btn-ghost" type="button" data-address-cancel hidden>Отмена</button>
+              </div>
+            </form>
+          </section>
+        </div>
+      </div>
+    </div>
+  </main>
+  <nav class="app-nav" aria-label="Мобильная навигация">
+    <a class="app-nav__item" href="index.html"><svg class="icon"><use href="#i-home"/></svg><span>Главная</span></a>
+    <a class="app-nav__item" href="catalog.html"><svg class="icon"><use href="#i-grid"/></svg><span>Каталог</span></a>
+    <a class="app-nav__item" href="account.html#orders"><svg class="icon"><use href="#i-receipt"/></svg><span>Заказы</span></a>
+    <a class="app-nav__item is-active" href="account.html"><svg class="icon"><use href="#i-user"/></svg><span>Кабинет</span></a>
+  </nav>
+  <script src="js/config.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/buyer-auth-client.js"></script>
+  <script src="js/address-book.js"></script>
+  <script src="js/buyer-nav.js"></script>
+  <script src="js/pwa.js"></script>
+</body>
+</html>

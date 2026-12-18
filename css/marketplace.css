@@ -18,8 +18,8 @@
   --line: rgba(16, 35, 27, 0.1);
   --radius: 22px;
   --shadow: 0 20px 60px rgba(15, 45, 32, 0.1);
-  --font-display: "Unbounded", "Manrope", sans-serif;
-  --font-body: "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
 }
 
 html { background: var(--bg); }

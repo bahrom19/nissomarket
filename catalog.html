@@ -11,8 +11,8 @@
   <meta property="og:description" content="Продукты на каждый день с доставкой по Сатпаеву. Заказ на сайте — подтверждение в WhatsApp.">
   <meta property="og:image" content="assets/img/hero.jpg">
   <link rel="icon" href="assets/img/favicon.png">
-  <link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Nissomarket">
@@ -74,7 +74,7 @@
         <a href="index.html">Главная</a>
         <a href="catalog.html" aria-current="page">Каталог</a>
         <a href="orders.html">Заказы</a>
-        <a href="profile.html">Профиль</a>
+        <a href="profile.html">История на устройстве</a>
         <a href="index.html#delivery">Доставка</a>
       </nav>
 
@@ -96,6 +96,9 @@
           <button class="is-active" type="button" data-lang="ru">RU</button>
           <button type="button" data-lang="kz">KZ</button>
         </div>
+        <a class="btn btn-ghost btn-sm buyer-nav-header" href="login.html" data-buyer-nav aria-busy="true">
+          <span class="buyer-nav-label" data-buyer-nav-label>Войти</span>
+        </a>
         <a class="header-instagram" data-ig-link href="#" target="_blank" rel="noopener" aria-label="Nissomarket в Instagram">
           <svg class="icon"><use href="#i-instagram"/></svg>
           <span>Instagram</span>
@@ -437,10 +440,33 @@
               </div>
             </fieldset>
 
+            <div class="field" data-saved-address-field hidden>
+              <label for="savedAddress">Сохранённый адрес</label>
+              <select id="savedAddress" data-saved-address></select>
+            </div>
+
+            <div class="field" data-city-field>
+              <label for="customerCity">Город</label>
+              <input type="text" id="customerCity" name="city" placeholder="Сатпаев" value="Сатпаев" autocomplete="address-level2" required>
+              <p class="field-error" data-error-for="city" hidden></p>
+            </div>
+
             <div class="field" data-address-field>
               <label for="customerAddress">Адрес</label>
               <input type="text" id="customerAddress" name="address" placeholder="Улица, дом, квартира" autocomplete="street-address">
               <p class="field-error" data-error-for="address" hidden></p>
+            </div>
+
+            <div class="field" data-delivery-date-field hidden>
+              <label for="customerDeliveryDate">Дата доставки</label>
+              <input type="date" id="customerDeliveryDate" name="deliveryDate">
+              <p class="field-error" data-error-for="deliveryDate" hidden></p>
+            </div>
+
+            <div class="field" data-delivery-slot-field hidden>
+              <label for="customerDeliverySlot">Интервал доставки</label>
+              <select id="customerDeliverySlot" name="deliverySlot"></select>
+              <p class="field-error" data-error-for="deliverySlot" hidden></p>
             </div>
 
             <div class="pickup-note" data-pickup-note hidden>
@@ -545,6 +571,8 @@
       <a href="index.html#about" data-close-menu><span>03</span> О магазине</a>
       <a href="index.html#delivery" data-close-menu><span>04</span> Доставка</a>
       <a href="orders.html"><span>05</span> Мои заказы</a>
+      <a href="login.html" data-close-menu data-buyer-nav aria-busy="true"><span>06</span> <span class="buyer-nav-label" data-buyer-nav-label>Войти</span></a>
+      <a href="profile.html" data-close-menu><span>07</span> История на устройстве</a>
     </nav>
     <div class="mobile-menu-foot">
       <div class="lang-switch lang-switch-menu" role="group" aria-label="Язык / Тіл">
@@ -578,8 +606,8 @@
     <a class="app-nav__item" href="orders.html">
       <svg class="icon"><use href="#i-receipt"/></svg><span>Заказы</span>
     </a>
-    <a class="app-nav__item" href="profile.html">
-      <svg class="icon"><use href="#i-user"/></svg><span>Профиль</span>
+    <a class="app-nav__item" href="login.html" data-buyer-nav aria-busy="true">
+      <svg class="icon"><use href="#i-user"/></svg><span class="buyer-nav-label" data-buyer-nav-label>Войти</span>
     </a>
   </nav>
 
@@ -596,6 +624,8 @@
   <script src="js/server-cart.js"></script>
   <script src="js/app.js"></script>
   <script src="js/catalog.js"></script>
+  <script src="js/buyer-auth-client.js"></script>
+  <script src="js/buyer-nav.js"></script>
   <script src="js/pwa.js"></script>
   <script src="js/app-shell.js"></script>
 </body>

@@ -24,6 +24,8 @@ id_ed25519*
 *.dump
 *.sql
 !migrations/*.sql
+!scripts/backfill-customer-phone-normalized.sql
+!scripts/preflight-customer-challenges.sql
 *.sqlite
 *.sqlite3
 *.db

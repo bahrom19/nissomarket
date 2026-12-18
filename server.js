@@ -5,8 +5,11 @@ const crypto = require("crypto");
 const vm = require("vm");
 const net = require("net");
 const authModule = require("./auth");
+const customerAuthModule = require("./customer-auth");
+const customerAdminModule = require("./customer-admin-service");
 const productService = require("./product-service");
 const commerceService = require("./commerce-service");
+const { generateDeliverySlots, nextAvailableDeliveryDate, dateInTimeZone } = require("./delivery-slots");
 const { isDbUnavailable, logDb, installProcessErrorHandlers } = require("./db-resilience");
 const storageModule = require("./storage-service");
 const observability = require("./observability");
@@ -33,6 +36,30 @@ const STORE_ID = process.env.STORE_ID || "00000000-0000-0000-0000-000000000001";
 const METRICS_TOKEN = process.env.METRICS_TOKEN || "";
 const alertEvaluator = new AlertEvaluator();
 const publicRateBuckets = new Map();
+const PUBLIC_ORIGIN = parseConfiguredOrigin(process.env.PUBLIC_ORIGIN);
+const NODE_ENV_NAME = String(process.env.NODE_ENV || "").trim().toLowerCase();
+const LOCAL_ENVIRONMENT = NODE_ENV_NAME === "test" || NODE_ENV_NAME === "development";
+
+if (!LOCAL_ENVIRONMENT) {
+  if (NODE_ENV_NAME !== "production" && NODE_ENV_NAME !== "staging") {
+    console.error(JSON.stringify({
+      ts: new Date().toISOString(),
+      level: "error",
+      event: "node_env_invalid",
+      message: "NODE_ENV must explicitly be production, staging, test, or development"
+    }));
+    process.exit(1);
+  }
+  if (!PUBLIC_ORIGIN) {
+    console.error(JSON.stringify({
+      ts: new Date().toISOString(),
+      level: "error",
+      event: "public_origin_invalid",
+      message: "PUBLIC_ORIGIN must be a valid absolute origin in production-like environments"
+    }));
+    process.exit(1);
+  }
+}
 
 async function publicRateLimit(req, scope, limit, windowMs, token) {
   const ip = resolveClientIp(req).ip || "unknown";
@@ -117,6 +144,8 @@ async function checkHealth() {
   return healthInFlight;
 }
 const auth = authModule.authServiceFromEnv();
+const customerAuthService = customerAuthModule.customerAuthServiceFromEnv();
+const customerAdminService = customerAdminModule.createCustomerAdminService({ auth, commerceService });
 const SESSION_TTL = 1000 * 60 * 60 * 8;
 const MAX_BODY = 12 * 1024 * 1024;
 
@@ -398,17 +427,52 @@ function requestIp(req) {
   return resolveClientIp(req).ip;
 }
 
-function sameOrigin(req) {
-  const origin = req.headers.origin;
-  if (!origin) return true;
-  let expected = process.env.PUBLIC_ORIGIN;
-  if (!expected) {
-    const host = req.headers.host;
-    if (!host) return false;
-    expected = "http://" + host;
-    if (origin && origin.startsWith("https://")) expected = "https://" + host;
+function parseOriginValue(value) {
+  if (typeof value !== "string" || !value || value !== value.trim() || value === "null") return null;
+  if (!/^https?:\/\/[^/?#]+$/i.test(value)) return null;
+  let parsed;
+  try { parsed = new URL(value); } catch { return null; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/") return null;
+  return parsed.origin;
+}
+
+function parseConfiguredOrigin(value) {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const trimmed = value.trim();
+  if (!/^https?:\/\/[^/?#]+(?:\/)?$/i.test(trimmed)) return null;
+  let parsed;
+  try { parsed = new URL(trimmed); } catch { return null; }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash || parsed.pathname !== "/") return null;
+  return parsed.origin;
+}
+
+function rawHeaderValues(req, name) {
+  const raw = req && req.rawHeaders;
+  const wanted = String(name).toLowerCase();
+  if (Array.isArray(raw)) {
+    const values = [];
+    for (let index = 0; index < raw.length - 1; index += 2) {
+      if (String(raw[index]).toLowerCase() === wanted) values.push(String(raw[index + 1]));
+    }
+    return values;
   }
-  return origin === expected;
+  const value = req && req.headers ? req.headers[wanted] : undefined;
+  if (value === undefined) return [];
+  return Array.isArray(value) ? value.map(String) : [String(value)];
+}
+
+function sameOrigin(req) {
+  if (!PUBLIC_ORIGIN) return false;
+  const origins = rawHeaderValues(req, "origin");
+  if (origins.length !== 1) return false;
+  const origin = parseOriginValue(origins[0]);
+  if (!origin || origin !== PUBLIC_ORIGIN) return false;
+  const fetchSites = rawHeaderValues(req, "sec-fetch-site");
+  if (fetchSites.length > 1) return false;
+  if (fetchSites.length === 1 && fetchSites[0].trim().toLowerCase() !== "same-origin") return false;
+  return true;
 }
 
 function setAuthCookies(res, result) {
@@ -431,6 +495,59 @@ function clearAuthCookies(res) {
     authModule.clearCookie(authModule.SESSION_COOKIE),
     authModule.clearCookie(authModule.CSRF_COOKIE)
   ]);
+}
+
+function setCustomerAuthCookies(res, session) {
+  res.setHeader("Set-Cookie", [
+    customerAuthModule.customerSessionCookie(session.token, session.ttlSeconds),
+    customerAuthModule.customerCsrfCookie(session.csrf, session.ttlSeconds)
+  ]);
+}
+
+function clearCustomerAuthCookies(res) {
+  res.setHeader("Set-Cookie", [
+    customerAuthModule.clearCustomerCookie(customerAuthModule.SESSION_COOKIE),
+    customerAuthModule.clearCustomerCookie(customerAuthModule.CSRF_COOKIE, { httpOnly: false, sameSite: "Strict" })
+  ]);
+}
+
+function customerAuthErrorResponse(res, error) {
+  if (isDbUnavailable(error)) return sendApiError(res, error);
+  if (error && error.status === 429) {
+    const retryAfter = Math.max(1, Number(error.retryAfterSeconds) || 60);
+    res.setHeader("Retry-After", String(retryAfter));
+    return sendJson(res, 429, { error: "Слишком много попыток. Попробуйте позже." });
+  }
+  if (error && error.status === 503) {
+    return sendJson(res, 503, { error: "Сервис временно недоступен" });
+  }
+  if (error && (error.status === 400 || error.status === 401 || error.status === 409)) {
+    return sendJson(res, error.status, { error: error.message || "Запрос отклонён" });
+  }
+  log("error", "customer_auth_error", { status: 500, error_code: error && error.code ? error.code : "CUSTOMER_AUTH_FAILED" });
+  return sendJson(res, 500, { error: "Не удалось выполнить операцию" });
+}
+
+async function requireBuyerSession(req, res, { csrf = false } = {}) {
+  if (!customerAuthService) {
+    sendJson(res, 503, { error: "Сервис временно недоступен" });
+    return null;
+  }
+  let session;
+  try {
+    session = await customerAuthService.getSession(req);
+  } catch (error) {
+    return customerAuthErrorResponse(res, error);
+  }
+  if (!session) {
+    sendJson(res, 401, { error: "Требуется вход покупателя" });
+    return null;
+  }
+  if (csrf && !customerAuthService.verifyCsrf(session, req)) {
+    sendJson(res, 403, { error: "CSRF-токен недействителен" });
+    return null;
+  }
+  return session;
 }
 
 async function requireAdmin(req, res, { csrf = true, superAdmin = false } = {}) {
@@ -625,9 +742,336 @@ function metricsAuthorized(req) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+function buyerSessionToken(req) {
+  const cookies = customerAuthModule.parseCustomerCookies(req);
+  return cookies ? cookies[customerAuthModule.SESSION_COOKIE] : "";
+}
+
+function customerAccountError(res, error, notFoundMessage = "Не найдено") {
+  if (isDbUnavailable(error)) return sendApiError(res, error);
+  if (error && error.status === 401) return sendJson(res, 401, { error: "Требуется вход покупателя" });
+  if (error && error.status === 404) return sendJson(res, 404, { error: notFoundMessage });
+  if (error && error.status === 400) return sendJson(res, 400, { error: error.message || "Некорректный запрос" });
+  if (error && error.status === 409) return sendJson(res, 409, { error: error.message || "Конфликт" });
+  log("error", "customer_account_error", { status: 500, error_code: error && error.code ? error.code : "CUSTOMER_ACCOUNT_FAILED" });
+  return sendJson(res, 500, { error: "Не удалось выполнить операцию" });
+}
+
+function parseAccountPagination(searchParams) {
+  const rawLimit = searchParams.get("limit");
+  const rawOffset = searchParams.get("offset");
+  if (rawOffset !== null && String(rawOffset).trim() === "") {
+    throw Object.assign(new Error("Некорректная пагинация"), { status: 400 });
+  }
+  const limit = rawLimit === null ? 20 : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100 ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 100000) {
+    throw Object.assign(new Error("Некорректная пагинация"), { status: 400 });
+  }
+  return { limit, offset };
+}
+
+function parseAdminPage(searchParams, limitParam, defaultLimit, maxLimit, offsetParam = "offset") {
+  const rawLimit = searchParams.get(limitParam);
+  const rawOffset = searchParams.get(offsetParam);
+  const limit = rawLimit === null ? defaultLimit : Number(rawLimit);
+  const offset = rawOffset === null ? 0 : Number(rawOffset);
+  if (!Number.isSafeInteger(limit) || limit < 1 || limit > maxLimit ||
+      !Number.isSafeInteger(offset) || offset < 0 || offset > 100000) {
+    throw Object.assign(new Error("Некорректная пагинация"), { status: 400 });
+  }
+  return { limit, offset };
+}
+
+function buyerOrderView(order) {
+  const customer = order && order.customer && typeof order.customer === "object" ? order.customer : {};
+  return {
+    id: order.id,
+    number: order.number,
+    status: order.status,
+    paymentStatus: order.paymentStatus,
+    paymentMethod: order.paymentMethod || null,
+    deliveryDate: order.deliveryDate || null,
+    deliveryWindowStart: order.deliveryWindowStart || null,
+    deliveryWindowEnd: order.deliveryWindowEnd || null,
+    fulfillmentType: order.fulfillmentType,
+    currency: order.currency,
+    subtotalMinor: order.subtotalMinor,
+    discountMinor: order.discountMinor,
+    deliveryMinor: order.deliveryMinor,
+    totalMinor: order.totalMinor,
+    itemCount: order.itemCount,
+    placedAt: order.placedAt,
+    customer: {
+      name: customer.name == null ? null : customer.name,
+      address: customer.address == null ? null : customer.address,
+      comment: customer.comment == null ? null : customer.comment
+    },
+    items: Array.isArray(order.items) ? order.items : []
+  };
+}
+
+function profileDisplayNameFromBody(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw Object.assign(new Error("Некорректный запрос"), { status: 400 });
+  }
+  const keys = Object.keys(body);
+  if (keys.some((key) => /phone/i.test(key) || /^(customer|account)_?id$/i.test(key))) {
+    throw Object.assign(new Error("Телефон и идентификатор аккаунта изменить нельзя"), { status: 400 });
+  }
+  if (keys.some((key) => key !== "displayName" && key !== "display_name")) {
+    throw Object.assign(new Error("Некорректное поле профиля"), { status: 400 });
+  }
+  const hasCamel = Object.prototype.hasOwnProperty.call(body, "displayName");
+  const hasSnake = Object.prototype.hasOwnProperty.call(body, "display_name");
+  if (!hasCamel && !hasSnake) {
+    throw Object.assign(new Error("Укажите имя покупателя"), { status: 400 });
+  }
+  if (hasCamel && hasSnake && body.displayName !== body.display_name) {
+    throw Object.assign(new Error("Некорректное поле профиля"), { status: 400 });
+  }
+  const displayName = hasCamel ? body.displayName : body.display_name;
+  if (typeof displayName !== "string") {
+    throw Object.assign(new Error("Укажите имя покупателя"), { status: 400 });
+  }
+  return displayName;
+}
+
+async function handleCustomerAccountApi(req, res, url) {
+  const pathname = url.pathname;
+  const method = req.method;
+  const mutating = method === "POST" || method === "PATCH" || method === "DELETE";
+  if (mutating && !sameOrigin(req)) return sendJson(res, 403, { error: "Запрос отклонён" });
+  if (!customerAuthService) return sendJson(res, 503, { error: "Сервис временно недоступен" });
+  const session = await requireBuyerSession(req, res, { csrf: mutating });
+  if (!session) return;
+
+  try {
+    if (pathname === "/api/customer-account/profile" && method === "GET") {
+      const profile = await customerAuthService.getBuyerProfile(session.customerId);
+      if (!profile) return sendJson(res, 401, { error: "Требуется вход покупателя" });
+      return sendJson(res, 200, { profile });
+    }
+
+    if (pathname === "/api/customer-account/profile" && method === "PATCH") {
+      let body;
+      try { body = await readJson(req); } catch (error) { return customerAccountError(res, error); }
+      const displayName = profileDisplayNameFromBody(body);
+      const profile = await customerAuthService.updateBuyerDisplayName(session.customerId, displayName);
+      return sendJson(res, 200, { profile });
+    }
+
+    if (pathname === "/api/customer-account/addresses" && method === "GET") {
+      return sendJson(res, 200, { addresses: await customerAuthService.listBuyerAddresses(session.customerId) });
+    }
+
+    if (pathname === "/api/customer-account/addresses" && method === "POST") {
+      let body;
+      try { body = await readJson(req); } catch (error) { return customerAccountError(res, error); }
+      try {
+        const address = await customerAuthService.createBuyerAddress(session.customerId, body);
+        return sendJson(res, 201, { address });
+      } catch (error) {
+        return customerAccountError(res, error, "Адрес не найден");
+      }
+    }
+
+    const addressDefaultMatch = pathname.match(/^\/api\/customer-account\/addresses\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/default$/i);
+    if (addressDefaultMatch && method === "POST") {
+      try {
+        const address = await customerAuthService.setBuyerAddressDefault(session.customerId, addressDefaultMatch[1]);
+        return sendJson(res, 200, { address });
+      } catch (error) {
+        return customerAccountError(res, error, "Адрес не найден");
+      }
+    }
+
+    const addressMatch = pathname.match(/^\/api\/customer-account\/addresses\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    if (addressMatch && (method === "PATCH" || method === "PUT")) {
+      let body;
+      try { body = await readJson(req); } catch (error) { return customerAccountError(res, error); }
+      try {
+        const address = await customerAuthService.updateBuyerAddress(session.customerId, addressMatch[1], body);
+        return sendJson(res, 200, { address });
+      } catch (error) {
+        return customerAccountError(res, error, "Адрес не найден");
+      }
+    }
+
+    if (addressMatch && method === "DELETE") {
+      try {
+        const result = await customerAuthService.deleteBuyerAddress(session.customerId, addressMatch[1]);
+        return sendJson(res, 200, result);
+      } catch (error) {
+        return customerAccountError(res, error, "Адрес не найден");
+      }
+    }
+
+    if (pathname === "/api/customer-account/orders" && method === "GET") {
+      const { limit, offset } = parseAccountPagination(url.searchParams);
+      const token = buyerSessionToken(req);
+      if (!token) return sendJson(res, 401, { error: "Требуется вход покупателя" });
+      const rows = await commerceService.customerListOrdersForBuyer(token, { limit: limit + 1, offset });
+      const hasMore = rows.length > limit;
+      const orders = rows.slice(0, limit);
+      return sendJson(res, 200, {
+        orders,
+        pagination: { limit, offset, hasMore, nextOffset: hasMore ? offset + orders.length : null }
+      });
+    }
+
+    const orderMatch = pathname.match(/^\/api\/customer-account\/orders\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+    if (orderMatch && method === "GET") {
+      const token = buyerSessionToken(req);
+      if (!token) return sendJson(res, 401, { error: "Требуется вход покупателя" });
+      try {
+        const order = await commerceService.customerGetOrderForBuyer(token, orderMatch[1]);
+        return sendJson(res, 200, { order: buyerOrderView(order) });
+      } catch (error) {
+        return customerAccountError(res, error, "Заказ не найден");
+      }
+    }
+
+    if (pathname.startsWith("/api/customer-account/")) return sendJson(res, 404, { error: "API не найден" });
+    return sendJson(res, 404, { error: "API не найден" });
+  } catch (error) {
+    return customerAccountError(res, error);
+  }
+}
+
+async function handleCustomerAuthApi(req, res, url) {
+  const pathname = url.pathname;
+  const method = req.method;
+
+  const isPost = method === "POST";
+  if (isPost && !sameOrigin(req)) return sendJson(res, 403, { error: "Запрос отклонён" });
+  if (!customerAuthService) return sendJson(res, 503, { error: "Сервис временно недоступен" });
+
+  const ip = resolveClientIp(req).ip;
+  const userAgent = req.headers["user-agent"] || "";
+
+  if (pathname === "/api/customer-auth/me" && method === "GET") {
+    const session = await requireBuyerSession(req, res);
+    if (!session) return;
+    return sendJson(res, 200, {
+      authenticated: true,
+      customer: {
+        phone: session.customer.phone,
+        displayName: session.customer.displayName
+      },
+      fullName: session.fullName,
+      expiresAt: session.expiresAt
+    });
+  }
+
+  if (pathname === "/api/customer-auth/logout" && method === "POST") {
+    const session = await requireBuyerSession(req, res, { csrf: true });
+    if (!session) return;
+    try {
+      await customerAuthService.logout(session);
+    } catch (error) {
+      return customerAuthErrorResponse(res, error);
+    }
+    clearCustomerAuthCookies(res);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  if (!isPost) return sendJson(res, 404, { error: "API не найден" });
+  let body;
+  try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+
+  try {
+    if (pathname === "/api/customer-auth/register/start") {
+      const result = await customerAuthService.startRegistration({ phone: body.phone, ip, userAgent });
+      return sendJson(res, 200, {
+        ok: true,
+        challengeId: result.challengeId,
+        purpose: result.purpose,
+        expiresAt: result.expiresAt,
+        resendAfterSeconds: result.resendAfterSeconds
+      });
+    }
+    if (pathname === "/api/customer-auth/register/verify") {
+      const result = await customerAuthService.verifyChallenge({
+        challengeId: body.challengeId,
+        code: body.code,
+        ip
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        ticket: result.ticket,
+        ticketExpiresAt: result.ticketExpiresAt
+      });
+    }
+    if (pathname === "/api/customer-auth/register/complete") {
+      const result = await customerAuthService.completeRegistration({
+        ticket: body.ticket,
+        password: body.password,
+        name: body.name,
+        consents: body.consents,
+        ip,
+        userAgent
+      });
+      setCustomerAuthCookies(res, result.session);
+      return sendJson(res, 200, {
+        ok: true,
+        authenticated: true,
+        expiresAt: result.session.expiresAt
+      });
+    }
+    if (pathname === "/api/customer-auth/login") {
+      const result = await customerAuthService.login({ phone: body.phone, password: body.password, ip, userAgent });
+      setCustomerAuthCookies(res, result);
+      return sendJson(res, 200, {
+        ok: true,
+        authenticated: true,
+        expiresAt: result.expiresAt
+      });
+    }
+    if (pathname === "/api/customer-auth/recovery/start") {
+      const result = await customerAuthService.startRecovery({ phone: body.phone, ip, userAgent });
+      return sendJson(res, 200, {
+        ok: true,
+        challengeId: result.challengeId,
+        purpose: result.purpose,
+        expiresAt: result.expiresAt,
+        resendAfterSeconds: result.resendAfterSeconds
+      });
+    }
+    if (pathname === "/api/customer-auth/recovery/verify") {
+      const result = await customerAuthService.verifyChallenge({
+        challengeId: body.challengeId,
+        code: body.code,
+        ip
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        ticket: result.ticket,
+        ticketExpiresAt: result.ticketExpiresAt
+      });
+    }
+    if (pathname === "/api/customer-auth/recovery/complete") {
+      await customerAuthService.completeRecovery({ ticket: body.ticket, password: body.password, ip });
+      return sendJson(res, 200, { ok: true });
+    }
+    return sendJson(res, 404, { error: "API не найден" });
+  } catch (error) {
+    return customerAuthErrorResponse(res, error);
+  }
+}
+
 async function handleApi(req, res, url) {
   const pathname = url.pathname;
   const method = req.method;
+
+  if (pathname.startsWith("/api/customer-auth/")) {
+    return handleCustomerAuthApi(req, res, url);
+  }
+
+  if (pathname.startsWith("/api/customer-account/")) {
+    return handleCustomerAccountApi(req, res, url);
+  }
 
   if (pathname === "/api/health" && method === "GET") {
     const health = await checkHealth();
@@ -731,13 +1175,37 @@ async function handleApi(req, res, url) {
     }
   }
 
+  if (pathname === "/api/delivery-slots" && method === "GET") {
+    try {
+      const date = url.searchParams.get("date");
+      const data = date ? generateDeliverySlots(date) : nextAvailableDeliveryDate();
+      return sendJson(res, 200, {
+        timezone: data.timezone,
+        today: data.today,
+        minDate: data.today,
+        date: data.date,
+        slots: data.slots
+      });
+    } catch (error) {
+      return sendJson(res, error.status || 400, { error: error.message || "Некорректная дата доставки" });
+    }
+  }
+
   if (pathname === "/api/orders" && method === "POST") {
     const rl = await publicRateLimit(req, "order-create", Number(process.env.PUBLIC_ORDER_LIMIT || 12), 60000, req.headers["x-cart-token"] || "");
     if (rl.blocked) return rateLimitResponse(res, rl);
     let body;
     try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
     try {
-      const result = await commerceService.createOrder(req.headers["x-cart-token"] || "", body, req.headers["idempotency-key"] || body.idempotencyKey);
+      const cartToken = req.headers["x-cart-token"] || "";
+      const idempotencyKey = req.headers["idempotency-key"] || body.idempotencyKey;
+      const buyerToken = buyerSessionToken(req);
+      const buyerSession = buyerToken && customerAuthService
+        ? await customerAuthService.getSessionByToken(buyerToken)
+        : null;
+      const result = buyerSession
+        ? await commerceService.createOrderForBuyer(buyerToken, cartToken, body, idempotencyKey)
+        : await commerceService.createOrder(cartToken, body, idempotencyKey);
       metrics.checkoutSuccess();
       return sendJson(res, 201, result);
     } catch (error) {
@@ -760,11 +1228,67 @@ async function handleApi(req, res, url) {
     catch (error) { return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 404, { error: "Заказ не найден" }); }
   }
 
+  if (pathname === "/api/admin/customers" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "customers.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      const page = parseAdminPage(url.searchParams, "limit", 50, 100);
+      const data = await customerAdminService.listCustomers({
+        query: url.searchParams.get("query") || "",
+        limit: page.limit,
+        offset: page.offset,
+        storeId: session.storeId
+      });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, { error: error.status ? error.message : "Покупатели временно недоступны" });
+    }
+  }
+
+  const adminCustomerMatch = pathname.match(/^\/api\/admin\/customers\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);
+  if (adminCustomerMatch && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "customers.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      const page = parseAdminPage(url.searchParams, "ordersLimit", 20, 50, "ordersOffset");
+      const data = await customerAdminService.getCustomer({
+        customerId: adminCustomerMatch[1],
+        storeId: session.storeId,
+        ordersLimit: page.limit,
+        ordersOffset: page.offset
+      });
+      return sendJson(res, 200, data);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, { error: error.status ? error.message : "Покупатель временно недоступен" });
+    }
+  }
+
   if (pathname === "/api/admin/orders" && method === "GET") {
     const session = await requireAdmin(req, res, { csrf: false });
     if (!session) return;
     if (!(await requirePermission(session, "orders.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
-    try { return sendJson(res, 200, { orders: await commerceService.adminListOrders(session.storeId) }); }
+    try {
+      const requestedLimit = Number.parseInt(url.searchParams.get("limit") || "200", 10);
+      const requestedOffset = Number.parseInt(url.searchParams.get("offset") || "0", 10);
+      const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(500, requestedLimit)) : 200;
+      const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
+      const [orders, total] = await Promise.all([
+        commerceService.adminListOrders(session.storeId, { limit, offset }),
+        commerceService.adminCountOrders(session.storeId)
+      ]);
+      return sendJson(res, 200, {
+        orders,
+        today: dateInTimeZone(new Date(), "Asia/Almaty"),
+        total,
+        limit,
+        offset,
+        hasMore: offset + orders.length < total
+      });
+    }
     catch (error) { return sendApiError(res, error, "Заказы временно недоступны", 503); }
   }
 
@@ -1178,11 +1702,26 @@ server.on("error", (error) => {
 });
 
 let shuttingDown = false;
+let shutdownPromise = null;
 function gracefulShutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
   log("warn", "shutdown", { signal });
-  const finish = () => Promise.allSettled([auth.close(), productService.close(), commerceService.close()]).finally(() => process.exit(0));
+  const finish = () => {
+    if (shutdownPromise) return shutdownPromise;
+    shutdownPromise = (async () => {
+      await Promise.allSettled([
+        auth.close(),
+        productService.close(),
+        commerceService.close(),
+        customerAuthService ? customerAuthService.close() : Promise.resolve()
+      ]);
+      await customerAuthModule.closeSharedArgonLimiter();
+    })().catch((error) => {
+      log("error", "shutdown_error", { error_code: error && error.code ? error.code : "SHUTDOWN_FAILED" });
+    }).finally(() => process.exit(0));
+    return shutdownPromise;
+  };
   server.close(finish);
   setTimeout(finish, 5000).unref();
 }

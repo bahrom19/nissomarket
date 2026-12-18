@@ -6,6 +6,7 @@
   const esc = (v) => String(v == null ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;" }[c]));
   const money = (minor) => (Number(minor) / 100).toLocaleString(I18n.dateLocale ? I18n.dateLocale() : "ru-RU") + " ₸";
   const dates = (v) => new Date(v).toLocaleString(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+  const ORDER_STATUSES = ["pending", "confirmed", "preparing", "ready", "out_for_delivery", "completed", "cancelled", "expired"];
   let currentOrders = [];
   let activeOrderId = null;
   let activeTrigger = null;
@@ -51,6 +52,29 @@
       "</div>";
   }
 
+  function deliveryWindowLabel(order) {
+    if (!order || !order.deliveryWindowStart) return t("Не указано");
+    const start = new Date(order.deliveryWindowStart);
+    const end = new Date(order.deliveryWindowEnd || order.deliveryWindowStart);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return t("Не указано");
+    const date = new Intl.DateTimeFormat(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", {
+      timeZone: "Asia/Almaty", day: "2-digit", month: "2-digit", year: "numeric"
+    }).format(start);
+    const time = new Intl.DateTimeFormat(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", {
+      timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    });
+    return date + ", " + time.format(start) + "–" + time.format(end);
+  }
+
+  function paymentMethodLabel(value) {
+    const labels = {
+      cash: t("Наличные"),
+      remote: t("Удалённая оплата"),
+      qr: "QR"
+    };
+    return labels[value] || t("Не указан");
+  }
+
   function detailMarkup(order) {
     const customer = order.customer || {};
     const items = Array.isArray(order.items) ? order.items : [];
@@ -84,7 +108,9 @@
       '<div class="admin-order-detail__grid">' +
         field(t("Клиент"), customer.name) +
         field(t("Телефон"), customer.phone) +
+        field(t("Способ оплаты"), paymentMethodLabel(order.paymentMethod)) +
         field(t("Получение"), method) +
+        (order.fulfillmentType === "delivery" ? field(t("Интервал доставки"), deliveryWindowLabel(order)) : "") +
       "</div>" +
       (originalAddress ? field(t("Адрес"), originalAddress) : "") +
       (comment ? field(t("Комментарий"), comment) : "") +
@@ -176,7 +202,7 @@
     if (!list) return;
     if (!orders.length) { list.innerHTML = '<div class="admin-empty">' + esc(t("Заказов пока нет.")) + "</div>"; return; }
     list.innerHTML = orders.map((order) => {
-      const statuses = ["pending", "confirmed", "preparing", "ready", "out_for_delivery", "completed", "cancelled", "expired"];
+      const statuses = ORDER_STATUSES;
       return '<article class="admin-order" data-admin-order="' + esc(order.id) + '" style="padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);margin-bottom:10px">' +
         '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>' + esc(order.number) + "</strong><span>" + esc(I18n.statusLabel(order.status)) + "</span></div>" +
         '<p style="margin:8px 0">' + esc(order.customerName) + " · " + esc(order.customerPhone) + "</p>" +
@@ -244,5 +270,6 @@
     }
   });
 
-  load();
+  window.NissoAdminOrders = { addressText, deliveryWindowLabel, openOrderDetails, statuses: ORDER_STATUSES };
+  if ($("[data-admin-orders]")) load();
 })();

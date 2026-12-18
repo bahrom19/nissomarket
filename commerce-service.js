@@ -3,6 +3,11 @@
 const crypto = require("node:crypto");
 const { Pool } = require("pg");
 const { attachPoolErrorHandler, dbSslFromEnv } = require("./db-resilience");
+const { normalizeLegacyCheckoutPhone, customerPhoneNormalization } = require("./phone-utils");
+const { lockAndFindCustomersByNormalizedPhone } = require("./customer-identity");
+const { customerAuthServiceFromEnv } = require("./customer-auth");
+const { isDeliveryCity, cityFromAddress } = require("./delivery-zone");
+const { validateDeliverySlot } = require("./delivery-slots");
 
 const CART_TTL_HOURS = 168;
 const ORDER_TOKEN_TTL_DAYS = 30;
@@ -48,10 +53,21 @@ function orderToken(orderId) {
 }
 function int(value) { const n = Number(value); return Number.isInteger(n) ? n : null; }
 function text(value, max) { return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max); }
-function phone(value) {
-  const digits = text(value, 30).replace(/\D/g, "");
-  if (digits.length < 10 || digits.length > 15) throw Object.assign(new Error("Некорректный телефон"), { status: 400 });
-  return digits;
+function normalizePaymentMethod(value) {
+  const raw = text(value, 40).toLowerCase().replace(/ё/g, "е");
+  if (raw === "cash" || raw === "наличные") return "cash";
+  if (raw === "remote" || raw === "удаленная оплата") return "remote";
+  if (raw === "qr") return "qr";
+  return null;
+}
+
+function databaseDateOnly(value) {
+  if (!value) return null;
+  if (typeof value === "string") return value.slice(0, 10);
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return String(value.getFullYear()) + "-" + String(value.getMonth() + 1).padStart(2, "0") + "-" + String(value.getDate()).padStart(2, "0");
+  }
+  return null;
 }
 function publicCart(row, items, priceChanged) {
   const subtotalMinor = items.reduce((sum, item) => sum + Number(item.unit_price_minor) * Number(item.quantity), 0);
@@ -200,11 +216,30 @@ function requestHash(cartId, customer, method, expectedTotalMinor) {
   return sha256(JSON.stringify({ cartId, customer, method, expectedTotalMinor: expectedTotalMinor == null ? null : Number(expectedTotalMinor) }));
 }
 
+let buyerAuthService = null;
+
+function getBuyerAuthService() {
+  if (!buyerAuthService) buyerAuthService = customerAuthServiceFromEnv();
+  return buyerAuthService;
+}
+
+async function requireBuyerSession(buyerSessionToken) {
+  if (typeof buyerSessionToken !== "string" || !buyerSessionToken || buyerSessionToken.length > 256) {
+    throw Object.assign(new Error("Требуется вход покупателя"), { status: 401 });
+  }
+  const auth = getBuyerAuthService();
+  if (!auth) throw Object.assign(new Error("Авторизация покупателя не настроена"), { status: 503 });
+  const session = await auth.getSessionByToken(buyerSessionToken);
+  if (!session) throw Object.assign(new Error("Требуется вход покупателя"), { status: 401 });
+  return session;
+}
+
 async function orderByToken(client, orderId, token) {
   if (!token) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
   const result = await client.query(
-    `SELECT id,store_id,order_number,status,payment_status,fulfillment_type,currency,
+    `SELECT id,store_id,order_number,status,payment_status,payment_method,fulfillment_type,currency,
             subtotal_minor,discount_minor,delivery_minor,total_minor,item_count,
+            delivery_date,delivery_window_start,delivery_window_end,
             customer_name,customer_phone,delivery_address,comment,placed_at,
             public_token_expires_at,public_token_revoked_at
        FROM public.orders WHERE id=$1 AND public_token_hash=$2 AND public_token_revoked_at IS NULL
@@ -229,6 +264,10 @@ async function serializeOrder(client, order) {
     number: order.order_number,
     status: order.status,
     paymentStatus: order.payment_status,
+    paymentMethod: order.payment_method || null,
+    deliveryDate: databaseDateOnly(order.delivery_date),
+    deliveryWindowStart: order.delivery_window_start || null,
+    deliveryWindowEnd: order.delivery_window_end || null,
     fulfillmentType: order.fulfillment_type,
     currency: order.currency,
     subtotalMinor: Number(order.subtotal_minor),
@@ -268,17 +307,35 @@ async function internalOrder(client, orderId) {
   return serializeOrder(client, order);
 }
 
-async function createOrder(token, body, idempotencyKey) {
+async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
   if (!idempotencyKey || !/^[A-Za-z0-9._:-]{8,128}$/.test(String(idempotencyKey))) {
     throw Object.assign(new Error("Нужен Idempotency-Key (8–128)"), { status: 400 });
   }
   const customer = body && body.customer && typeof body.customer === "object" ? body.customer : {};
-  const name = text(customer.name, 120);
-  const customerPhone = phone(customer.phone);
+  const name = buyer ? text(buyer.displayName, 120) : text(customer.name, 120);
+  // Guest checkout keeps the legacy exact-phone behavior. An authenticated
+  // buyer context is supplied by the verified buyer session, never by the
+  // request body; it uses the account's verified normalized phone and name.
+  let customerPhone = buyer ? null : normalizeLegacyCheckoutPhone(customer.phone);
   const method = customer.method === "pickup" ? "pickup" : "delivery";
+  const paymentMethod = normalizePaymentMethod(body.paymentMethod) || normalizePaymentMethod(customer.payment);
   const address = text(customer.address, 500);
+  const addressCity = text(customer.city, 80);
+  let deliveryWindow = null;
+  if (method === "delivery") {
+    const deliveryDate = text(body.deliveryDate, 10);
+    const start = text(body.deliveryWindowStart, 40);
+    const end = text(body.deliveryWindowEnd, 40);
+    deliveryWindow = validateDeliverySlot(deliveryDate, start, end);
+    if (!deliveryWindow) {
+      throw Object.assign(new Error("Выберите доступную дату и интервал доставки"), { status: 400 });
+    }
+  }
   if (name.length < 2) throw Object.assign(new Error("Укажите имя"), { status: 400 });
   if (method === "delivery" && address.length < 5) throw Object.assign(new Error("Укажите адрес"), { status: 400 });
+  if (method === "delivery" && !isDeliveryCity(addressCity || cityFromAddress(address))) {
+    throw Object.assign(new Error("Доставка доступна только по городу Сатпаев"), { status: 400 });
+  }
   const expectedTotalMinor = body && body.expectedTotalMinor != null ? Number(body.expectedTotalMinor) : null;
   if (expectedTotalMinor !== null && (!Number.isSafeInteger(expectedTotalMinor) || expectedTotalMinor < 0)) {
     throw Object.assign(new Error("Некорректная сумма"), { status: 400 });
@@ -288,7 +345,21 @@ async function createOrder(token, body, idempotencyKey) {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [String(body.cartToken || token)]);
     const cart = await cartByToken(client, token);
-    const reqHash = requestHash(cart.id, { name, phone: customerPhone, address, method, comment: text(customer.comment, 1000), payment: text(customer.payment, 40) }, method, expectedTotalMinor);
+    if (buyer) customerPhone = buyer.phoneNormalized;
+    const hashCustomer = {
+      name,
+      phone: customerPhone,
+      address,
+      method,
+      comment: text(customer.comment, 1000),
+      payment: text(customer.payment, 40),
+      paymentMethod,
+      deliveryDate: deliveryWindow ? deliveryWindow.date : null,
+      deliveryWindowStart: deliveryWindow ? deliveryWindow.start : null,
+      deliveryWindowEnd: deliveryWindow ? deliveryWindow.end : null,
+      ...(buyer ? { buyerCustomerId: buyer.id } : {})
+    };
+    const reqHash = requestHash(cart.id, hashCustomer, method, expectedTotalMinor);
     const prior = await client.query(
       "SELECT request_hash, order_id, response FROM public.order_idempotency WHERE store_id=$1 AND idempotency_key=$2 FOR UPDATE",
       [cart.store_id, idempotencyKey]
@@ -320,13 +391,43 @@ async function createOrder(token, body, idempotencyKey) {
         throw Object.assign(new Error("Цена изменилась"), { status: 409, quote });
       }
     }
-    const customerRow = await client.query(
-      `INSERT INTO public.customers(phone, full_name, locale) VALUES ($1,$2,'ru')
-       ON CONFLICT (phone) DO UPDATE SET full_name=EXCLUDED.full_name, updated_at=now()
-       RETURNING id`,
-      [customerPhone, name]
-    );
-    const customerId = customerRow.rows[0].id;
+    let customerId;
+    if (buyer) {
+      customerId = buyer.id;
+    } else {
+      const classification = customerPhoneNormalization(customerPhone);
+      if (classification.state === "supported" && classification.normalized) {
+        const candidates = await lockAndFindCustomersByNormalizedPhone(client, classification.normalized);
+        if (candidates.length > 1) {
+          throw Object.assign(new Error("Не удалось определить покупателя"), { status: 409 });
+        }
+        if (candidates.length === 1) {
+          customerId = candidates[0].id;
+        } else {
+          const customerRow = await client.query(
+            `INSERT INTO public.customers(phone, full_name, locale, phone_normalized, phone_normalized_state)
+             VALUES ($1,$2,'ru',$3,$4)
+             ON CONFLICT (phone) DO UPDATE SET
+               full_name = public.customers.full_name,
+               updated_at = now()
+             RETURNING id`,
+            [customerPhone, name, classification.normalized, classification.state]
+          );
+          customerId = customerRow.rows[0].id;
+        }
+      } else {
+        const customerRow = await client.query(
+          `INSERT INTO public.customers(phone, full_name, locale, phone_normalized, phone_normalized_state)
+           VALUES ($1,$2,'ru',$3,$4)
+           ON CONFLICT (phone) DO UPDATE SET
+             full_name = public.customers.full_name,
+             updated_at = now()
+           RETURNING id`,
+          [customerPhone, name, classification.normalized, classification.state]
+        );
+        customerId = customerRow.rows[0].id;
+      }
+    }
     const period = new Date().toISOString().slice(0,10).replace(/-/g, "");
     const counter = await client.query(
       `INSERT INTO public.order_counters(store_id, period, last_value) VALUES ($1,$2,1)
@@ -340,13 +441,20 @@ async function createOrder(token, body, idempotencyKey) {
     await client.query(
       `INSERT INTO public.orders(id,store_id,order_number,customer_id,status,payment_status,fulfillment_type,locale,currency,
         subtotal_minor,discount_minor,delivery_minor,total_minor,item_count,customer_name,customer_phone,delivery_address,comment,
-        idempotency_key,public_token_hash,public_token_expires_at)
-       VALUES ($1,$2,$3,$4,'pending','unpaid',$5,'ru',$6,$7,0,$8,$9,$10,$11,$12,$13,$14,$15,$16,now()+interval '30 days')`,
+        idempotency_key,public_token_hash,public_token_expires_at,payment_method,delivery_date,delivery_window_start,delivery_window_end)
+       VALUES ($1,$2,$3,$4,'pending','unpaid',$5,'ru',$6,$7,0,$8,$9,$10,$11,$12,$13,$14,$15,$16,now()+interval '30 days',$17,$18,$19,$20)`,
       [orderId, cart.store_id, orderNumber, customerId, method, store.rows[0].currency || "KZT", subtotalMinor, deliveryMinor, totalMinor,
        items.reduce((sum, item) => sum + Number(item.quantity), 0), name, customerPhone,
        method === "delivery" ? JSON.stringify({ address }) : null, text(customer.comment, 1000), idempotencyKey,
-       sha256(accessToken)]
+       sha256(accessToken), paymentMethod, deliveryWindow ? deliveryWindow.date : null,
+       deliveryWindow ? deliveryWindow.start : null, deliveryWindow ? deliveryWindow.end : null]
     );
+    if (buyer) {
+      await client.query(
+        "INSERT INTO public.customer_order_claims(order_id, customer_id, claim_method) VALUES ($1,$2,'session')",
+        [orderId, buyer.id]
+      );
+    }
     let lineNo = 0;
     for (const item of items) {
       lineNo += 1;
@@ -381,19 +489,146 @@ async function createOrder(token, body, idempotencyKey) {
   } finally { client.release(); }
 }
 
+async function listCustomerOrders(customerId, { limit = 50, offset = 0 } = {}) {
+  const client = await getPool().connect();
+  try {
+    const result = await client.query(
+      `SELECT o.id,o.order_number,o.status,o.payment_status,o.fulfillment_type,o.currency,
+              o.subtotal_minor,o.delivery_minor,o.total_minor,o.item_count,o.placed_at,
+              o.delivery_date,o.delivery_window_start,o.delivery_window_end
+         FROM public.orders o
+         JOIN public.customer_order_claims c ON c.order_id=o.id
+        WHERE c.customer_id=$1 AND o.customer_id=c.customer_id
+        ORDER BY o.placed_at DESC
+        LIMIT $2 OFFSET $3`,
+      [customerId, Math.max(1, Math.min(200, Number(limit) || 50)), Math.max(0, Number(offset) || 0)]
+    );
+    return result.rows.map((o) => ({
+      id: o.id,
+      number: o.order_number,
+      status: o.status,
+      paymentStatus: o.payment_status,
+      fulfillmentType: o.fulfillment_type,
+      currency: o.currency,
+      subtotalMinor: Number(o.subtotal_minor),
+      deliveryMinor: Number(o.delivery_minor),
+      totalMinor: Number(o.total_minor),
+      itemCount: Number(o.item_count),
+      deliveryDate: databaseDateOnly(o.delivery_date),
+      deliveryWindowStart: o.delivery_window_start || null,
+      deliveryWindowEnd: o.delivery_window_end || null,
+      placedAt: o.placed_at
+    }));
+  } finally { client.release(); }
+}
+
+async function getCustomerOrder(customerId, orderId) {
+  const client = await getPool().connect();
+  try {
+    const result = await client.query(
+      `SELECT o.*
+         FROM public.orders o
+         JOIN public.customer_order_claims c ON c.order_id=o.id
+        WHERE o.id=$1 AND c.customer_id=$2 AND o.customer_id=c.customer_id`,
+      [orderId, customerId]
+    );
+    if (!result.rows[0]) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
+    return serializeOrder(client, result.rows[0]);
+  } finally { client.release(); }
+}
+
+async function createOrder(token, body, idempotencyKey) {
+  return createOrderInternal(token, body, idempotencyKey, null);
+}
+
+async function createOrderForBuyer(buyerSessionToken, token, body, idempotencyKey) {
+  const session = await requireBuyerSession(buyerSessionToken);
+  return createOrderInternal(token, body, idempotencyKey, {
+    id: session.customerId,
+    phoneNormalized: session.customer.phone,
+    displayName: session.customer.displayName || session.fullName
+  });
+}
+
+async function customerListOrdersForBuyer(buyerSessionToken, options = {}) {
+  const session = await requireBuyerSession(buyerSessionToken);
+  return listCustomerOrders(session.customerId, options);
+}
+
+async function customerGetOrderForBuyer(buyerSessionToken, orderId) {
+  const session = await requireBuyerSession(buyerSessionToken);
+  return getCustomerOrder(session.customerId, orderId);
+}
+
 async function publicGetOrder(orderId, token) {
   if (!token || !String(token).trim()) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
   const client = await getPool().connect();
   try { return await publicOrder(client, orderId, token); } finally { client.release(); }
 }
 
-async function adminListOrders(storeId) {
+async function adminListOrders(storeId, options = {}) {
+  const limit = Math.max(1, Math.min(500, Number(options.limit) || 200));
+  const offset = Math.max(0, Number(options.offset) || 0);
   const result = await getPool().query(
-    `SELECT id,order_number,status,payment_status,fulfillment_type,currency,subtotal_minor,delivery_minor,total_minor,
-            item_count,customer_name,customer_phone,placed_at,updated_at
-       FROM public.orders WHERE store_id=$1 ORDER BY placed_at DESC LIMIT 200`, [storeId]
+    `SELECT o.id,o.order_number,o.status,o.payment_status,o.fulfillment_type,o.currency,
+            o.subtotal_minor,o.delivery_minor,o.total_minor,o.item_count,
+            o.customer_name,o.customer_phone,o.delivery_address,
+            o.delivery_date,o.delivery_window_start,o.delivery_window_end,
+            o.placed_at,o.updated_at,
+            COALESCE(
+              json_agg(
+                json_build_object(
+                  'name', oi.name_ru,
+                  'quantity', oi.quantity,
+                  'unitPriceMinor', oi.unit_price_minor,
+                  'lineTotalMinor', oi.line_total_minor,
+                  'unitLabel', oi.unit_label
+                ) ORDER BY oi.line_no
+              ) FILTER (WHERE oi.id IS NOT NULL),
+              '[]'::json
+            ) AS items
+       FROM public.orders o
+       LEFT JOIN public.order_items oi ON oi.order_id=o.id
+      WHERE o.store_id=$1
+      GROUP BY o.id
+      ORDER BY o.placed_at DESC, o.id DESC
+      LIMIT $2 OFFSET $3`, [storeId, limit, offset]
   );
-  return result.rows.map((o) => ({ id: o.id, number: o.order_number, status: o.status, paymentStatus: o.payment_status, fulfillmentType: o.fulfillment_type, currency: o.currency, subtotalMinor: Number(o.subtotal_minor), deliveryMinor: Number(o.delivery_minor), totalMinor: Number(o.total_minor), itemCount: Number(o.item_count), customerName: o.customer_name, customerPhone: o.customer_phone, placedAt: o.placed_at }));
+  return result.rows.map((o) => ({
+    id: o.id,
+    number: o.order_number,
+    status: o.status,
+    paymentStatus: o.payment_status,
+    fulfillmentType: o.fulfillment_type,
+    currency: o.currency,
+    subtotalMinor: Number(o.subtotal_minor),
+    deliveryMinor: Number(o.delivery_minor),
+    totalMinor: Number(o.total_minor),
+    itemCount: Number(o.item_count),
+    customerName: o.customer_name,
+    customerPhone: o.customer_phone,
+    deliveryAddress: o.delivery_address || null,
+    deliveryDate: databaseDateOnly(o.delivery_date),
+    deliveryWindowStart: o.delivery_window_start || null,
+    deliveryWindowEnd: o.delivery_window_end || null,
+    items: Array.isArray(o.items) ? o.items.map((item) => ({
+      name: item.name,
+      quantity: Number(item.quantity),
+      unitPriceMinor: Number(item.unitPriceMinor),
+      lineTotalMinor: Number(item.lineTotalMinor),
+      unitLabel: item.unitLabel
+    })) : [],
+    placedAt: o.placed_at,
+    updatedAt: o.updated_at
+  }));
+}
+
+async function adminCountOrders(storeId) {
+  const result = await getPool().query(
+    "SELECT count(*)::int AS total FROM public.orders WHERE store_id=$1",
+    [storeId]
+  );
+  return Number(result.rows[0] && result.rows[0].total ? result.rows[0].total : 0);
 }
 
 async function adminGetOrder(storeId, orderId) {
@@ -502,6 +737,12 @@ function poolStats() {
   return { total: Number(pool.totalCount || 0), idle: Number(pool.idleCount || 0), waiting: Number(pool.waitingCount || 0), max: Number((poolConfig() || {}).max || 0) };
 }
 
-async function close() { if (pool) await pool.end(); }
+async function close() {
+  if (buyerAuthService && typeof buyerAuthService.close === "function") {
+    await buyerAuthService.close().catch(() => {});
+    buyerAuthService = null;
+  }
+  if (pool) await pool.end();
+}
 
-module.exports = { getPool, poolStats, checkPublicRate, replaceCart, createCart, getCart, addItem, updateItem, removeItem, clearCart, createOrder, publicGetOrder, adminListOrders, adminGetOrder, revokeToken, close, orderToken, sha256 };
+module.exports = { getPool, poolStats, checkPublicRate, replaceCart, createCart, getCart, addItem, updateItem, removeItem, clearCart, createOrder, createOrderForBuyer, customerListOrdersForBuyer, customerGetOrderForBuyer, publicGetOrder, adminListOrders, adminCountOrders, adminGetOrder, revokeToken, close, orderToken, sha256 };

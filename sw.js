@@ -2,7 +2,7 @@
 "use strict";
 
 const CACHE_PREFIX = "nissomarket-static-";
-const CACHE_VERSION = "v25";
+const CACHE_VERSION = "v27";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const OFFLINE_URL = "/offline.html";
 
@@ -34,10 +34,10 @@ const PRECACHE = [
   "/assets/icons/maskable-512.png",
   "/assets/img/logo.png",
   "/assets/img/hero.jpg",
-  "/assets/fonts/manrope-cyrillic.woff2",
-  "/assets/fonts/manrope-latin.woff2",
-  "/assets/fonts/unbounded-cyrillic.woff2",
-  "/assets/fonts/unbounded-latin.woff2"
+  "/assets/fonts/inter-cyrillic-ext.woff2",
+  "/assets/fonts/inter-cyrillic.woff2",
+  "/assets/fonts/inter-latin-ext.woff2",
+  "/assets/fonts/inter-latin.woff2"
 ];
 
 const STATIC_PATHS = new Set([
@@ -65,7 +65,15 @@ function isPrivatePath(pathname) {
   return pathname.startsWith("/api/") ||
     pathname === "/api" ||
     pathname.startsWith("/admin") ||
-    pathname.startsWith("/auth");
+    pathname.startsWith("/auth") ||
+    pathname === "/login.html" ||
+    pathname === "/register.html" ||
+    pathname === "/recovery.html" ||
+    pathname === "/account.html" ||
+    pathname === "/addresses.html" ||
+    pathname === "/order.html" ||
+    pathname === "/profile.html" ||
+    pathname === "/orders.html";
 }
 
 function isCacheableStatic(pathname) {

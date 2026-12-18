@@ -52,6 +52,9 @@ function orderBody(overrides = {}) {
       payment: "QR",
       comment: "synthetic test order"
     },
+    deliveryDate: "2099-01-01",
+    deliveryWindowStart: "2099-01-01T04:00:00.000Z",
+    deliveryWindowEnd: "2099-01-01T06:00:00.000Z",
     ...overrides
   };
 }
@@ -124,6 +127,9 @@ test("order creation calculates totals, stores item snapshot and returns an acce
   assert.equal(info.order.deliveryMinor, info.deliveryMinor);
   assert.equal(info.order.itemCount, 1);
   assert.equal(info.order.customer.phone, customer.phone);
+  assert.equal(info.order.deliveryDate, "2099-01-01");
+  assert.equal(info.order.deliveryWindowStart, "2099-01-01T04:00:00.000Z");
+  assert.equal(info.order.deliveryWindowEnd, "2099-01-01T06:00:00.000Z");
   assert.equal(info.order.items[0].quantity, 1);
   assert.match(info.order.number, /^NS-\d{8}-\d{6}$/);
 });
@@ -157,6 +163,17 @@ test("order creation is idempotent for the same key and rejects a conflicting re
     body: orderBody({ customer: { ...body.customer, name: "Different name" }, expectedTotalMinor: subtotal + delivery })
   });
   assert.equal(conflict.status, 409);
+  const slotConflict = await client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": cartToken, "Idempotency-Key": key },
+    body: orderBody({
+      deliveryDate: "2099-01-02",
+      deliveryWindowStart: "2099-01-02T04:00:00.000Z",
+      deliveryWindowEnd: "2099-01-02T06:00:00.000Z",
+      expectedTotalMinor: subtotal + delivery
+    })
+  });
+  assert.equal(slotConflict.status, 409);
 });
 
 test("invalid order requests are rejected", async () => {
@@ -338,4 +355,166 @@ test("cart and checkout input validation rejects SQL-injection-like identifiers"
     body: { productId: "' OR 1=1 --", quantity: 1 }
   });
   assert.equal(result.status, 404);
+});
+
+
+test("guest checkout persists all three payment methods", async () => {
+  for (const [label, code] of [["Наличные", "cash"], ["Удалённая оплата", "remote"], ["QR", "qr"]]) {
+    const { client, cartToken } = await cartWithProduct(product.legacyId, 1);
+    const response = await client.request("/api/orders", {
+      method: "POST",
+      headers: { "X-Cart-Token": cartToken, "Idempotency-Key": fx.uid("guest-payment-" + code) },
+      body: {
+        customer: {
+          name: customer.name,
+          phone: customer.phone,
+          method: "pickup",
+          payment: label,
+          comment: "guest payment method " + code
+        },
+        expectedTotalMinor: product.priceMinor
+      }
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    assert.equal(response.body.order.paymentMethod, code);
+    const saved = await admin.query("SELECT payment_method FROM public.orders WHERE id=$1", [response.body.order.id]);
+    assert.equal(saved.rows[0].payment_method, code);
+  }
+});
+
+test("delivery slot endpoint returns approved windows and hides past dates", async () => {
+  const client = new TestHttpClient(app.base);
+  const future = await client.request("/api/delivery-slots?date=2099-01-01");
+  assert.equal(future.status, 200);
+  assert.deepEqual(future.body.slots.map((slot) => slot.label), [
+    "09:00–11:00", "11:00–13:00", "13:00–15:00",
+    "15:00–17:00", "17:00–19:00", "19:00–21:00"
+  ]);
+  const past = await client.request("/api/delivery-slots?date=2020-01-01");
+  assert.equal(past.status, 200);
+  assert.equal(past.body.slots.length, 0);
+  const invalid = await client.request("/api/delivery-slots?date=not-a-date");
+  assert.equal(invalid.status, 400);
+});
+
+test("delivery requires an approved scheduled window and pickup does not", async () => {
+  const pastCart = await cartWithProduct(product.legacyId, 1);
+  const past = await pastCart.client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": pastCart.cartToken, "Idempotency-Key": fx.uid("delivery-past") },
+    body: orderBody({
+      deliveryDate: "2020-01-01",
+      deliveryWindowStart: "2020-01-01T04:00:00.000Z",
+      deliveryWindowEnd: "2020-01-01T06:00:00.000Z"
+    })
+  });
+  assert.equal(past.status, 400, JSON.stringify(past.body));
+
+  const outOfHoursCart = await cartWithProduct(product.legacyId, 1);
+  const outOfHours = await outOfHoursCart.client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": outOfHoursCart.cartToken, "Idempotency-Key": fx.uid("delivery-hours") },
+    body: orderBody({
+      deliveryDate: "2099-01-01",
+      deliveryWindowStart: "2099-01-01T01:00:00.000Z",
+      deliveryWindowEnd: "2099-01-01T03:00:00.000Z"
+    })
+  });
+  assert.equal(outOfHours.status, 400, JSON.stringify(outOfHours.body));
+
+  const pickupCart = await cartWithProduct(product.legacyId, 1);
+  const pickup = await pickupCart.client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": pickupCart.cartToken, "Idempotency-Key": fx.uid("delivery-pickup-no-window") },
+    body: orderBody({
+      customer: { ...orderBody().customer, method: "pickup", address: "" },
+      deliveryDate: "",
+      deliveryWindowStart: "",
+      deliveryWindowEnd: ""
+    })
+  });
+  assert.equal(pickup.status, 201, JSON.stringify(pickup.body));
+});
+
+test("delivery accepts Satpayev, rejects other cities and leaves pickup unchanged", async () => {
+  const city = "Сатпаев";
+  const satpayevCart = await cartWithProduct(product.legacyId, 1);
+  const accepted = await satpayevCart.client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": satpayevCart.cartToken, "Idempotency-Key": fx.uid("delivery-zone") },
+    body: orderBody({
+      customer: {
+        ...orderBody().customer,
+        city,
+        address: "мкр. 4, дом 1",
+        method: "delivery"
+      }
+    })
+  });
+  assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
+
+  const otherCart = await cartWithProduct(product.legacyId, 1);
+  const rejected = await otherCart.client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": otherCart.cartToken, "Idempotency-Key": fx.uid("delivery-zone-other") },
+    body: orderBody({
+      customer: {
+        ...orderBody().customer,
+        city: "Алматы",
+        address: "Абая, 1",
+        method: "delivery"
+      }
+    })
+  });
+  assert.equal(rejected.status, 400, JSON.stringify(rejected.body));
+  assert.match(rejected.body.error, /Сатпаев/);
+
+  const pickupCart = await cartWithProduct(product.legacyId, 1);
+  const pickup = await pickupCart.client.request("/api/orders", {
+    method: "POST",
+    headers: { "X-Cart-Token": pickupCart.cartToken, "Idempotency-Key": fx.uid("delivery-zone-pickup") },
+    body: orderBody({
+      customer: {
+        ...orderBody().customer,
+        city: "Алматы",
+        address: "Абая, 1",
+        method: "pickup"
+      }
+    })
+  });
+  assert.equal(pickup.status, 201, JSON.stringify(pickup.body));
+});
+
+test("admin order list paginates and reports totals beyond the first 200 orders", async () => {
+  const prefix = "page-test-" + crypto.randomUUID();
+  const bulk = await admin.query(
+    `INSERT INTO public.orders(
+       store_id,order_number,customer_id,fulfillment_type,locale,currency,
+       subtotal_minor,discount_minor,delivery_minor,total_minor,item_count,
+       customer_name,customer_phone,delivery_address,idempotency_key,
+       delivery_date,delivery_window_start,delivery_window_end)
+     SELECT $1, $2 || '-' || lpad(g::text,4,'0'), $3, 'delivery','ru','KZT',
+            1000,0,0,1000,0,$4,$5,'{"address":"Bulk pagination address"}'::jsonb,
+            $2 || '-key-' || lpad(g::text,4,'0'), DATE '2099-01-06',
+            TIMESTAMP '2099-01-06 09:00' AT TIME ZONE 'Asia/Almaty',
+            TIMESTAMP '2099-01-06 11:00' AT TIME ZONE 'Asia/Almaty'
+       FROM generate_series(1,205) AS g
+     RETURNING id`,
+    [fx.STORE_ID, prefix, customer.id, customer.name, customer.phone]
+  );
+  const client = await loginAs(owner);
+  const first = await client.request("/api/admin/orders?limit=200&offset=0");
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.orders.length, 200);
+  assert.equal(first.body.limit, 200);
+  assert.equal(first.body.offset, 0);
+  assert.ok(first.body.total >= first.body.orders.length);
+  assert.equal(first.body.hasMore, true);
+  const second = await client.request("/api/admin/orders?limit=200&offset=200");
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.offset, 200);
+  assert.ok(second.body.orders.length >= 5);
+  assert.equal(second.body.orders.some((order) => bulk.rows.some((row) => row.id === order.id)), true);
+  const firstIds = new Set(first.body.orders.map((order) => order.id));
+  assert.equal(second.body.orders.some((order) => firstIds.has(order.id)), false);
 });

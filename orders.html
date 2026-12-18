@@ -5,10 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Мои заказы — Nissomarket</title>
   <meta name="description" content="История ваших заказов в Nissomarket. Повторите заказ в WhatsApp в один клик.">
+  <meta name="robots" content="noindex, nofollow">
   <meta name="theme-color" content="#F6F2EA">
   <link rel="icon" href="assets/img/favicon.png">
-  <link rel="preload" href="assets/fonts/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
-  <link rel="preload" href="assets/fonts/unbounded-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="assets/fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <meta name="apple-mobile-web-app-title" content="Nissomarket">
@@ -52,7 +53,7 @@
         <a href="index.html">Главная</a>
         <a href="catalog.html">Каталог</a>
         <a href="orders.html">Заказы</a>
-        <a href="profile.html">Профиль</a>
+        <a href="profile.html">История на устройстве</a>
         <a href="index.html#delivery">Доставка</a>
       </nav>
       <div class="header-actions">
@@ -63,6 +64,9 @@
           <button class="is-active" type="button" data-lang="ru">RU</button>
           <button type="button" data-lang="kz">KZ</button>
         </div>
+        <a class="btn btn-ghost btn-sm buyer-nav-header" href="login.html" data-buyer-nav aria-busy="true">
+          <span class="buyer-nav-label" data-buyer-nav-label>Войти</span>
+        </a>
         <a class="btn btn-dark btn-sm" href="catalog.html">
           <svg class="icon"><use href="#i-bag"/></svg>
           В магазин
@@ -127,8 +131,8 @@
     <a class="app-nav__item is-active" href="orders.html" aria-current="page">
       <svg class="icon"><use href="#i-receipt"/></svg><span>Заказы</span>
     </a>
-    <a class="app-nav__item" href="profile.html">
-      <svg class="icon"><use href="#i-user"/></svg><span>Профиль</span>
+    <a class="app-nav__item" href="login.html" data-buyer-nav aria-busy="true">
+      <svg class="icon"><use href="#i-user"/></svg><span class="buyer-nav-label" data-buyer-nav-label>Войти</span>
     </a>
   </nav>
 
@@ -143,6 +147,8 @@
   <script src="js/order-store.js"></script>
   <script src="js/server-cart.js"></script>
   <script src="js/orders.js"></script>
+  <script src="js/buyer-auth-client.js"></script>
+  <script src="js/buyer-nav.js"></script>
   <script src="js/pwa.js"></script>
 </body>
 </html>

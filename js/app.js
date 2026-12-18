@@ -58,17 +58,29 @@
   };
   const getProduct = (id) => PRODUCTS.find((product) => product.id === id);
   const toNumber = (value) => Math.max(0, Math.min(99, parseInt(value, 10) || 0));
-
-  /* ---------- Состояние ---------- */
-  let cart = readStorage(cfg.storage.cart, []);
-  if (!Array.isArray(cart)) cart = [];
-  cart = cart
-    .filter((line) => line && getProduct(line.id))
+  const normalizeCartLines = (items) => (Array.isArray(items) ? items : [])
+    .filter((line) => line && typeof line.id === "string" && line.id)
     .map((line) => ({
       id: line.id,
       size: line.size || null,
       qty: Math.max(1, toNumber(line.qty))
     }));
+
+  /* ---------- Состояние ---------- */
+  let cart = normalizeCartLines(readStorage(cfg.storage.cart, []));
+
+  async function hydrateCartAfterCatalog() {
+    try {
+      if (window.NissoServerCart && typeof window.NissoServerCart.ensureCart === "function") {
+        await window.NissoServerCart.ensureCart();
+      }
+    } catch (error) {
+      /* Keep the local mirror when the cart endpoint is temporarily unavailable. */
+    }
+    const stored = OrderStore && typeof OrderStore.readCart === "function" ? OrderStore.readCart() : cart;
+    cart = normalizeCartLines(stored).filter((line) => getProduct(line.id));
+    updateCartUI();
+  }
 
   let activeFilter = "all";
   let searchQuery = "";
@@ -83,6 +95,11 @@
   let lastFocusedElement = null;
   let lastCartSnapshot = null;
   let checkoutSubmitting = false;
+  let checkoutOpening = false;
+  let buyerCheckoutIdentity = null;
+  let buyerAddresses = [];
+  let lastSavedAddressId = "";
+  let deliverySlotData = null;
   let stateRecoveryError = null;
   let productLoadState = "idle";
   let productLoadPromise = null;
@@ -102,6 +119,11 @@
     return Number(cfg.deliveryFee || 0);
   };
   const deliveryFor = (method) => deliveryForAmount(method, cartSubtotal());
+  const isSatpayevCity = (value) => {
+    const normalized = String(value || "").replace(/ё/g, "е").toLowerCase()
+      .replace(/^(?:г\.?|город|қала)\s+/u, "").replace(/[.,]/g, " ").replace(/\s+/g, " ").trim();
+    return ["сатпаев", "сәтбаев", "satpayev", "satpaev"].includes(normalized);
+  };
   const checkoutMethod = () => {
     const checked = $('input[name="method"]:checked', $("#checkoutForm"));
     return checked ? checked.value : "delivery";
@@ -215,6 +237,7 @@
           renderCategoryOptions();
           renderProducts();
         }
+        await hydrateCartAfterCatalog();
         applyReadOnlyState();
         if ($("[data-checkout-modal]").classList.contains("is-open")) {
           updateDeliveryUI();
@@ -229,6 +252,7 @@
           renderCategoryOptions();
           renderProducts();
         }
+        await hydrateCartAfterCatalog();
         applyReadOnlyState();
         return { ok: false, error, products: PRODUCTS };
       } finally {
@@ -1222,7 +1246,161 @@
     $("[data-summary-total]").textContent = money(subtotal + delivery);
   }
 
-  function openCheckout() {
+  function applyBuyerCheckoutIdentity(identity) {
+    const nameInput = $("#customerName");
+    const phoneInput = $("#customerPhone");
+    if (!nameInput || !phoneInput) return;
+    if (identity) {
+      nameInput.value = identity.name || "";
+      phoneInput.value = identity.phone || "";
+      nameInput.readOnly = true;
+      phoneInput.readOnly = true;
+      buyerCheckoutIdentity = identity;
+      return;
+    }
+    if (buyerCheckoutIdentity) {
+      if (nameInput.value === buyerCheckoutIdentity.name) nameInput.value = "";
+      if (phoneInput.value === buyerCheckoutIdentity.phone) phoneInput.value = "";
+    }
+    nameInput.readOnly = false;
+    phoneInput.readOnly = false;
+    buyerCheckoutIdentity = null;
+  }
+
+  async function loadBuyerCheckoutIdentity() {
+    const buyer = window.NissoBuyer;
+    if (!buyer || !buyer.api || typeof buyer.api.me !== "function") {
+      applyBuyerCheckoutIdentity(null);
+      return;
+    }
+    try {
+      const me = await buyer.api.me();
+      if (!me || !me.authenticated) {
+        applyBuyerCheckoutIdentity(null);
+        return;
+      }
+      const customer = me.customer || {};
+      applyBuyerCheckoutIdentity({
+        name: customer.displayName || me.fullName || "",
+        phone: customer.phone || ""
+      });
+    } catch (error) {
+      /* Account lookup failure must not block checkout; the form stays usable. */
+    }
+  }
+
+  function resetBuyerCheckoutAddresses() {
+    const field = $("[data-saved-address-field]");
+    const select = $("[data-saved-address]");
+    const addressInput = $("#customerAddress");
+    const cityInput = $("#customerCity");
+    if (addressInput && lastSavedAddressId) addressInput.value = "";
+    if (addressInput) addressInput.readOnly = false;
+    if (cityInput) {
+      cityInput.readOnly = false;
+      if (lastSavedAddressId) cityInput.value = "Сатпаев";
+    }
+    if (select) select.innerHTML = "";
+    if (field) field.hidden = true;
+    buyerAddresses = [];
+    lastSavedAddressId = "";
+  }
+
+  function applySavedBuyerAddress() {
+    const field = $("[data-saved-address-field]");
+    const select = $("[data-saved-address]");
+    const addressInput = $("#customerAddress");
+    const cityInput = $("#customerCity");
+    if (!field || !select || !addressInput) return;
+    if (!buyerCheckoutIdentity || !buyerAddresses.length) {
+      resetBuyerCheckoutAddresses();
+      return;
+    }
+    field.hidden = checkoutMethod() === "pickup";
+    const selected = buyerAddresses.find((address) => address.id === select.value);
+    if (selected) {
+      addressInput.value = selected.formattedAddress || "";
+      addressInput.readOnly = true;
+      if (cityInput) {
+        cityInput.value = selected.city || "Сатпаев";
+        cityInput.readOnly = true;
+      }
+      lastSavedAddressId = selected.id;
+      return;
+    }
+    if (lastSavedAddressId) {
+      addressInput.value = "";
+      if (cityInput) cityInput.value = "Сатпаев";
+    }
+    addressInput.readOnly = false;
+    if (cityInput) cityInput.readOnly = false;
+    lastSavedAddressId = "";
+  }
+
+  async function loadBuyerCheckoutAddresses() {
+    const field = $("[data-saved-address-field]");
+    const select = $("[data-saved-address]");
+    const buyer = window.NissoBuyer;
+    if (!field || !select || !buyerCheckoutIdentity || !buyer || !buyer.api || typeof buyer.api.listAddresses !== "function") {
+      resetBuyerCheckoutAddresses();
+      return;
+    }
+    let list = [];
+    try {
+      const data = await buyer.api.listAddresses();
+      list = Array.isArray(data.addresses) ? data.addresses : [];
+    } catch (error) {
+      list = [];
+    }
+    if (!buyerCheckoutIdentity || !list.length) {
+      resetBuyerCheckoutAddresses();
+      return;
+    }
+    buyerAddresses = list;
+    select.innerHTML = '<option value="">' + esc(t("Новый адрес")) + "</option>" + list.map((address) => {
+      const label = address.label ? address.label + " — " : "";
+      return '<option value="' + esc(address.id) + '">' + esc(label + (address.formattedAddress || "")) + "</option>";
+    }).join("");
+    const preferred = list.find((address) => address.isDefault) || list[0];
+    select.value = preferred.id;
+    field.hidden = checkoutMethod() === "pickup";
+    applySavedBuyerAddress();
+  }
+
+  async function loadDeliverySlots(date) {
+    const dateInput = $("#customerDeliveryDate");
+    const slotSelect = $("#customerDeliverySlot");
+    if (!dateInput || !slotSelect) return;
+    try {
+      const query = date ? "?date=" + encodeURIComponent(date) : "";
+      const response = await fetch("/api/delivery-slots" + query, { headers: { Accept: "application/json" } });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        deliverySlotData = null;
+        slotSelect.innerHTML = '<option value="">' + esc(t("Нет доступных интервалов")) + "</option>";
+        slotSelect.disabled = true;
+        return;
+      }
+      deliverySlotData = data;
+      if (data.minDate) dateInput.min = data.minDate;
+      if (!date) dateInput.value = data.date || "";
+      else dateInput.value = date;
+      const slots = Array.isArray(data.slots) ? data.slots : [];
+      slotSelect.innerHTML = slots.length
+        ? slots.map((slot) => '<option value="' + esc(slot.start) + '" data-end="' + esc(slot.end) + '">' + esc(slot.label) + "</option>").join("")
+        : '<option value="">' + esc(t("Нет доступных интервалов")) + "</option>";
+      slotSelect.disabled = slots.length === 0;
+      if (slots.length) slotSelect.value = slots[0].start;
+    } catch (error) {
+      deliverySlotData = null;
+      if (slotSelect) {
+        slotSelect.innerHTML = '<option value="">' + esc(t("Нет доступных интервалов")) + "</option>";
+        slotSelect.disabled = true;
+      }
+    }
+  }
+
+  async function openCheckout() {
     if (pricesUnconfirmed()) {
       showToast(t("Цены не подтверждены. Повторите загрузку каталога."));
       return;
@@ -1231,15 +1409,24 @@
       showToast(t("Сначала добавьте что-нибудь в корзину"));
       return;
     }
-    hideToast();
-    closeCart(false);
-    lastFocusedElement = $("[data-open-cart]");
-    checkoutSubmitting = false;
-    setSubmitLoading(false);
-    const modal = $("[data-checkout-modal]");
-    updateDeliveryUI();
-    renderCheckoutSummary();
-    openModal(modal, "#customerName");
+    if (checkoutOpening) return;
+    checkoutOpening = true;
+    try {
+      await loadBuyerCheckoutIdentity();
+      await loadBuyerCheckoutAddresses();
+      await loadDeliverySlots();
+      hideToast();
+      closeCart(false);
+      lastFocusedElement = $("[data-open-cart]");
+      checkoutSubmitting = false;
+      setSubmitLoading(false);
+      const modal = $("[data-checkout-modal]");
+      updateDeliveryUI();
+      renderCheckoutSummary();
+      openModal(modal, "#customerName");
+    } finally {
+      checkoutOpening = false;
+    }
   }
 
   function closeCheckout(returnToCart = true) {
@@ -1257,11 +1444,25 @@
   function updateDeliveryUI() {
     const method = checkoutMethod();
     $("[data-address-field]").hidden = method === "pickup";
+    $("[data-city-field]").hidden = method === "pickup";
+    $("[data-delivery-date-field]").hidden = method === "pickup";
+    $("[data-delivery-slot-field]").hidden = method === "pickup";
+    const savedField = $("[data-saved-address-field]");
+    if (savedField) savedField.hidden = method === "pickup" || !buyerCheckoutIdentity || !buyerAddresses.length;
     $("[data-pickup-note]").hidden = method !== "pickup";
     const addressInput = $("#customerAddress");
+    const cityInput = $("#customerCity");
+    const dateInput = $("#customerDeliveryDate");
+    const slotSelect = $("#customerDeliverySlot");
     addressInput.required = method === "delivery";
+    if (cityInput) cityInput.required = method === "delivery";
+    if (dateInput) dateInput.required = method === "delivery";
+    if (slotSelect) slotSelect.required = method === "delivery";
     if (method === "pickup") {
       clearError("address");
+      clearError("city");
+      clearError("deliveryDate");
+      clearError("deliverySlot");
     }
     renderCheckoutSummary();
   }
@@ -1292,11 +1493,16 @@
   function validateCheckout() {
     const name = $("#customerName").value.trim();
     const phone = $("#customerPhone").value.trim();
+    const city = $("#customerCity").value.trim();
     const address = $("#customerAddress").value.trim();
+    const deliveryDate = $("#customerDeliveryDate").value;
+    const deliverySlot = $("#customerDeliverySlot");
+    const deliveryWindowStart = deliverySlot && !deliverySlot.disabled ? deliverySlot.value : "";
+    const deliveryWindowEnd = deliverySlot && deliverySlot.selectedOptions[0] ? (deliverySlot.selectedOptions[0].dataset.end || "") : "";
     const method = checkoutMethod();
     let firstInvalid = null;
 
-    ["name", "phone", "address"].forEach(clearError);
+    ["name", "phone", "city", "address", "deliveryDate", "deliverySlot"].forEach(clearError);
 
     if (name.length < 2) {
       setError("name", t("Укажите имя"));
@@ -1306,16 +1512,31 @@
       setError("phone", t("Введите телефон в формате +7 700 000 00 00"));
       firstInvalid = firstInvalid || $("#customerPhone");
     }
+    if (method === "delivery" && !city) {
+      setError("city", t("Укажите город"));
+      firstInvalid = firstInvalid || $("#customerCity");
+    } else if (method === "delivery" && !isSatpayevCity(city)) {
+      setError("city", t("Доставка доступна только по городу Сатпаев"));
+      firstInvalid = firstInvalid || $("#customerCity");
+    }
     if (method === "delivery" && address.length < 5) {
       setError("address", t("Укажите улицу, дом и квартиру"));
       firstInvalid = firstInvalid || $("#customerAddress");
+    }
+    if (method === "delivery" && !deliveryDate) {
+      setError("deliveryDate", t("Укажите дату доставки"));
+      firstInvalid = firstInvalid || $("#customerDeliveryDate");
+    }
+    if (method === "delivery" && !deliveryWindowStart) {
+      setError("deliverySlot", t("Выберите интервал доставки"));
+      firstInvalid = firstInvalid || $("#customerDeliverySlot");
     }
     if (firstInvalid) {
       firstInvalid.focus();
       return null;
     }
 
-    return { name, phone, address, method };
+    return { name, phone, city, address, method, deliveryDate, deliveryWindowStart, deliveryWindowEnd };
   }
 
   function makeOrderId() {
@@ -1329,10 +1550,29 @@
     return id;
   }
 
+  function orderDisplayNumber(order) {
+    return order && (order.number || order.id) || "—";
+  }
+
+  function formatDeliveryWindow(order) {
+    if (!order || !order.deliveryWindowStart) return "";
+    const start = new Date(order.deliveryWindowStart);
+    const end = new Date(order.deliveryWindowEnd || order.deliveryWindowStart);
+    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return "";
+    const locale = I18n && typeof I18n.dateLocale === "function" ? I18n.dateLocale() : "ru-RU";
+    const date = new Intl.DateTimeFormat(locale, {
+      timeZone: "Asia/Almaty", day: "2-digit", month: "2-digit", year: "numeric"
+    }).format(start);
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: "Asia/Almaty", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    });
+    return date + ", " + time.format(start) + "–" + time.format(end);
+  }
+
   function buildOrderMessage(order) {
     const lines = [];
     lines.push(t("Новый заказ") + " " + cfg.name);
-    lines.push("№ " + order.id);
+    lines.push("№ " + orderDisplayNumber(order));
     lines.push(order.dateLabel);
     lines.push("");
     lines.push(t("Состав заказа") + ":");
@@ -1356,6 +1596,9 @@
       lines.push(t("Адрес") + ": " + cfg.pickupAddress);
     } else {
       lines.push(t("Адрес") + ": " + order.customer.address);
+      if (order.deliveryWindowStart) {
+        lines.push(t("Интервал доставки") + ": " + formatDeliveryWindow(order));
+      }
     }
     lines.push(t("Оплата") + ": " + t(order.customer.payment));
     if (order.customer.comment) lines.push(t("Комментарий") + ": " + order.customer.comment);
@@ -1376,7 +1619,11 @@
   function setupCheckout() {
     const form = $("#checkoutForm");
     $$('input[name="method"]', form).forEach((input) => input.addEventListener("change", updateDeliveryUI));
-    ["name", "phone", "address"].forEach((field) => {
+    const savedAddress = $("[data-saved-address]");
+    if (savedAddress) savedAddress.addEventListener("change", applySavedBuyerAddress);
+    const deliveryDate = $("#customerDeliveryDate");
+    if (deliveryDate) deliveryDate.addEventListener("change", () => loadDeliverySlots(deliveryDate.value));
+    ["name", "phone", "city", "address"].forEach((field) => {
       const input = $("#customer" + field.charAt(0).toUpperCase() + field.slice(1));
       input.addEventListener("input", () => clearError(field));
     });
@@ -1430,11 +1677,19 @@
           subtotal,
           delivery,
           total: subtotal + delivery,
+          deliveryDate: customer.deliveryDate || "",
+          deliveryWindowStart: customer.deliveryWindowStart || "",
+          deliveryWindowEnd: customer.deliveryWindowEnd || "",
           customer: {
             name: customer.name,
             phone: customer.phone,
             method: customer.method,
-            address: customer.method === "pickup" ? cfg.pickupAddress : customer.address,
+            city: customer.city,
+            address: customer.method === "pickup"
+              ? cfg.pickupAddress
+              : (customer.city && !customer.address.toLowerCase().includes(customer.city.toLowerCase())
+                ? customer.city + ", " + customer.address
+                : customer.address),
             payment,
             comment
           }
@@ -1532,7 +1787,7 @@
   }
 
   function showSuccess(order, message) {
-    $("[data-success-id]").textContent = order.id;
+    $("[data-success-id]").textContent = orderDisplayNumber(order);
     $("[data-success-total]").textContent = money(order.total);
     $("[data-success-wa]").href = waLink(message);
     $("[data-copy-order]").dataset.orderMessage = message;

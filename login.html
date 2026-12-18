@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Вход — Nissomarket</title>
+  <meta name="description" content="Вход в личный кабинет покупателя Nissomarket.">
+  <meta name="theme-color" content="#F6F2EA">
+  <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32">
+  <link rel="preload" href="assets/fonts/inter-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/pwa.css">
+  <link rel="stylesheet" href="css/account.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon-180.png">
+</head>
+<body data-buyer-page="login">
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m3.5 10.5 8.5-7 8.5 7"/><path d="M5.5 9v11h13V9"/><path d="M9.5 20v-6h5v6"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="6" height="6" rx="1"/><rect x="14" y="4" width="6" height="6" rx="1"/><rect x="4" y="14" width="6" height="6" rx="1"/><rect x="14" y="14" width="6" height="6" rx="1"/></symbol>
+    <symbol id="i-bag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8.5h13l1 11h-15l1-11Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></symbol>
+    <symbol id="i-receipt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.8-4 3.3-6 7.5-6s6.7 2 7.5 6"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></symbol>
+  </svg>
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="logo" href="index.html" aria-label="Nissomarket — на главную">
+        <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+        <span class="logo-text">Nissomarket</span>
+      </a>
+      <nav class="main-nav" aria-label="Навигация">
+        <a href="index.html">Главная</a>
+        <a href="catalog.html">Каталог</a>
+        <a href="account.html#orders">Заказы</a>
+      </nav>
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Язык">
+          <button type="button" class="is-active" data-lang="ru">RU</button>
+          <button type="button" data-lang="kz">KZ</button>
+        </div>
+        <a class="btn btn-ghost btn-sm buyer-header-account buyer-nav-header" href="login.html" data-buyer-nav aria-busy="true"><span class="buyer-nav-label" data-buyer-nav-label>Войти</span></a>
+      </div>
+    </div>
+  </header>
+  <div class="buyer-toast" data-buyer-toast role="status" aria-live="polite" hidden></div>
+  <main class="buyer-page">
+    <div class="container buyer-shell buyer-shell--narrow">
+      <section class="buyer-card">
+        <p class="buyer-eyebrow">Личный кабинет</p>
+        <h1 class="buyer-title">Вход</h1>
+        <p class="buyer-subtitle">Войдите, чтобы смотреть свои заказы и управлять профилем.</p>
+        <div class="buyer-alert" data-login-alert role="status" hidden></div>
+        <form class="buyer-form" data-login-form novalidate>
+          <div class="buyer-field">
+            <label for="loginPhone">Телефон</label>
+            <input id="loginPhone" name="phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+7 700 000 00 00" required>
+          </div>
+          <div class="buyer-field">
+            <label for="loginPassword">Пароль</label>
+            <input id="loginPassword" name="password" type="password" autocomplete="current-password" minlength="12" required>
+          </div>
+          <div class="buyer-actions">
+            <button class="btn btn-dark btn-full" type="submit" data-login-submit data-busy-label="Входим...">Войти</button>
+          </div>
+        </form>
+        <p class="buyer-links"><a href="register.html">Нет аккаунта? Регистрация</a><a href="recovery.html">Забыли пароль?</a></p>
+      </section>
+    </div>
+  </main>
+  <nav class="app-nav" aria-label="Мобильная навигация">
+    <a class="app-nav__item" href="index.html"><svg class="icon"><use href="#i-home"/></svg><span>Главная</span></a>
+    <a class="app-nav__item" href="catalog.html"><svg class="icon"><use href="#i-grid"/></svg><span>Каталог</span></a>
+    <a class="app-nav__item" href="account.html#orders"><svg class="icon"><use href="#i-receipt"/></svg><span>Заказы</span></a>
+    <a class="app-nav__item is-active" href="login.html" data-buyer-nav aria-busy="true"><svg class="icon"><use href="#i-user"/></svg><span class="buyer-nav-label" data-buyer-nav-label>Войти</span></a>
+  </nav>
+  <script src="js/config.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/buyer-auth-client.js"></script>
+  <script src="js/buyer-auth-pages.js"></script>
+  <script src="js/buyer-nav.js"></script>
+  <script src="js/pwa.js"></script>
+</body>
+</html>
