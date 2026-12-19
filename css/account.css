@@ -81,7 +81,7 @@
 .buyer-order-card { display: block; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: #fff; transition: transform 0.2s, box-shadow 0.2s, border-color 0.2s; }
 .buyer-order-card:hover { border-color: var(--green); box-shadow: 0 8px 24px rgba(15, 45, 32, 0.07); transform: translateY(-1px); }
 .buyer-order-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 7px; }
-.buyer-order-number { font-family: var(--font-display); font-size: 14px; letter-spacing: -0.02em; }
+.buyer-order-number { font-family: var(--font-display); font-size: 19px; font-weight: 600; letter-spacing: -0.03em; line-height: 1.1; }
 .buyer-order-status { display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 100px; background: #f3f6f1; color: var(--green); font-size: 10px; font-weight: 800; }
 .buyer-order-meta { display: flex; flex-wrap: wrap; gap: 8px 14px; color: var(--muted); font-size: 11px; }
 .buyer-order-total { margin-left: auto; color: var(--ink); font-weight: 800; }

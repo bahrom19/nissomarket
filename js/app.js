@@ -1715,9 +1715,11 @@
           subtotal,
           delivery,
           total: subtotal + delivery,
-          deliveryDate: customer.deliveryDate || "",
-          deliveryWindowStart: customer.deliveryWindowStart || "",
-          deliveryWindowEnd: customer.deliveryWindowEnd || "",
+          ...(customer.method === "pickup" ? {} : {
+            deliveryDate: customer.deliveryDate || "",
+            deliveryWindowStart: customer.deliveryWindowStart || "",
+            deliveryWindowEnd: customer.deliveryWindowEnd || ""
+          }),
           customer: {
             name: customer.name,
             phone: customer.phone,

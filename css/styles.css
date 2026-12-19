@@ -2341,20 +2341,62 @@ html[lang="kk"] .orders-head h1 {
 .order-card:hover { border-color: rgba(25, 23, 19, 0.25); background: var(--surface); }
 .order-card-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
   padding: 18px 22px;
   border-bottom: 1px solid var(--line);
 }
+.order-heading { min-width: 0; }
+.order-eyebrow {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
 .order-id {
   display: block;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
+  color: var(--ink);
   font-family: var(--font-display);
-  font-size: 14px;
+  font-size: clamp(20px, 2.4vw, 26px);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.035em;
+  line-height: 1.05;
+  text-decoration: none;
 }
+a.order-id:hover, a.order-id:focus-visible { color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+.order-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+.order-method {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 100px;
+  background: rgba(36, 81, 47, 0.08);
+  color: var(--green);
+  font-size: 9px;
+  font-weight: 800;
+}
+.order-details-link {
+  color: var(--green);
+  font-size: 10px;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.order-details-link:hover, .order-details-link:focus-visible { color: var(--accent); }
 .order-card-head time { color: var(--muted); font-size: 10px; }
 .order-status {
   display: inline-flex;

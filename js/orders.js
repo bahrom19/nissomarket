@@ -39,6 +39,11 @@
     if (!I18n || I18n.lang !== "kz") return item.unit || "";
     return item.unitKz || (translations()[item.id] && translations()[item.id].unitKz) || item.unit || "";
   };
+  const itemAttributes = (item) => {
+    const unit = itemUnit(item);
+    const size = item.size == null ? "" : String(item.size).trim();
+    return [size && size !== unit ? size : "", unit].filter(Boolean);
+  };
 
   const readOrders = () => {
     try {
@@ -81,6 +86,10 @@
         if (data && data.order) {
           order.serverStatus = data.order.status;
           if (data.order.number) order.number = data.order.number;
+          if (data.order.placedAt) order.placedAt = data.order.placedAt;
+          if (data.order.fulfillmentType) {
+            order.customer = { ...(order.customer || {}), method: data.order.fulfillmentType };
+          }
           order.total = Number(data.order.totalMinor) / 100;
           order.subtotal = Number(data.order.subtotalMinor) / 100;
           order.delivery = Number(data.order.deliveryMinor) / 100;
@@ -95,9 +104,17 @@
   }
 
   function orderDate(order) {
+    const raw = order.placedAt || order.createdAt;
+    if (raw) {
+      const date = new Date(raw);
+      if (!Number.isNaN(date.getTime())) {
+        return date.toLocaleString(I18n ? I18n.dateLocale() : "ru-RU", {
+          day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
+        });
+      }
+    }
     if (order.dateLabel) return order.dateLabel;
-    const date = order.createdAt ? new Date(order.createdAt) : new Date();
-    return date.toLocaleString(I18n ? I18n.dateLocale() : "ru-RU", {
+    return new Date().toLocaleString(I18n ? I18n.dateLocale() : "ru-RU", {
       day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit"
     });
   }
@@ -121,10 +138,10 @@
     lines.push("");
     lines.push(t("Состав заказа") + ":");
     order.items.forEach((item, index) => {
+      const attrs = itemAttributes(item);
       lines.push(
         (index + 1) + ". " + itemName(item) +
-        (item.size ? " — " + item.size : "") +
-        (item.unit ? " — " + itemUnit(item) : "") +
+        (attrs.length ? " — " + attrs.join(" — ") : "") +
         " × " + item.qty + " — " + money((item.price || 0) * item.qty)
       );
     });
@@ -242,25 +259,41 @@
           : '<span>' + esc((itemName(item) || "?").charAt(0)) + "</span>"
       ).join("");
       const more = order.items.length > 3 ? '<span>+' + (order.items.length - 3) + "</span>" : "";
-      const lines = order.items.map((item) =>
-        '<div class="order-line"><span>' + esc(itemName(item)) +
-          (item.size ? " · " + esc(item.size) : "") +
-          (itemUnit(item) ? " · " + esc(itemUnit(item)) : "") + " × " + item.qty +
-        "</span><b>" + money((item.price || 0) * item.qty) + "</b></div>"
-      ).join("");
+      const lines = order.items.map((item) => {
+        const attrs = itemAttributes(item).map(esc).join(" · ");
+        return '<div class="order-line"><span>' + esc(itemName(item)) +
+          (attrs ? " · " + attrs : "") + " × " + item.qty +
+        "</span><b>" + money((item.price || 0) * item.qty) + "</b></div>";
+      }).join("");
+      const number = orderDisplayNumber(order);
+      const hasDetails = Boolean(order.serverId && order.accessToken);
+      const detailsHref = hasDetails ? "order.html?id=" + encodeURIComponent(order.serverId) : "";
+      const numberHtml = hasDetails
+        ? '<a class="order-id" href="' + esc(detailsHref) + '" data-order-details="' + esc(order.serverId) + '">№ ' + esc(number) + "</a>"
+        : '<span class="order-id">№ ' + esc(number) + "</span>";
+      const method = order.customer && order.customer.method === "pickup" ? "pickup" : "delivery";
+      const methodLabel = method === "pickup" ? t("Самовывоз") : t("Доставка");
 
       return (
-        '<article class="order-card">' +
+        '<article class="order-card" data-order-card="' + esc(order.id) + '" data-order-number="' + esc(number) + '" data-order-method="' + esc(method) + '" data-order-status="' + esc(order.serverStatus || order.status) + '">' +
           '<header class="order-card-head">' +
-            '<div><span class="order-id">№ ' + esc(orderDisplayNumber(order)) + "</span><time>" + esc(orderDate(order)) + "</time></div>" +
-            '<span class="order-status"><i></i> ' + esc(orderStatusLabel(order)) + '</span>' +
+            '<div class="order-heading">' +
+              '<span class="order-eyebrow">' + esc(t("Заказ")) + "</span>" +
+              numberHtml +
+              '<div class="order-card-meta">' +
+                '<span class="order-date" data-order-date>' + esc(t("Дата создания")) + ": " + esc(orderDate(order)) + "</span>" +
+                '<span class="order-method" data-order-method="' + esc(method) + '">' + esc(methodLabel) + "</span>" +
+                (hasDetails ? '<a class="order-details-link" href="' + esc(detailsHref) + '">' + esc(t("Подробнее")) + "</a>" : "") +
+              "</div>" +
+            "</div>" +
+            '<span class="order-status" data-order-status="' + esc(order.serverStatus || order.status) + '"><i></i> ' + esc(orderStatusLabel(order)) + '</span>' +
           "</header>" +
           '<div class="order-card-body">' +
             '<div class="order-thumbs">' + thumbs + more + "</div>" +
             '<div class="order-lines">' + lines + "</div>" +
           "</div>" +
           '<footer class="order-card-foot">' +
-            '<div class="order-total"><span>' + count + " " + itemWord(count) + " · " + esc(t("итого")) + "</span><b>" + money(order.total || 0) + "</b></div>" +
+            '<div class="order-total" data-order-total="' + esc(order.total || 0) + '"><span>' + count + " " + itemWord(count) + " · " + esc(t("итого")) + "</span><b>" + money(order.total || 0) + "</b></div>" +
             '<div class="order-actions">' +
               '<a class="btn btn-dark" href="#" target="_blank" rel="noopener" data-order-wa="' + index + '">' +
                 '<svg class="icon"><use href="#i-whatsapp"/></svg> ' + esc(t("Повторить в WhatsApp")) +

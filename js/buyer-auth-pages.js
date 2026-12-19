@@ -548,10 +548,14 @@
         const number = escape(order.number);
         const status = escape(I18n && I18n.statusLabel ? I18n.statusLabel(order.status) : order.status);
         const placed = escape(formatDate(order.placedAt));
-        return `<a class="buyer-order-card" href="order.html?id=${encodeURIComponent(order.id)}">` +
+        const method = fulfillmentLabel(order.fulfillmentType);
+        const methodDetail = order.fulfillmentType === "delivery" && order.deliveryWindowStart
+          ? `${escape(method)}: ${escape(deliveryWindowLabel(order))}`
+          : escape(method);
+        return `<a class="buyer-order-card" href="order.html?id=${encodeURIComponent(order.id)}" data-order-card="${escape(order.id)}" data-order-number="${number}" data-order-method="${escape(order.fulfillmentType || "")}">` +
           `<div class="buyer-order-top"><span class="buyer-order-number">${number}</span><span class="buyer-order-status">${status}</span></div>` +
-          `<div class="buyer-order-meta"><span>${placed}</span>` +
-          (order.fulfillmentType === "delivery" ? `<span>${escape(t("Доставка"))}: ${escape(deliveryWindowLabel(order))}</span>` : "") +
+          `<div class="buyer-order-meta"><span>${escape(t("Дата создания"))}: ${placed}</span>` +
+          `<span>${methodDetail}</span>` +
           `<span>${escape(t("Товаров"))}: ${Number(order.itemCount) || 0}</span>` +
           `<span class="buyer-order-total">${escape(money(order.totalMinor))}</span></div></a>`;
       }).join("");
@@ -708,12 +712,13 @@
     const id = params.get("id") || "";
     const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id);
     let order = null;
-    const state = { redirecting: false, revalidating: false, booted: false, sessionPhone: "" };
+    const state = { redirecting: false, revalidating: false, booted: false, sessionPhone: "", guestOrder: false };
 
     function clearSensitive() {
       order = null;
       state.booted = false;
       state.sessionPhone = "";
+      state.guestOrder = false;
       if (detail) {
         detail.innerHTML = "";
         detail.hidden = true;
@@ -723,18 +728,19 @@
     }
 
     function forceLogout(query) {
-      if (state.redirecting) return;
+      if (state.guestOrder || state.redirecting) return;
       state.redirecting = true;
       clearSensitive();
       redirectToLogin(query);
     }
 
     function expireSession() {
+      if (state.guestOrder) return;
       forceLogout("?expired=1");
     }
 
     async function revalidateSession() {
-      if (state.redirecting || state.revalidating || !state.booted) return;
+      if (state.guestOrder || state.redirecting || state.revalidating || !state.booted) return;
       state.revalidating = true;
       try {
         const me = await buyer.api.me();
@@ -784,27 +790,70 @@
         `<div class="is-total"><span>${escape(t("Итого"))}</span><span>${escape(money(order.totalMinor))}</span></div></div>`;
     }
 
+    function localOrderForId() {
+      const store = window.NissoOrderStore;
+      if (!store || typeof store.readOrders !== "function") return null;
+      return store.readOrders().find((item) => item && item.serverId === id && item.accessToken) || null;
+    }
+
+    function setGuestNavigation() {
+      const back = $(".buyer-back");
+      if (back) back.href = "orders.html";
+      $$('a[href="account.html#orders"]').forEach((link) => { link.href = "orders.html"; });
+    }
+
+    async function loadLocalOrder(local) {
+      state.guestOrder = true;
+      const response = await fetch("/api/orders/" + encodeURIComponent(id), {
+        headers: { Accept: "application/json", "X-Order-Token": local.accessToken }
+      });
+      if (!response.ok) throw Object.assign(new Error("ORDER_NOT_FOUND"), { status: response.status });
+      const data = await response.json();
+      if (!data || !data.order) throw Object.assign(new Error("ORDER_NOT_FOUND"), { status: 404 });
+      order = data.order;
+      if (loading) loading.hidden = true;
+      if (detail) detail.hidden = false;
+      if (errorBox) errorBox.hidden = true;
+      setGuestNavigation();
+      state.booted = true;
+      render();
+    }
+
     async function boot() {
       if (!valid) {
         if (loading) loading.hidden = true;
         if (errorBox) { errorBox.textContent = t("Заказ не найден."); errorBox.hidden = false; }
         return;
       }
+      const localOrder = localOrderForId();
       try {
-        const me = await buyer.api.me();
+        let me = null;
+        try {
+          me = await buyer.api.me();
+        } catch (error) {
+          if (!error || error.status !== 401) throw error;
+        }
         if (state.redirecting) return;
-        if (!me || !me.authenticated) return expireSession();
+        if (!me || !me.authenticated) {
+          if (localOrder) return loadLocalOrder(localOrder);
+          return expireSession();
+        }
         state.sessionPhone = (me.customer && me.customer.phone) || "";
-        const result = await buyer.api.getOrder(id);
-        if (state.redirecting) return;
-        order = result.order || null;
-        if (!order) throw Object.assign(new Error("ORDER_NOT_FOUND"), { status: 404 });
-        if (loading) loading.hidden = true;
-        if (detail) detail.hidden = false;
-        state.booted = true;
-        render();
+        try {
+          const result = await buyer.api.getOrder(id);
+          if (state.redirecting) return;
+          order = result.order || null;
+          if (!order) throw Object.assign(new Error("ORDER_NOT_FOUND"), { status: 404 });
+          if (loading) loading.hidden = true;
+          if (detail) detail.hidden = false;
+          state.booted = true;
+          render();
+        } catch (error) {
+          if (localOrder && (error.status === 404 || error.status === 403)) return loadLocalOrder(localOrder);
+          throw error;
+        }
       } catch (error) {
-        if (handleAuthError(error)) return;
+        if (!state.guestOrder && handleAuthError(error)) return;
         if (loading) loading.hidden = true;
         if (errorBox) {
           errorBox.textContent = error && error.status === 404 ? t("Заказ не найден.") : errorText(error, t("Не удалось загрузить заказ."));

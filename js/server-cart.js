@@ -164,17 +164,20 @@
   function mapOrder(server, fallback, accessToken) {
     const customer = fallback.customer || {};
     const canonicalNumber = server.number || fallback.number || fallback.id;
-    const items = (server.items || []).map((item) => ({
-      id: item.productId, name: item.name, image: item.image, size: item.unitLabel || null,
-      qty: Number(item.quantity), price: Number(item.unitPriceMinor) / 100,
-      unit: item.unitLabel || "", nameKz: item.name, unitKz: item.unitLabel || ""
-    }));
-    return {
+    const isPickup = server.fulfillmentType === "pickup" || customer.method === "pickup";
+    const items = (server.items || []).map((item) => {
+      const unit = item.unitLabel || "";
+      return {
+        id: item.productId, name: item.name, image: item.image,
+        size: item.size && item.size !== unit ? item.size : null,
+        qty: Number(item.quantity), price: Number(item.unitPriceMinor) / 100,
+        unit, nameKz: item.name, unitKz: item.unitLabel || ""
+      };
+    });
+    const mapped = {
       id: server.id,
       number: canonicalNumber,
-      deliveryDate: server.deliveryDate || fallback.deliveryDate || "",
-      deliveryWindowStart: server.deliveryWindowStart || fallback.deliveryWindowStart || "",
-      deliveryWindowEnd: server.deliveryWindowEnd || fallback.deliveryWindowEnd || "",
+      placedAt: server.placedAt || fallback.placedAt || "",
       dateLabel: new Date(server.placedAt || Date.now()).toLocaleString("ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }),
       items, subtotal: Number(server.subtotalMinor) / 100, delivery: Number(server.deliveryMinor) / 100,
       total: Number(server.totalMinor) / 100,
@@ -186,6 +189,12 @@
       accessToken: accessToken || fallback.accessToken || "",
       message: withOrderNumber(fallback.message, canonicalNumber)
     };
+    if (!isPickup) {
+      mapped.deliveryDate = server.deliveryDate || fallback.deliveryDate || "";
+      mapped.deliveryWindowStart = server.deliveryWindowStart || fallback.deliveryWindowStart || "";
+      mapped.deliveryWindowEnd = server.deliveryWindowEnd || fallback.deliveryWindowEnd || "";
+    }
+    return mapped;
   }
   function rememberOrder(order) {
     try {

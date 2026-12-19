@@ -2,7 +2,7 @@
 "use strict";
 
 const CACHE_PREFIX = "nissomarket-static-";
-const CACHE_VERSION = "v27";
+const CACHE_VERSION = "v28";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const OFFLINE_URL = "/offline.html";
 

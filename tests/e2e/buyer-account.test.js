@@ -840,7 +840,7 @@ test("service worker removes a pre-seeded private v25 cache and keeps offline fa
       }
       return { names, paths };
     });
-    assert.ok(cacheState.names.includes("nissomarket-static-v27"));
+    assert.ok(cacheState.names.includes("nissomarket-static-v28"));
     assert.equal(cacheState.names.includes("nissomarket-static-v25"), false);
     assert.deepEqual(cacheState.paths.filter((path) => path.startsWith("/api/") ||
       ["/login.html", "/register.html", "/recovery.html", "/account.html", "/order.html", "/profile.html", "/orders.html"].includes(path)), []);
@@ -2252,6 +2252,167 @@ test("cart restores API-only and mixed catalog products after login and reload",
     const drawerText = await page.locator("[data-cart-drawer]").innerText();
     assert.ok(drawerText.includes(product.name), "API-only product must be visible");
     assert.ok(drawerText.includes(staticProduct.name), "static-matching product must be visible");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("guest pickup history shows order metadata and opens token-protected details", { timeout: 120000 }, async () => {
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  const phone = fx.syntheticPhone();
+  try {
+    await page.goto(app.base + "/index.html");
+    await page.waitForFunction((id) => {
+      return Boolean(window.NissoStore && window.NissoStore.getProducts().some((item) => item.id === id));
+    }, product.legacyId);
+    await page.evaluate(async (id) => {
+      await window.NissoStore.addToCart(id, null, 1);
+    }, product.legacyId);
+    await page.click("[data-open-cart]");
+    await page.locator("[data-cart-drawer].is-open").waitFor({ state: "visible" });
+    await page.click("[data-checkout]");
+    await page.locator("[data-checkout-modal].is-open").waitFor({ state: "visible" });
+    await page.locator('label:has(input[name="method"][value="pickup"])').click();
+    await page.fill("#customerName", "Guest Pickup History");
+    await page.fill("#customerPhone", phone);
+    await page.evaluate(() => { window.open = () => null; });
+    const responsePromise = page.waitForResponse((response) => {
+      return new URL(response.url()).pathname === "/api/orders" && response.request().method() === "POST";
+    });
+    await page.click("[data-submit-order]");
+    const response = await responsePromise;
+    assert.equal(response.status(), 201);
+    const body = await response.json();
+    assert.equal(body.order.fulfillmentType, "pickup");
+    assert.equal(body.order.deliveryDate, null);
+    await page.locator("[data-success-modal].is-open").waitFor({ state: "visible" });
+
+    const local = await page.evaluate((orderId) => {
+      return window.NissoOrderStore.readOrders().find((order) => order.serverId === orderId);
+    }, body.order.id);
+    assert.ok(local, "local order copy exists");
+    assert.equal(local.customer.method, "pickup");
+    for (const field of ["deliveryDate", "deliveryWindowStart", "deliveryWindowEnd"]) {
+      assert.equal(Object.prototype.hasOwnProperty.call(local, field), false, `${field} must not be stored for pickup`);
+    }
+    assert.equal(local.items[0].size, null, "server unit label must not be copied into size");
+    assert.equal(local.items[0].unit, "1 кг");
+
+    await page.goto(app.base + "/orders.html");
+    const card = page.locator(`[data-order-card="${body.order.id}"]`);
+    await card.waitFor({ state: "visible" });
+    const cardText = (await card.innerText()).replace(/\u00a0/g, " ");
+    const expectedTotal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(product.priceMinor / 100) + " ₸";
+    assert.ok(cardText.includes(body.order.number), "order number");
+    assert.match(cardText, /Дата создания:/);
+    assert.equal(await card.getAttribute("data-order-method"), "pickup");
+    assert.match(cardText, /Самовывоз/);
+    assert.equal(await card.getAttribute("data-order-status"), "pending");
+    assert.match(cardText, /ожидает подтверждения/i);
+    assert.ok(cardText.includes(expectedTotal), "order total");
+    assert.match(cardText, /1 товар/i);
+    assert.ok(cardText.includes("₸"));
+    const typeScale = await card.evaluate((element) => ({
+      number: parseFloat(getComputedStyle(element.querySelector(".order-id")).fontSize),
+      meta: parseFloat(getComputedStyle(element.querySelector(".order-card-meta")).fontSize)
+    }));
+    assert.ok(typeScale.number >= 20 && typeScale.number > typeScale.meta, JSON.stringify(typeScale));
+    const line = await card.locator(".order-line span").first().innerText();
+    assert.equal((line.match(/1 кг/g) || []).length, 1, line);
+    await page.setViewportSize({ width: 360, height: 800 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false,
+      "guest order history must not overflow at 360px");
+    await page.setViewportSize({ width: 1280, height: 900 });
+    const details = card.locator("[data-order-details]");
+    assert.equal(await details.getAttribute("href"), `order.html?id=${body.order.id}`);
+    const tokenRequest = page.waitForRequest((request) => {
+      return new URL(request.url()).pathname === `/api/orders/${body.order.id}` && request.method() === "GET";
+    });
+    await details.click();
+    const request = await tokenRequest;
+    assert.ok(request.headers()["x-order-token"], "guest detail request carries X-Order-Token");
+    await page.waitForURL(new RegExp(`order\\.html\\?id=${body.order.id}`));
+    await page.locator("[data-order-detail]").waitFor({ state: "visible" });
+    const detailText = (await page.locator("[data-order-detail]").innerText()).replace(/\u00a0/g, " ");
+    assert.ok(detailText.includes(body.order.number));
+    assert.match(detailText, /Самовывоз/);
+    assert.ok(detailText.includes("Guest Pickup History"));
+    assert.equal(await page.locator(".buyer-back").getAttribute("href"), "orders.html");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("order history shows different units once and omits empty units", { timeout: 60000 }, async () => {
+  const { context, page, errors } = await newPage();
+  try {
+    await page.goto(app.base + "/index.html");
+    await page.evaluate(() => {
+      const order = {
+        id: "local-unit-history",
+        number: "LOCAL-UNIT-HISTORY",
+        createdAt: "2026-12-19T07:00:00.000Z",
+        dateLabel: "19.12.2026, 12:00",
+        items: [
+          { id: "unit-same", name: "Товар с одинаковой единицей", size: "500 г", unit: "500 г", qty: 1, price: 100 },
+          { id: "unit-different", name: "Товар с разными единицами", size: "1 шт", unit: "500 г", qty: 2, price: 50 },
+          { id: "unit-empty", name: "Товар без единицы", size: "", unit: "", qty: 1, price: 10 },
+          { id: "unit-size-only", name: "Товар без единицы, с размером", size: "1 шт", unit: "", qty: 1, price: 10 }
+        ],
+        subtotal: 220,
+        delivery: 0,
+        total: 220,
+        customer: { name: "Local Unit Guest", phone: "77000000078", method: "pickup", address: "", payment: "Наличные" },
+        status: "prepared"
+      };
+      localStorage.setItem("nissomarket_orders_v1", JSON.stringify([order]));
+    });
+    await page.goto(app.base + "/orders.html");
+    const card = page.locator('[data-order-card="local-unit-history"]');
+    await card.waitFor({ state: "visible" });
+    const lines = await card.locator(".order-line span").allInnerTexts();
+    assert.deepEqual(lines, [
+      "Товар с одинаковой единицей · 500 г × 1",
+      "Товар с разными единицами · 1 шт · 500 г × 2",
+      "Товар без единицы × 1",
+      "Товар без единицы, с размером · 1 шт × 1"
+    ]);
+    assert.equal(lines[0].includes("500 г · 500 г"), false);
+    assert.equal(lines[2].includes(" · × "), false);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("authorized pickup history shows number, date, method and total", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  const orderNumber = "FE-PICKUP-HISTORY";
+  const orderId = await createOrderFor(account, { delivery: false, orderNumber });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    const card = page.locator(`[data-order-card="${orderId}"]`);
+    await card.waitFor({ state: "visible" });
+    const cardText = (await card.innerText()).replace(/\u00a0/g, " ");
+    const expectedTotal = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(product.priceMinor / 100) + " ₸";
+    assert.ok(cardText.includes(orderNumber));
+    assert.match(cardText, /Дата создания:/);
+    assert.match(cardText, /Самовывоз/);
+    assert.match(cardText, /Подтверждён/);
+    assert.ok(cardText.includes(expectedTotal));
+    assert.equal(await card.getAttribute("href"), `order.html?id=${orderId}`);
+    assert.equal(await card.getAttribute("data-order-method"), "pickup");
+    const numberSize = await card.locator(".buyer-order-number").evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
+    assert.ok(numberSize >= 18, `order number font size is ${numberSize}`);
+    await card.click();
+    await page.waitForURL(/order\.html\?id=/);
+    await page.locator("[data-order-detail]").waitFor({ state: "visible" });
+    const detailText = (await page.locator("[data-order-detail]").innerText()).replace(/\u00a0/g, " ");
+    assert.ok(detailText.includes(orderNumber));
+    assert.match(detailText, /Самовывоз/);
     assert.equal(errors.length, 0, errors.join("; "));
   } finally {
     await context.close();
