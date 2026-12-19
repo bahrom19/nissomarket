@@ -103,6 +103,74 @@ test("manager can create a product with image, while support cannot", async () =
   await deleteApiProduct(id, created.body.product.internalId);
 });
 
+test("home page placement is stored in metadata without dropping other keys", async () => {
+  const client = await loginAs(manager);
+  const id = fx.uid("test-api-home-sections");
+  const base = {
+    id,
+    name: "Synthetic home placement product",
+    category: category.code,
+    price: 545,
+    oldPrice: 600,
+    image: "assets/img/tomatoes.jpg",
+    description: "Synthetic home placement test"
+  };
+  const created = await client.request("/api/admin/products", {
+    method: "POST",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body: { ...base, homeSections: ["superprice", "popular"], homeOrder: 12 }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const internalId = created.body.product.internalId;
+  let metadata = (await admin.query("SELECT metadata FROM public.products WHERE id=$1", [internalId])).rows[0].metadata;
+  assert.deepEqual(metadata.homeSections, ["superprice", "popular"]);
+  assert.equal(metadata.homeOrder, 12);
+
+  await admin.query(
+    "UPDATE public.products SET metadata = metadata || '{\"otherKey\":\"keep-me\"}'::jsonb WHERE id=$1",
+    [internalId]
+  );
+  const updated = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+    method: "PUT",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body: { ...base, homeSections: ["new", "new"], homeOrder: 4 }
+  });
+  assert.equal(updated.status, 200, JSON.stringify(updated.body));
+  metadata = (await admin.query("SELECT metadata FROM public.products WHERE id=$1", [internalId])).rows[0].metadata;
+  assert.deepEqual(metadata.homeSections, ["new"]);
+  assert.equal(metadata.homeOrder, 4);
+  assert.equal(metadata.otherKey, "keep-me");
+
+  const emptied = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+    method: "PUT",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body: { ...base, homeSections: [], homeOrder: null }
+  });
+  assert.equal(emptied.status, 200, JSON.stringify(emptied.body));
+  metadata = (await admin.query("SELECT metadata FROM public.products WHERE id=$1", [internalId])).rows[0].metadata;
+  assert.deepEqual(metadata.homeSections, []);
+  assert.equal(Object.prototype.hasOwnProperty.call(metadata, "homeOrder"), false);
+  assert.equal(metadata.otherKey, "keep-me");
+
+  const publicList = await new TestHttpClient(app.base).request("/api/products");
+  const publicProduct = publicList.body.products.find((item) => item.id === id);
+  assert.ok(publicProduct, "product is present in public API");
+  assert.deepEqual(publicProduct.homeSections, []);
+  assert.equal(publicProduct.homeOrder, null);
+
+  const withoutHomeFields = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+    method: "PUT",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body: base
+  });
+  assert.equal(withoutHomeFields.status, 200, JSON.stringify(withoutHomeFields.body));
+  metadata = (await admin.query("SELECT metadata FROM public.products WHERE id=$1", [internalId])).rows[0].metadata;
+  assert.deepEqual(metadata.homeSections, []);
+  assert.equal(metadata.otherKey, "keep-me");
+
+  await deleteApiProduct(id, internalId);
+});
+
 test("product input validation rejects malformed values and traversal", async () => {
   const client = await loginAs(manager);
   const base = { id: fx.uid("test-api-invalid"), name: "Synthetic invalid product", category: category.code, price: 100, image: "assets/img/tomatoes.jpg" };
@@ -111,7 +179,9 @@ test("product input validation rejects malformed values and traversal", async ()
     { name: "negative price", body: { ...base, price: -1 }, expected: 400 },
     { name: "missing category", body: { ...base, category: "not-a-category" }, expected: 400 },
     { name: "path traversal", body: { ...base, image: "../../server.js" }, expected: 400 },
-    { name: "remote image URL", body: { ...base, image: "https://example.invalid/image.jpg" }, expected: 400 }
+    { name: "remote image URL", body: { ...base, image: "https://example.invalid/image.jpg" }, expected: 400 },
+    { name: "invalid home section", body: { ...base, homeSections: ["not-a-section"] }, expected: 400 },
+    { name: "negative home order", body: { ...base, homeOrder: -1 }, expected: 400 }
   ];
   for (const entry of cases) {
     const result = await client.request("/api/admin/products", {

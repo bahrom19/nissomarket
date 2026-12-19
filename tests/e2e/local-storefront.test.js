@@ -465,3 +465,221 @@ test("Inter is used across storefront and admin with Latin, Cyrillic and Kazakh 
     await context.close();
   }
 });
+
+test("homepage rails honor explicit product settings and keep legacy fallback", async () => {
+  await admin.query(
+    "UPDATE public.products SET metadata = COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('homeSections',$1::jsonb,'homeOrder',$2::int) WHERE id=$3",
+    [JSON.stringify(["superprice", "popular", "new", "recommended"]), 1, products[11].id]
+  );
+  await admin.query(
+    "UPDATE public.products SET metadata = COALESCE(metadata,'{}'::jsonb) || jsonb_build_object('homeSections',$1::jsonb,'homeOrder',$2::int) WHERE id=$3",
+    [JSON.stringify(["popular"]), 2, products[10].id]
+  );
+  await admin.query(
+    "UPDATE public.products SET metadata = COALESCE(metadata,'{}'::jsonb) || '{\"homeSections\":[]}'::jsonb WHERE id=$1",
+    [products[0].id]
+  );
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => Boolean(document.querySelector(`[data-superprice-grid] [data-mk-product="${id}"]`)), products[11].legacyId);
+    const ids = async (selector) => page.locator(`${selector} [data-mk-product]`).evaluateAll((cards) =>
+      cards.map((card) => card.dataset.mkProduct));
+    const sections = {
+      superprice: await ids("[data-superprice-grid]"),
+      popular: await ids("[data-popular-grid]"),
+      fresh: await ids("[data-new-grid]"),
+      recommended: await ids("[data-recommend-grid]")
+    };
+    for (const [section, list] of Object.entries(sections)) {
+      assert.ok(list.includes(products[11].legacyId), `${section}: explicit product is included`);
+      assert.equal(list.includes(products[0].legacyId), false, `${section}: explicit empty product is excluded`);
+    }
+    assert.deepEqual(sections.popular.slice(0, 2), [products[11].legacyId, products[10].legacyId],
+      "popular: explicit homeOrder sorts selected products first");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("admin product form exposes and saves home page placement", async () => {
+  const formCategory = await fx.createCategory(admin, "home-form");
+  await admin.query(
+    "UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='ru'",
+    ["Овощи, фрукты, зелень", formCategory.id]
+  );
+  const formProduct = await fx.createProduct(admin, {
+    categoryId: formCategory.id,
+    name: "Synthetic form home product",
+    priceMinor: 32100,
+    image: "assets/img/tomatoes.jpg"
+  });
+  await admin.query(
+    "UPDATE public.products SET metadata=$1::jsonb WHERE id=$2",
+    [JSON.stringify({ homeSections: ["popular"], homeOrder: 5, otherKey: "keep-form" }), formProduct.id]
+  );
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/admin.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.fill("#adminLogin", owner.email);
+    await page.fill("#adminPassword", owner.password);
+    await page.click("[data-login-submit]");
+    await page.waitForSelector("[data-admin-view]:not([hidden])");
+    await page.locator(`[data-edit="${formProduct.legacyId}"]`).click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator('[data-home-sections] input[value="popular"]').isChecked(), true);
+    assert.equal(await page.locator('[data-home-sections] input[value="superprice"]').isChecked(), false);
+    assert.equal(await page.inputValue("#productHomeOrder"), "5");
+    await page.uncheck('[data-home-sections] input[value="popular"]');
+    await page.check('[data-home-sections] input[value="superprice"]');
+    await page.check('[data-home-sections] input[value="recommended"]');
+    await page.fill("#productHomeOrder", "9");
+    await page.click("[data-save-product]");
+    await page.waitForFunction(() => {
+      const modal = document.querySelector("[data-form-modal]");
+      const error = document.querySelector("[data-form-error]");
+      return !modal.classList.contains("is-open") || (error && !error.hidden);
+    }, null, { timeout: 10000 });
+    const formError = await page.locator("[data-form-error]").innerText();
+    assert.equal(await page.locator("[data-form-modal]").evaluate((el) => el.classList.contains("is-open")), false, formError);
+    const metadata = (await admin.query("SELECT metadata FROM public.products WHERE id=$1", [formProduct.id])).rows[0].metadata;
+    assert.deepEqual(metadata.homeSections, ["superprice", "recommended"]);
+    assert.equal(metadata.homeOrder, 9);
+    assert.equal(metadata.otherKey, "keep-form");
+  } finally {
+    await context.close();
+  }
+  assert.equal(errors.length, 0, errors.join("; "));
+});
+
+test("admin categories page creates, renames, reorders and toggles visibility", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/admin.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.fill("#adminLogin", owner.email);
+    await page.fill("#adminPassword", owner.password);
+    await page.click("[data-login-submit]");
+    await page.waitForSelector("[data-admin-view]:not([hidden])");
+    await page.goto(`${app.base}/admin-categories.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-categories-app]:not([hidden])").waitFor({ state: "visible" });
+
+    const name = `Синтетическая категория UI ${fx.uid("cat")}`;
+    await page.fill('[data-category-create] input[name="name"]', name);
+    await page.fill('[data-category-create] input[name="sortOrder"]', "5");
+    await page.click('[data-category-create] button[type="submit"]');
+    await page.waitForFunction((value) =>
+      Array.from(document.querySelectorAll("[data-category-name]")).some((input) => input.value === value), name);
+    const categories = (await page.evaluate(async () => (await fetch("/api/admin/categories")).json())).categories;
+    const created = categories.find((category) => category.name === name);
+    assert.ok(created, "category API contains the new category");
+
+    let row = page.locator(`[data-category-row="${created.id}"]`);
+    const renamed = `${name} переименована`;
+    await row.locator("[data-category-name]").fill(renamed);
+    await row.locator("[data-category-show-home]").uncheck();
+    await row.locator("[data-category-active]").uncheck();
+    await row.locator("[data-category-save]").click();
+    await page.waitForFunction(() => document.querySelector("[data-categories-status]")?.textContent.includes("Категория сохранена"));
+    let updated = (await page.evaluate(async () => (await fetch("/api/admin/categories")).json())).categories
+      .find((category) => category.id === created.id);
+    assert.equal(updated.name, renamed);
+    assert.equal(updated.showOnHome, false);
+    assert.equal(updated.isActive, false);
+
+    row = page.locator(`[data-category-row="${created.id}"]`);
+    await row.locator("[data-category-active]").check();
+    await row.locator("[data-category-save]").click();
+    await page.waitForFunction(() => document.querySelector("[data-categories-status]")?.textContent.includes("Категория сохранена"));
+    updated = (await page.evaluate(async () => (await fetch("/api/admin/categories")).json())).categories
+      .find((category) => category.id === created.id);
+    assert.equal(updated.isActive, true);
+
+    await page.goto(`${app.base}/admin.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForSelector("[data-admin-view]:not([hidden])");
+    await page.waitForFunction((code) => Boolean(document.querySelector(`#productCategory option[value="${code}"]`)), created.code);
+    assert.equal(await page.locator(`#productCategory option[value="${created.code}"]`).count(), 1);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("home and catalog follow category order, show_on_home and is_active", async () => {
+  const suffix = fx.uid("homecat");
+  const catA = await fx.createCategory(admin, "home-order-a");
+  const catB = await fx.createCategory(admin, "home-order-b");
+  const nameA = `Синтетическая категория A ${suffix}`;
+  const nameB = `Синтетическая категория B ${suffix}`;
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='ru'", [nameA, catA.id]);
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='ru'", [nameB, catB.id]);
+  const productA = await fx.createProduct(admin, { categoryId: catA.id, name: `Synthetic category A product ${suffix}` });
+  await fx.createProduct(admin, { categoryId: catB.id, name: `Synthetic category B product ${suffix}` });
+  await admin.query(
+    "UPDATE public.categories SET sort_order=1, show_on_home=false, is_active=true WHERE id=$1", [catA.id]
+  );
+  await admin.query(
+    "UPDATE public.categories SET sort_order=2, show_on_home=true, is_active=true WHERE id=$1", [catB.id]
+  );
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const homeNames = async () => page.locator("[data-category-grid] [data-mk-category]").evaluateAll((tiles) =>
+    tiles.map((tile) => tile.dataset.mkCategory));
+  try {
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((name) =>
+      Array.from(document.querySelectorAll("[data-category-grid] [data-mk-category]")).some((tile) => tile.dataset.mkCategory === name), nameB);
+    let names = await homeNames();
+    assert.ok(names.includes(nameB), "show_on_home=true category appears on home");
+    assert.equal(names.includes(nameA), false, "show_on_home=false category is hidden from home");
+
+    await admin.query("UPDATE public.categories SET show_on_home=true WHERE id=$1", [catA.id]);
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction((name) =>
+      Array.from(document.querySelectorAll("[data-category-grid] [data-mk-category]")).some((tile) => tile.dataset.mkCategory === name), nameA);
+    names = await homeNames();
+    assert.ok(names.indexOf(nameA) < names.indexOf(nameB), "category order follows sort_order");
+
+    await admin.query("UPDATE public.categories SET show_on_home=false WHERE id=$1", [catA.id]);
+    await page.goto(`${app.base}/catalog.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((name) =>
+      Array.from(document.querySelectorAll("[data-category-filter] option")).some((option) => option.value === name), nameA);
+    assert.equal(await page.locator(`[data-category-filter] option[value="${nameA}"]`).count(), 1,
+      "show_on_home=false category remains available in catalog");
+    const catalogOrder = await page.locator("[data-category-filter] option").evaluateAll((options) =>
+      options.map((option) => option.value));
+    assert.ok(catalogOrder.indexOf(nameA) < catalogOrder.indexOf(nameB),
+      "catalog category filter follows sort_order");
+
+    await admin.query("UPDATE public.categories SET is_active=false WHERE id=$1", [catA.id]);
+    const publicProducts = await new TestHttpClient(app.base).request("/api/products");
+    assert.equal(publicProducts.body.products.some((product) => product.id === productA.legacyId), false,
+      "inactive category products leave the public catalog");
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction((name) =>
+      Array.from(document.querySelectorAll("[data-category-filter] option")).some((option) => option.value === name), nameB);
+    assert.equal(await page.locator(`[data-category-filter] option[value="${nameA}"]`).count(), 0,
+      "inactive category is unavailable in product category selection");
+
+    await admin.query("UPDATE public.categories SET is_active=true, show_on_home=true WHERE id=$1", [catA.id]);
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((name) =>
+      Array.from(document.querySelectorAll("[data-category-grid] [data-mk-category]")).some((tile) => tile.dataset.mkCategory === name), nameA);
+    assert.equal(await page.locator(`[data-category-grid] [data-mk-category="${nameA}"]`).count(), 1,
+      "reactivated category returns to home");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});

@@ -98,32 +98,76 @@
     });
   }
 
+  function sortExplicitHome(items, all) {
+    const position = new Map(all.map((product, index) => [product.id, index]));
+    return items.slice().sort((a, b) => {
+      const aOrder = a.homeOrder !== null && a.homeOrder !== undefined && Number.isFinite(Number(a.homeOrder))
+        ? Number(a.homeOrder) : Number.POSITIVE_INFINITY;
+      const bOrder = b.homeOrder !== null && b.homeOrder !== undefined && Number.isFinite(Number(b.homeOrder))
+        ? Number(b.homeOrder) : Number.POSITIVE_INFINITY;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+      return (position.get(a.id) || 0) - (position.get(b.id) || 0);
+    });
+  }
+
   function renderRails() {
     const all = products();
     if (!all.length) return;
-    const hits = all.filter((p) => p.badge === "Хит");
-    const superItems = uniqueProducts(all.filter((p) => Number(p.oldPrice) > Number(p.price)).concat(hits)).slice(0, 6);
-    const popular = uniqueProducts(hits.concat(all)).slice(0, 6);
-    const fresh = uniqueProducts(all.filter((p) => ["New", "Свежее", "Сезон"].includes(p.badge)).concat(all)).slice(0, 6);
-    const recommended = uniqueProducts(all.filter((p) => !superItems.some((x) => x.id === p.id)).concat(all)).slice(0, 6);
+    const configured = (product) => Array.isArray(product.homeSections);
+    const explicit = (section) => uniqueProducts(all.filter((product) =>
+      configured(product) && product.homeSections.includes(section)));
+    const legacy = all.filter((product) => !configured(product));
+    const hits = legacy.filter((p) => p.badge === "Хит");
+    const superLegacy = uniqueProducts(legacy.filter((p) => Number(p.oldPrice) > Number(p.price)).concat(hits));
+    const superLegacyTop = superLegacy.slice(0, 6);
+    const superItems = uniqueProducts(sortExplicitHome(explicit("superprice"), all).concat(superLegacy)).slice(0, 6);
+    const popular = uniqueProducts(sortExplicitHome(explicit("popular"), all).concat(hits, legacy)).slice(0, 6);
+    const fresh = uniqueProducts(sortExplicitHome(explicit("new"), all).concat(
+      legacy.filter((p) => ["New", "Свежее", "Сезон"].includes(p.badge)), legacy
+    )).slice(0, 6);
+    const recommendedLegacy = uniqueProducts(legacy.filter((p) =>
+      !superLegacyTop.some((item) => item.id === p.id)).concat(legacy));
+    const recommended = uniqueProducts(sortExplicitHome(explicit("recommended"), all).concat(recommendedLegacy)).slice(0, 6);
     renderProducts("[data-superprice-grid]", superItems);
     renderProducts("[data-popular-grid]", popular);
     renderProducts("[data-new-grid]", fresh);
     renderProducts("[data-recommend-grid]", recommended);
   }
 
-  function renderCategoryGrid() {
-    const root = $("[data-category-grid]");
-    if (!root) return;
-    const all = products();
-    const categories = [];
+  function managedCategories() {
+    const store = window.NissoCategories;
+    return store && typeof store.get === "function" ? store.get() : null;
+  }
+
+  function categoryGridItems(all) {
+    const categories = managedCategories();
+    if (Array.isArray(categories)) {
+      return categories
+        .filter((category) => category && category.showOnHome !== false && category.isActive !== false)
+        .map((category) => {
+          const product = all.find((item) => item.category === category.name);
+          return {
+            name: category.name,
+            count: Number(category.activeProducts) || 0,
+            image: (product && product.image) || "assets/img/logo.png"
+          };
+        });
+    }
+    const fallback = [];
     const seen = new Set();
     all.forEach((product) => {
       if (!product || seen.has(product.category)) return;
       seen.add(product.category);
       const count = all.filter((item) => item.category === product.category).length;
-      categories.push({ name: product.category, count, image: product.image });
+      fallback.push({ name: product.category, count, image: product.image });
     });
+    return fallback;
+  }
+
+  function renderCategoryGrid() {
+    const root = $("[data-category-grid]");
+    if (!root) return;
+    const categories = categoryGridItems(products());
     root.innerHTML = categories.slice(0, 8).map((item) =>
       '<button class="mk-category-tile" type="button" data-mk-category="' + esc(item.name) + '">' +
         '<span class="mk-category-tile__image"><img src="' + esc(item.image) + '" alt="" loading="lazy"></span>' +
@@ -397,6 +441,14 @@
     setupHomeSearch();
     setupActions();
     renderAll();
+    const categoryStore = window.NissoCategories;
+    if (categoryStore && typeof categoryStore.load === "function") {
+      categoryStore.load().then(function () { renderCategoryGrid(); });
+    }
+    window.addEventListener("nisso:categories", function () {
+      renderCategoryGrid();
+      renderChips();
+    });
     window.addEventListener("nissomarket:products", function () {
       renderCategoryGrid();
       renderRails();

@@ -41,9 +41,10 @@
   const pBadge = (product) => (I18n ? I18n.productBadge(product) : (product.badge || ""));
   const hasDiscount = (product) => Number(product && product.oldPrice) > Number(product && product.price);
   const itemWord = (count) => (I18n ? I18n.productWord(count) : (count === 1 ? "товар" : "товаров"));
-  const CATEGORY_LIST = Array.isArray(window.PRODUCT_CATEGORIES) && window.PRODUCT_CATEGORIES.length
-    ? window.PRODUCT_CATEGORIES
-    : [...new Set(PRODUCTS.map((product) => product.category))];
+  let CATEGORIES = null;
+  let CATEGORY_LIST = [...new Set(PRODUCTS.map((product) => product.category).filter(Boolean))];
+  let categoryLoadPromise = null;
+  let categoryLoadState = "idle";
 
   const onlyDigits = (value) => String(value || "").replace(/\D/g, "");
   const waNumber = onlyDigits(cfg.whatsapp);
@@ -212,6 +213,40 @@
     return loadProductsFromApi();
   }
 
+  async function loadCategoriesFromApi() {
+    if (location.protocol === "file:") return null;
+    if (categoryLoadState === "ready") return CATEGORIES;
+    if (categoryLoadPromise) return categoryLoadPromise;
+    categoryLoadState = "loading";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    categoryLoadPromise = (async () => {
+      try {
+        const response = await fetch("/api/categories", { cache: "no-store", signal: controller.signal });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        const data = await response.json();
+        if (!Array.isArray(data.categories)) throw new Error("Invalid categories response");
+        CATEGORIES = data.categories;
+        CATEGORY_LIST = CATEGORIES.map((category) => category.name).filter(Boolean);
+        categoryLoadState = "ready";
+        window.dispatchEvent(new CustomEvent("nisso:categories", { detail: CATEGORIES }));
+        if (catalogInitialized) {
+          renderCategoryOptions();
+          renderProducts();
+        }
+        return CATEGORIES;
+      } catch (error) {
+        categoryLoadState = "error";
+        CATEGORIES = null;
+        return null;
+      } finally {
+        clearTimeout(timer);
+        categoryLoadPromise = null;
+      }
+    })();
+    return categoryLoadPromise;
+  }
+
   async function loadProductsFromApi() {
     if (location.protocol === "file:") {
       productLoadState = "ready";
@@ -230,6 +265,9 @@
         if (!Array.isArray(data.products)) throw new Error("Invalid products response");
         PRODUCTS = data.products;
         window.PRODUCTS = PRODUCTS;
+        if (categoryLoadState !== "ready") {
+          CATEGORY_LIST = [...new Set(PRODUCTS.map((product) => product.category).filter(Boolean))];
+        }
         productLoadState = "ready";
         hideCatalogError();
         window.dispatchEvent(new CustomEvent("nissomarket:products", { detail: PRODUCTS }));
@@ -2048,6 +2086,11 @@
     }
   });
 
+  window.NissoCategories = {
+    get: () => (categoryLoadState === "ready" ? CATEGORIES : null),
+    load: loadCategoriesFromApi
+  };
+
   window.NissoStore = {
     openProduct,
     addToCart,
@@ -2082,6 +2125,7 @@
       }
       setupStateAvailability();
     }
+    await loadCategoriesFromApi();
     readCatalogUrlParams();
     renderCategoryOptions();
     beginCatalogLoading();

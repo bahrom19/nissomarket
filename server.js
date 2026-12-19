@@ -149,25 +149,6 @@ const customerAdminService = customerAdminModule.createCustomerAdminService({ au
 const SESSION_TTL = 1000 * 60 * 60 * 8;
 const MAX_BODY = 12 * 1024 * 1024;
 
-const CATEGORIES = [
-  "Овощи, фрукты, зелень",
-  "Молоко, сыр, яйца",
-  "Мясо, птица, фарш",
-  "Рыба и морепродукты",
-  "Колбасы, сосиски, деликатесы",
-  "Хлеб и выпечка",
-  "Готовая еда и кулинария",
-  "Замороженные продукты",
-  "Напитки",
-  "Бакалея",
-  "Консервы, соусы, кетчупы",
-  "Чай, кофе, какао",
-  "Сладости, снеки, чипсы",
-  "Здоровое питание (ЗОЖ / ПП)",
-  "Детские товары и питание",
-  "Бытовая химия и товары для дома"
-];
-
 const CATEGORY_ALIASES = {
   "Овощи и фрукты": "Овощи, фрукты, зелень",
   "Молочное и яйца": "Молоко, сыр, яйца",
@@ -622,76 +603,6 @@ function slugify(value) {
     .slice(0, 60);
 }
 
-function normalizeProduct(input, products, existing = null) {
-  const name = text(input.name, 120);
-  if (name.length < 2) throw Object.assign(new Error("Укажите название товара"), { status: 400 });
-
-  const price = Number(input.price);
-  if (!Number.isFinite(price) || price <= 0) throw Object.assign(new Error("Укажите цену больше нуля"), { status: 400 });
-
-  const oldPriceRaw = input.oldPrice === "" || input.oldPrice == null ? null : Number(input.oldPrice);
-  const oldPrice = Number.isFinite(oldPriceRaw) && oldPriceRaw > 0 ? oldPriceRaw : null;
-
-  if (!CATEGORIES.includes(input.category)) {
-    throw Object.assign(new Error("Выберите категорию из списка"), { status: 400 });
-  }
-  const category = input.category;
-  const image = text(input.image, 500);
-  if (!image) throw Object.assign(new Error("Добавьте фото товара"), { status: 400 });
-  if (!(image.startsWith("assets/") || image.startsWith("/assets/") || image.startsWith("uploads/") || /^https:\/\//i.test(image))) {
-    throw Object.assign(new Error("Ссылка на фото должна вести в assets/, uploads/ или начинаться с https://"), { status: 400 });
-  }
-  if (image.startsWith("assets/") || image.startsWith("/assets/")) {
-    const relative = image.replace(/^\/?assets\//, "assets/");
-    if (!fs.existsSync(path.join(ROOT, relative))) {
-      throw Object.assign(new Error("Файл по указанному пути не найден. Загрузите фото ещё раз."), { status: 400 });
-    }
-  }
-
-  const details = Array.isArray(input.details)
-    ? input.details.map((item) => text(item, 200)).filter(Boolean).slice(0, 10)
-    : [];
-  const sizes = Array.isArray(input.sizes)
-    ? input.sizes.map((item) => text(item, 30)).filter(Boolean).slice(0, 10)
-    : [];
-
-  if (existing) {
-    return {
-      ...existing,
-      name,
-      category,
-      price: Math.round(price),
-      oldPrice,
-      badge: text(input.badge, 24),
-      image,
-      color: text(input.unit, 40),
-      description: text(input.description, 1200),
-      details,
-      sizes
-    };
-  }
-
-  let id = slugify(name) || "product";
-  let suffix = 2;
-  while (products.some((product) => product.id === id)) {
-    id = (slugify(name) || "product") + "-" + suffix++;
-  }
-
-  return {
-    id,
-    name,
-    category,
-    price: Math.round(price),
-    oldPrice,
-    badge: text(input.badge, 24),
-    image,
-    color: text(input.unit, 40),
-    description: text(input.description, 1200),
-    details,
-    sizes
-  };
-}
-
 function validateUpload(dataUrl, filename) {
   const match = String(dataUrl || "").match(/^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/=\s]+)$/);
   if (!match) throw Object.assign(new Error("Поддерживаются JPG, PNG и WebP"), { status: 400 });
@@ -1105,6 +1016,14 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { ...snapshot, alerts: result.active });
   }
 
+  if (pathname === "/api/categories" && method === "GET") {
+    try {
+      return sendJson(res, 200, { categories: await productService.listPublicCategories(STORE_ID) });
+    } catch (error) {
+      return sendApiError(res, error, "Каталог временно недоступен", 503);
+    }
+  }
+
   if (pathname === "/api/products" && method === "GET") {
     try {
       const products = await productService.listPublic(STORE_ID);
@@ -1480,6 +1399,58 @@ async function handleApi(req, res, url) {
       const code = error.code || "AUTH_OPERATION_FAILED";
       const status = /FORBIDDEN|INVALID_TRANSITION|AUTH_/.test(error.message) ? 403 : 400;
       return sendJson(res, status, { error: code });
+    }
+  }
+
+  if (pathname === "/api/admin/categories" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "categories.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      return sendJson(res, 200, { categories: await productService.listAdminCategories(session.storeId) });
+    } catch (error) {
+      return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, 503, { error: "Каталог временно недоступен" });
+    }
+  }
+
+  if (pathname === "/api/admin/categories" && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "categories.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      const body = await readJson(req);
+      const result = await productService.createCategory(session.storeId, body);
+      await auth.query(
+        "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'category.create','category',$3,$4::jsonb)",
+        [session.storeId, session.actorId, result.category.id, JSON.stringify({ name: result.category.name })]
+      ).catch(() => {});
+      return sendJson(res, 201, result);
+    } catch (error) {
+      return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось создать категорию" });
+    }
+  }
+
+  const adminCategoryMatch = pathname.match(/^\/api\/admin\/categories\/([^/]+)$/);
+  if (adminCategoryMatch && method === "PATCH") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "categories.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      const body = await readJson(req);
+      const result = await productService.updateCategory(session.storeId, decodeURIComponent(adminCategoryMatch[1]), body);
+      await auth.query(
+        "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'category.update','category',$3,$4::jsonb)",
+        [session.storeId, session.actorId, result.category.id, JSON.stringify({ name: result.category.name })]
+      ).catch(() => {});
+      return sendJson(res, 200, result);
+    } catch (error) {
+      return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось сохранить категорию" });
     }
   }
 

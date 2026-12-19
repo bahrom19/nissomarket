@@ -90,6 +90,9 @@
         <span class="admin-current-user" data-current-user></span>
         <div class="admin-header-actions">
           <div class="lang-switch" role="group" aria-label="Язык / Тіл"><button type="button" class="is-active" data-lang="ru">RU</button><button type="button" data-lang="kz">KZ</button></div>
+          <a class="admin-link" href="admin-categories.html">
+            Категории
+          </a>
           <a class="admin-link" href="admin-orders.html">
             Заказы
           </a>
@@ -136,22 +139,6 @@
             <span>Категория</span>
             <select data-admin-filter aria-label="Фильтр по категориям">
               <option value="all">Все категории</option>
-            <option value="Овощи, фрукты, зелень">Овощи, фрукты, зелень</option>
-            <option value="Молоко, сыр, яйца">Молоко, сыр, яйца</option>
-            <option value="Мясо, птица, фарш">Мясо, птица, фарш</option>
-            <option value="Рыба и морепродукты">Рыба и морепродукты</option>
-            <option value="Колбасы, сосиски, деликатесы">Колбасы, сосиски, деликатесы</option>
-            <option value="Хлеб и выпечка">Хлеб и выпечка</option>
-            <option value="Готовая еда и кулинария">Готовая еда и кулинария</option>
-            <option value="Замороженные продукты">Замороженные продукты</option>
-            <option value="Напитки">Напитки</option>
-            <option value="Бакалея">Бакалея</option>
-            <option value="Консервы, соусы, кетчупы">Консервы, соусы, кетчупы</option>
-            <option value="Чай, кофе, какао">Чай, кофе, какао</option>
-            <option value="Сладости, снеки, чипсы">Сладости, снеки, чипсы</option>
-            <option value="Здоровое питание (ЗОЖ / ПП)">Здоровое питание (ЗОЖ / ПП)</option>
-            <option value="Детские товары и питание">Детские товары и питание</option>
-            <option value="Бытовая химия и товары для дома">Бытовая химия и товары для дома</option>
             </select>
           </label>
           <label class="admin-search">
@@ -202,24 +189,7 @@
           </div>
           <div class="field">
             <label for="productCategory">Категория</label>
-            <select id="productCategory" name="category">
-              <option value="Овощи, фрукты, зелень">Овощи, фрукты, зелень</option>
-              <option value="Молоко, сыр, яйца">Молоко, сыр, яйца</option>
-              <option value="Мясо, птица, фарш">Мясо, птица, фарш</option>
-              <option value="Рыба и морепродукты">Рыба и морепродукты</option>
-              <option value="Колбасы, сосиски, деликатесы">Колбасы, сосиски, деликатесы</option>
-              <option value="Хлеб и выпечка">Хлеб и выпечка</option>
-              <option value="Готовая еда и кулинария">Готовая еда и кулинария</option>
-              <option value="Замороженные продукты">Замороженные продукты</option>
-              <option value="Напитки">Напитки</option>
-              <option value="Бакалея">Бакалея</option>
-              <option value="Консервы, соусы, кетчупы">Консервы, соусы, кетчупы</option>
-              <option value="Чай, кофе, какао">Чай, кофе, какао</option>
-              <option value="Сладости, снеки, чипсы">Сладости, снеки, чипсы</option>
-              <option value="Здоровое питание (ЗОЖ / ПП)">Здоровое питание (ЗОЖ / ПП)</option>
-              <option value="Детские товары и питание">Детские товары и питание</option>
-              <option value="Бытовая химия и товары для дома">Бытовая химия и товары для дома</option>
-            </select>
+            <select id="productCategory" name="category"></select>
           </div>
           <div class="field">
             <label for="productUnit">Фасовка</label>
@@ -236,6 +206,20 @@
           <div class="field field-full">
             <label for="productBadge">Метка</label>
             <input type="text" id="productBadge" name="badge" placeholder="Хит / New / Сезон / Свежее">
+          </div>
+          <div class="field field-full admin-home-section">
+            <label>Главная страница</label>
+            <div class="admin-home-options" data-home-sections>
+              <label class="admin-home-option"><input type="checkbox" name="homeSections" value="superprice"><span>Суперцены</span></label>
+              <label class="admin-home-option"><input type="checkbox" name="homeSections" value="popular"><span>Популярное</span></label>
+              <label class="admin-home-option"><input type="checkbox" name="homeSections" value="new"><span>Новинки</span></label>
+              <label class="admin-home-option"><input type="checkbox" name="homeSections" value="recommended"><span>Рекомендуем</span></label>
+            </div>
+            <div class="admin-home-order-row">
+              <label for="productHomeOrder">Порядок отображения</label>
+              <input type="number" id="productHomeOrder" name="homeOrder" min="0" step="1" placeholder="Например, 10">
+            </div>
+            <p class="admin-hint">Меньшее значение показывается раньше. Для товаров без сохранённых настроек на главной пока действуют прежние правила. Сохранение формы фиксирует выбранные блоки; пустой выбор исключает товар из всех четырёх блоков.</p>
           </div>
           <div class="field field-full">
             <label for="productDescription">Описание</label>

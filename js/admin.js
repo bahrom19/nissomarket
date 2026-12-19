@@ -12,6 +12,7 @@
 
   const state = {
     products: [],
+    categories: [],
     filter: "all",
     query: "",
     editingId: null,
@@ -119,6 +120,7 @@
       });
       state.csrfToken = session.csrfToken || "";
       showAdmin(session.user);
+      await loadCategories();
       await loadProducts();
     } catch (err) {
       loginError(err.message);
@@ -152,10 +154,43 @@
     }
   }
 
+  function populateCategoryControls() {
+    const productCategory = $("#productCategory");
+    const active = state.categories.filter((category) => category.isActive);
+    if (productCategory) {
+      productCategory.innerHTML = active.length
+        ? active.map((category) => '<option value="' + esc(category.code) + '">' + esc(category.name) + "</option>").join("")
+        : '<option value="">Нет активных категорий</option>';
+      if (!active.some((category) => category.code === productCategory.value)) {
+        productCategory.value = active.length ? active[0].code : "";
+      }
+    }
+    const filter = $("[data-admin-filter]");
+    if (filter) {
+      filter.innerHTML = '<option value="all">Все категории</option>' + state.categories.map((category) =>
+        '<option value="' + esc(category.code) + '">' + esc(category.name) + (category.isActive ? "" : " (неактивна)") + "</option>"
+      ).join("");
+      filter.value = state.categories.some((category) => category.code === state.filter) ? state.filter : "all";
+      state.filter = filter.value;
+    }
+    renderStats();
+  }
+
+  async function loadCategories() {
+    try {
+      const data = await api("/api/admin/categories");
+      state.categories = Array.isArray(data.categories) ? data.categories : [];
+    } catch (error) {
+      state.categories = [];
+      showToast(error.message);
+    }
+    populateCategoryControls();
+  }
+
   function visibleProducts() {
     const query = state.query.trim().toLowerCase();
     return state.products.filter((product) => {
-      const categoryMatch = state.filter === "all" || product.category === state.filter;
+      const categoryMatch = state.filter === "all" || product.categoryCode === state.filter;
       const haystack = (product.name + " " + product.category + " " + (product.description || "")).toLowerCase();
       return categoryMatch && (!query || haystack.includes(query));
     });
@@ -168,7 +203,7 @@
 
   function renderStats() {
     const count = state.products.length;
-    const categoryCount = document.querySelectorAll("#productCategory option").length;
+    const categoryCount = state.categories.length;
     const average = count
       ? Math.round(state.products.reduce((sum, product) => sum + (Number(product.price) || 0), 0) / count)
       : 0;
@@ -265,7 +300,9 @@
 
     if (product) {
       productForm.elements.name.value = product.name || "";
-      productForm.elements.category.value = product.category || "Овощи, фрукты, зелень";
+      const categoryValue = product.categoryCode || product.category || "";
+      productForm.elements.category.value = state.categories.some((category) =>
+        category.isActive && category.code === categoryValue) ? categoryValue : "";
       productForm.elements.unit.value = product.color || "";
       productForm.elements.price.value = product.price || "";
       productForm.elements.oldPrice.value = product.oldPrice || "";
@@ -274,10 +311,21 @@
       productForm.elements.details.value = (product.details || []).join("\n");
       productForm.elements.image.value = product.image || "";
       setPreview(product.image || "");
+      const homeSections = Array.isArray(product.homeSections) ? product.homeSections : [];
+      $$('[data-home-sections] input[name="homeSections"]').forEach((input) => {
+        input.checked = homeSections.includes(input.value);
+      });
+      productForm.elements.homeOrder.value = product.homeOrder !== null &&
+        product.homeOrder !== undefined && Number.isFinite(Number(product.homeOrder))
+        ? String(product.homeOrder)
+        : "";
     } else {
-      productForm.elements.category.value = "Овощи, фрукты, зелень";
+      const firstCategory = state.categories.find((category) => category.isActive);
+      productForm.elements.category.value = firstCategory ? firstCategory.code : "";
       productForm.elements.image.value = "";
       setPreview("");
+      $$('[data-home-sections] input[name="homeSections"]').forEach((input) => { input.checked = false; });
+      productForm.elements.homeOrder.value = "";
     }
 
     lastFocused = document.activeElement;
@@ -402,7 +450,9 @@
       badge: form.badge.value.trim(),
       description: form.description.value.trim(),
       details: form.details.value.split("\n").map((line) => line.trim()).filter(Boolean),
-      image: form.image.value.trim()
+      image: form.image.value.trim(),
+      homeSections: $$('[data-home-sections] input[name="homeSections"]:checked').map((input) => input.value),
+      homeOrder: form.homeOrder.value === "" ? null : form.homeOrder.value
     };
 
     if (!payload.name || payload.name.length < 2) {
@@ -487,6 +537,7 @@
       if (session.authenticated) {
         state.csrfToken = session.csrfToken || "";
         showAdmin(session.user);
+        await loadCategories();
         await loadProducts();
       } else {
         showLogin();

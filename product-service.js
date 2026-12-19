@@ -59,9 +59,29 @@ function text(value, max) {
   return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max);
 }
 
+const HOME_SECTIONS = ["superprice", "popular", "new", "recommended"];
+
+function metadataObject(value) {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+function homeConfig(metadata) {
+  const meta = metadataObject(metadata);
+  const homeSections = Array.isArray(meta.homeSections)
+    ? [...new Set(meta.homeSections.filter((section) => HOME_SECTIONS.includes(section)))]
+    : null;
+  const rawOrder = meta.homeOrder;
+  const order = rawOrder === null || rawOrder === undefined || rawOrder === "" ? null : Number(rawOrder);
+  return {
+    homeSections,
+    homeOrder: Number.isInteger(order) && order >= 0 ? order : null
+  };
+}
+
 function publicProduct(row) {
   const price = Number(row.base_price_minor) / 100;
   const oldPrice = row.compare_at_price_minor == null ? null : Number(row.compare_at_price_minor) / 100;
+  const home = homeConfig(row.metadata);
   return {
     id: row.legacy_id || row.id,
     name: row.name_ru,
@@ -73,7 +93,9 @@ function publicProduct(row) {
     color: row.package_label || "",
     description: row.description_ru || "",
     details: Array.isArray(row.details) ? row.details : [],
-    sizes: []
+    sizes: [],
+    homeSections: home.homeSections,
+    homeOrder: home.homeOrder
   };
 }
 
@@ -86,12 +108,37 @@ function adminProduct(row) {
   };
 }
 
+function publicCategory(row) {
+  return {
+    id: row.id,
+    code: row.code,
+    name: row.name,
+    sortOrder: Number(row.sort_order),
+    showOnHome: Boolean(row.show_on_home),
+    activeProducts: Number(row.active_products)
+  };
+}
+
+function adminCategory(row) {
+  return { ...publicCategory(row), isActive: Boolean(row.is_active) };
+}
+
 const SELECT_COLUMNS = `
   p.id, p.legacy_id, p.status, p.package_label, p.base_price_minor,
-  p.compare_at_price_minor, p.badge_code, p.updated_at,
+  p.compare_at_price_minor, p.badge_code, p.metadata, p.updated_at,
   pt.name AS name_ru, pt.description AS description_ru, pt.details,
   ct.name AS category_ru, c.code AS category_code,
   pi.storage_key AS image_path
+`;
+
+const CATEGORY_SELECT = `
+  c.id, c.code, c.sort_order, c.show_on_home, c.is_active,
+  COALESCE(ct.name, c.code) AS name,
+  (SELECT count(*)::int
+     FROM public.products p
+    WHERE p.store_id = c.store_id
+      AND p.category_id = c.id
+      AND p.status = 'active') AS active_products
 `;
 
 async function listPublic(storeId) {
@@ -106,7 +153,7 @@ async function listPublic(storeId) {
          ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
        LEFT JOIN public.product_images pi
          ON pi.product_id=p.id AND pi.is_primary
-      WHERE p.store_id=$1 AND p.status='active'
+      WHERE p.store_id=$1 AND p.status='active' AND c.is_active
       ORDER BY c.sort_order ASC, p.created_at ASC, p.legacy_id ASC`,
     [storeId]
   );
@@ -130,6 +177,165 @@ async function listAdmin(storeId) {
     [storeId]
   );
   return result.rows.map(adminProduct);
+}
+
+async function listPublicCategories(storeId) {
+  const result = await getPool().query(
+    `SELECT ${CATEGORY_SELECT}
+       FROM public.categories c
+       LEFT JOIN public.category_translations ct
+         ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+      WHERE c.store_id=$1 AND c.is_active
+      ORDER BY c.sort_order ASC, COALESCE(ct.name, c.code) ASC, c.id ASC`,
+    [storeId]
+  );
+  return result.rows.map(publicCategory);
+}
+
+async function listAdminCategories(storeId) {
+  const result = await getPool().query(
+    `SELECT ${CATEGORY_SELECT}
+       FROM public.categories c
+       LEFT JOIN public.category_translations ct
+         ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+      WHERE c.store_id=$1
+      ORDER BY c.sort_order ASC, COALESCE(ct.name, c.code) ASC, c.id ASC`,
+    [storeId]
+  );
+  return result.rows.map(adminCategory);
+}
+
+function normalizeCategoryName(value) {
+  const name = text(value, 120);
+  if (name.length < 2) throw Object.assign(new Error("Укажите название категории"), { status: 400 });
+  return name;
+}
+
+function normalizeCategorySortOrder(value) {
+  const order = Number(value);
+  if (!Number.isInteger(order) || order < 0 || order > 999999) {
+    throw Object.assign(new Error("Некорректный порядок категории"), { status: 400 });
+  }
+  return order;
+}
+
+function normalizeCategoryBoolean(value, message) {
+  if (typeof value !== "boolean") throw Object.assign(new Error(message), { status: 400 });
+  return value;
+}
+
+function categorySortProvided(value) {
+  return value !== undefined && value !== null && value !== "";
+}
+
+async function categoryNameExists(client, storeId, name, excludeId = null) {
+  const result = await client.query(
+    `SELECT 1
+       FROM public.categories c
+       JOIN public.category_translations ct
+         ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+      WHERE c.store_id=$1
+        AND lower(ct.name)=lower($2)
+        AND ($3::uuid IS NULL OR c.id <> $3::uuid)
+      LIMIT 1`,
+    [storeId, name, excludeId]
+  );
+  return result.rowCount > 0;
+}
+
+async function createCategory(storeId, body = {}) {
+  if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
+  const name = normalizeCategoryName(body.name);
+  const showOnHome = body.showOnHome === undefined
+    ? true : normalizeCategoryBoolean(body.showOnHome, "Некорректное значение показа на главной");
+  const isActive = body.isActive === undefined
+    ? true : normalizeCategoryBoolean(body.isActive, "Некорректное значение активности");
+  const id = crypto.randomUUID();
+  const code = `cat-${id}`;
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    if (await categoryNameExists(client, storeId, name)) {
+      throw Object.assign(new Error("Категория с таким названием уже существует"), { status: 409 });
+    }
+    let sortOrder;
+    if (categorySortProvided(body.sortOrder)) sortOrder = normalizeCategorySortOrder(body.sortOrder);
+    else {
+      const next = await client.query(
+        "SELECT COALESCE(MAX(sort_order), -1) + 1 AS next FROM public.categories WHERE store_id=$1",
+        [storeId]
+      );
+      sortOrder = Number(next.rows[0].next);
+    }
+    await client.query(
+      `INSERT INTO public.categories(id, store_id, code, sort_order, is_active, show_on_home)
+       VALUES ($1,$2,$3,$4,$5,$6)`,
+      [id, storeId, code, sortOrder, isActive, showOnHome]
+    );
+    await client.query(
+      `INSERT INTO public.category_translations(category_id, store_id, locale, name, slug)
+       VALUES ($1,$2,'ru',$3,$4),($1,$2,'kk',$3,$4)`,
+      [id, storeId, name, code]
+    );
+    await client.query("COMMIT");
+    const categories = await listAdminCategories(storeId);
+    return { category: categories.find((item) => item.id === id), categories };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function updateCategory(storeId, id, body = {}) {
+  if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
+  const name = body.name === undefined ? null : normalizeCategoryName(body.name);
+  const sortOrder = categorySortProvided(body.sortOrder) ? normalizeCategorySortOrder(body.sortOrder) : null;
+  const showOnHome = body.showOnHome === undefined
+    ? null : normalizeCategoryBoolean(body.showOnHome, "Некорректное значение показа на главной");
+  const isActive = body.isActive === undefined
+    ? null : normalizeCategoryBoolean(body.isActive, "Некорректное значение активности");
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const current = await client.query(
+      `SELECT c.id, c.sort_order, c.show_on_home, c.is_active
+         FROM public.categories c
+        WHERE c.store_id=$1 AND c.id=$2
+        FOR UPDATE`,
+      [storeId, id]
+    );
+    if (!current.rows[0]) throw Object.assign(new Error("Категория не найдена"), { status: 404 });
+    if (name !== null && await categoryNameExists(client, storeId, name, id)) {
+      throw Object.assign(new Error("Категория с таким названием уже существует"), { status: 409 });
+    }
+    const nextSort = sortOrder === null ? Number(current.rows[0].sort_order) : sortOrder;
+    const nextShow = showOnHome === null ? Boolean(current.rows[0].show_on_home) : showOnHome;
+    const nextActive = isActive === null ? Boolean(current.rows[0].is_active) : isActive;
+    await client.query(
+      `UPDATE public.categories
+          SET sort_order=$3, show_on_home=$4, is_active=$5, updated_at=now()
+        WHERE store_id=$1 AND id=$2`,
+      [storeId, id, nextSort, nextShow, nextActive]
+    );
+    if (name !== null) {
+      await client.query(
+        `UPDATE public.category_translations
+            SET name=$3
+          WHERE category_id=$1 AND store_id=$2 AND locale='ru'`,
+        [id, storeId, name]
+      );
+    }
+    await client.query("COMMIT");
+    const categories = await listAdminCategories(storeId);
+    return { category: categories.find((item) => item.id === id), categories };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 async function categoryFor(storeId, category) {
@@ -200,6 +406,31 @@ function imageInfo(image) {
   };
 }
 
+function normalizeHomeSections(value) {
+  if (value === null) return null;
+  if (!Array.isArray(value)) {
+    throw Object.assign(new Error("Некорректные блоки главной страницы"), { status: 400 });
+  }
+  const sections = [];
+  for (const raw of value) {
+    const section = text(raw, 40);
+    if (!HOME_SECTIONS.includes(section)) {
+      throw Object.assign(new Error("Некорректный блок главной страницы"), { status: 400 });
+    }
+    if (!sections.includes(section)) sections.push(section);
+  }
+  return sections;
+}
+
+function normalizeHomeOrder(value) {
+  if (value === null || value === "") return null;
+  const order = Number(value);
+  if (!Number.isInteger(order) || order < 0 || order > 999999) {
+    throw Object.assign(new Error("Некорректный порядок отображения"), { status: 400 });
+  }
+  return order;
+}
+
 function normalizeInput(body) {
   if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
   const name = text(body.name, 200);
@@ -212,6 +443,10 @@ function normalizeInput(body) {
   const color = text(body.color || body.unit || body.packageLabel, 80);
   const image = imagePath(body.image);
   const status = ["active", "draft", "archived"].includes(body.status) ? body.status : "active";
+  const homeSections = Object.prototype.hasOwnProperty.call(body, "homeSections")
+    ? normalizeHomeSections(body.homeSections) : undefined;
+  const homeOrder = Object.prototype.hasOwnProperty.call(body, "homeOrder")
+    ? normalizeHomeOrder(body.homeOrder) : undefined;
   if (!name) throw Object.assign(new Error("Укажите название"), { status: 400 });
   if (!category) throw Object.assign(new Error("Укажите категорию"), { status: 400 });
   if (body.price === undefined || body.price === null || body.price === "") {
@@ -223,7 +458,7 @@ function normalizeInput(body) {
   if (oldPriceMinor !== null && oldPriceMinor < priceMinor) {
     throw Object.assign(new Error("Старая цена не может быть меньше текущей"), { status: 400 });
   }
-  return { name, category, description, details, badge, color, image, status, priceMinor, oldPriceMinor };
+  return { name, category, description, details, badge, color, image, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
 }
 
 async function upsert(storeId, body, legacyIdOverride) {
@@ -235,25 +470,34 @@ async function upsert(storeId, body, legacyIdOverride) {
     const legacyId = text(legacyIdOverride || body.id || body.legacyId || data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), 120);
     if (!legacyId) throw Object.assign(new Error("Укажите ID товара"), { status: 400 });
     const existing = await client.query(
-      "SELECT id FROM public.products WHERE store_id=$1 AND legacy_id=$2 FOR UPDATE",
+      "SELECT id, metadata FROM public.products WHERE store_id=$1 AND legacy_id=$2 FOR UPDATE",
       [storeId, legacyId]
     );
+    const metadata = metadataObject(existing.rows[0] ? existing.rows[0].metadata : null);
+    if (data.homeSections !== undefined) {
+      if (data.homeSections === null) delete metadata.homeSections;
+      else metadata.homeSections = data.homeSections;
+    }
+    if (data.homeOrder !== undefined) {
+      if (data.homeOrder === null) delete metadata.homeOrder;
+      else metadata.homeOrder = data.homeOrder;
+    }
     let productId;
     if (existing.rows[0]) {
       productId = existing.rows[0].id;
       await client.query(
         `UPDATE public.products SET category_id=$3, status=$4, package_label=$5,
-          base_price_minor=$6, compare_at_price_minor=$7, badge_code=$8, updated_at=now()
+          base_price_minor=$6, compare_at_price_minor=$7, badge_code=$8, metadata=$9, updated_at=now()
          WHERE id=$1 AND store_id=$2`,
-        [productId, storeId, category.id, data.status, data.color, data.priceMinor, data.oldPriceMinor, data.badge]
+        [productId, storeId, category.id, data.status, data.color, data.priceMinor, data.oldPriceMinor, data.badge, JSON.stringify(metadata)]
       );
     } else {
       const inserted = await client.query(
         `INSERT INTO public.products(store_id, category_id, legacy_id, status, sale_unit, package_label,
           base_price_minor, compare_at_price_minor, currency, badge_code, metadata)
-         VALUES ($1,$2,$3,$4,'piece',$5,$6,$7,'KZT',$8,'{}'::jsonb)
+         VALUES ($1,$2,$3,$4,'piece',$5,$6,$7,'KZT',$8,$9::jsonb)
          RETURNING id`,
-        [storeId, category.id, legacyId, data.status, data.color, data.priceMinor, data.oldPriceMinor, data.badge]
+        [storeId, category.id, legacyId, data.status, data.color, data.priceMinor, data.oldPriceMinor, data.badge, JSON.stringify(metadata)]
       );
       productId = inserted.rows[0].id;
     }
@@ -311,6 +555,7 @@ async function archive(storeId, legacyId) {
 async function close() { if (pool) await pool.end(); }
 
 module.exports = {
-  ping, poolStats, listPublic, listAdmin, upsert, archive, close, imagePath, imageInfo, normalizeInput,
+  ping, poolStats, listPublic, listAdmin, listPublicCategories, listAdminCategories,
+  createCategory, updateCategory, upsert, archive, close, imagePath, imageInfo, normalizeInput,
   categoryFor, publicProduct, adminProduct, moneyToMinor
 };
