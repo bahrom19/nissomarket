@@ -683,3 +683,38 @@ test("home and catalog follow category order, show_on_home and is_active", async
     await context.close();
   }
 });
+
+test("empty categories are hidden from home even with show_on_home enabled", async () => {
+  const category = await fx.createCategory(admin, "empty-home");
+  const name = `Пустая категория ${fx.uid("home-empty")}`;
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='ru'", [name, category.id]);
+  await admin.query(
+    "UPDATE public.categories SET show_on_home=true, is_active=true, sort_order=3 WHERE id=$1", [category.id]
+  );
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const homeNames = async () => page.locator("[data-category-grid] [data-mk-category]").evaluateAll((tiles) =>
+    tiles.map((tile) => tile.dataset.mkCategory));
+  try {
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((value) => Boolean(
+      window.NissoCategories && window.NissoCategories.get() &&
+      window.NissoCategories.get().some((item) => item.name === value)
+    ), name);
+    await page.locator("[data-category-grid] [data-mk-category]").first().waitFor({ state: "visible" });
+    let names = await homeNames();
+    assert.equal(names.includes(name), false, "empty category is not shown on home");
+
+    await fx.createProduct(admin, { categoryId: category.id, name: `Synthetic empty category product ${fx.uid("empty")}` });
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction((value) =>
+      Array.from(document.querySelectorAll("[data-category-grid] [data-mk-category]")).some((tile) => tile.dataset.mkCategory === value), name);
+    names = await homeNames();
+    assert.ok(names.includes(name), "category appears after receiving an active product");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});

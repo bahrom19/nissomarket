@@ -143,7 +143,8 @@
     const categories = managedCategories();
     if (Array.isArray(categories)) {
       return categories
-        .filter((category) => category && category.showOnHome !== false && category.isActive !== false)
+        .filter((category) => category && category.showOnHome !== false && category.isActive !== false &&
+          Number(category.activeProducts) > 0)
         .map((category) => {
           const product = all.find((item) => item.category === category.name);
           return {
