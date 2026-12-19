@@ -718,3 +718,795 @@ test("empty categories are hidden from home even with show_on_home enabled", asy
     await context.close();
   }
 });
+
+test("catalog search handles partial names, case, whitespace, suggestions, empty state and cart", async () => {
+  const searchProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Поисковая Ягода 500",
+    priceMinor: 9900,
+    image: "assets/img/avocado.jpg"
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const waitForCards = (count) => page.waitForFunction((n) =>
+    document.querySelectorAll("[data-products-grid] .product-card").length === n, count);
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => Boolean(
+      window.NissoStore && window.NissoStore.getProducts().some((product) => product.id === id)
+    ), searchProduct.legacyId);
+
+    const input = page.locator("[data-search]");
+    await input.fill("поисковая ягода 500");
+    await waitForCards(1);
+    assert.match(await page.locator("[data-products-grid]").innerText(), /Поисковая Ягода 500/);
+
+    await input.fill("   ПОИСКОВАЯ    ЯГОД ");
+    await page.waitForTimeout(200);
+    await waitForCards(1);
+    const suggestion = page.locator(".catalog-search-combobox [data-search-suggestions] [data-search-suggestion]").first();
+    await suggestion.waitFor({ state: "visible" });
+    assert.equal(await page.locator(".catalog-search-combobox [data-search-suggestions] [data-search-suggestion]").count(), 1);
+    const suggestionText = (await suggestion.innerText()).replace(/\u00a0/g, " ");
+    assert.match(suggestionText, /Поисковая Ягода 500/);
+    assert.match(suggestionText, /99\s*₸/);
+    assert.match(await suggestion.locator("img").getAttribute("src"), /assets\/img\/avocado\.jpg/);
+
+    await suggestion.click();
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-product-name]").innerText(), /Поисковая Ягода 500/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    assert.equal(await input.inputValue(), "   ПОИСКОВАЯ    ЯГОД ");
+
+    await input.fill("совсем нет такого товара");
+    await page.locator("[data-catalog-empty]").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-catalog-empty] h3").innerText(), "Ничего не нашлось");
+    assert.match(await page.locator("[data-catalog-empty] p").innerText(), /Попробуйте другой запрос/);
+    assert.match(await page.locator("[data-catalog-empty] [data-reset-filters]").innerText(), /Очистить поиск/);
+    assert.match((await page.locator(".catalog-search-combobox [data-search-suggestions]").innerText()).replace(/\u00a0/g, " "), /Ничего не нашлось/);
+
+    await page.locator("[data-search-clear]").click();
+    await page.waitForFunction(() => document.querySelector("[data-search]").value === "");
+    await page.locator("[data-catalog-empty]").waitFor({ state: "hidden" });
+    await page.locator(".catalog-search-combobox [data-search-suggestions]").waitFor({ state: "hidden" });
+    assert.ok((await page.locator("[data-products-grid] .product-card").count()) > 1);
+
+    await page.selectOption("[data-catalog-sort]", "price-asc");
+    await page.waitForTimeout(150);
+    const prices = await page.locator("[data-products-grid] .product-price-row > span:first-child").evaluateAll((els) =>
+      els.map((el) => Number(el.textContent.replace(/[^\d]/g, ""))));
+    assert.ok(prices.length > 1);
+    assert.deepEqual(prices, [...prices].sort((left, right) => left - right));
+
+    await page.locator(`[data-quick-add="${searchProduct.legacyId}"]`).click();
+    await page.waitForFunction((id) =>
+      window.NissoOrderStore.readCart().some((line) => line.id === id), searchProduct.legacyId);
+    assert.equal(await page.evaluate((id) =>
+      window.NissoOrderStore.readCart().some((line) => line.id === id), searchProduct.legacyId), true);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("home search suggestions show photo, name and price and open the product", async () => {
+  const searchProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Домашняя Ягода ${fx.uid("home-search")}`,
+    priceMinor: 7700,
+    image: "assets/img/bananas.jpg"
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => Boolean(
+      window.NissoStore && window.NissoStore.getProducts().some((product) => product.id === id)
+    ), searchProduct.legacyId);
+    await page.fill("[data-home-search]", "домашняя");
+    const suggestion = page.locator(".mk-search-combobox [data-search-suggestions] [data-search-suggestion]").first();
+    await suggestion.waitFor({ state: "visible" });
+    assert.equal(await page.locator(".mk-search-combobox [data-search-suggestions] [data-search-suggestion]").count(), 1);
+    const text = (await suggestion.innerText()).replace(/\u00a0/g, " ");
+    assert.match(text, /Домашняя Ягода/);
+    assert.match(text, /77\s*₸/);
+    assert.match(await suggestion.locator("img").getAttribute("src"), /assets\/img\/bananas\.jpg/);
+    await suggestion.click();
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-product-name]").innerText(), /Домашняя Ягода/);
+    assert.equal(page.url().includes("catalog.html"), false, "suggestion stays on the home page");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    assert.equal(await page.locator("[data-home-search]").inputValue(), "домашняя");
+    await page.fill("[data-home-search]", "совсем нет такого");
+    await page.waitForFunction(() => {
+      const panel = document.querySelector(".mk-search-combobox [data-search-suggestions]");
+      return panel && !panel.hidden && /Ничего не нашлось/.test(panel.textContent);
+    });
+    await page.locator("[data-home-search-clear]").click();
+    await page.waitForFunction(() => document.querySelector("[data-home-search]").value === "");
+    await page.locator(".mk-search-combobox [data-search-suggestions]").waitFor({ state: "hidden" });
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("header search shows suggestions on home and keeps catalog filtering in sync", async () => {
+  const searchProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Шапка Поисковая ${fx.uid("header-search")}`,
+    priceMinor: 5500,
+    image: "assets/img/coffee.jpg"
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => Boolean(
+      window.NissoStore && window.NissoStore.getProducts().some((product) => product.id === id)
+    ), searchProduct.legacyId);
+    await page.fill("[data-global-search]", "шапка");
+    const headerPanel = page.locator(".header-search [data-search-suggestions]");
+    const headerSuggestion = headerPanel.locator("[data-search-suggestion]").first();
+    await headerSuggestion.waitFor({ state: "visible" });
+    assert.equal(await headerPanel.locator("[data-search-suggestion]").count(), 1);
+    const headerText = (await headerSuggestion.innerText()).replace(/\u00a0/g, " ");
+    assert.match(headerText, /Шапка Поисковая/);
+    assert.match(headerText, /55\s*₸/);
+    assert.equal(await page.locator(".mk-search-combobox [data-search-suggestions]").isHidden(), true);
+    await headerSuggestion.click();
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-product-name]").innerText(), /Шапка Поисковая/);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    assert.equal(await page.locator("[data-global-search]").inputValue(), "шапка");
+
+    await page.goto(`${app.base}/catalog.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => Boolean(
+      window.NissoStore && window.NissoStore.getProducts().some((product) => product.id === id)
+    ), searchProduct.legacyId);
+    await page.fill("[data-global-search]", "шапка");
+    await headerPanel.locator("[data-search-suggestion]").first().waitFor({ state: "visible" });
+    await page.waitForFunction(() => document.querySelectorAll("[data-products-grid] .product-card").length === 1);
+    assert.equal(await page.locator("[data-search]").inputValue(), "шапка");
+    assert.equal(await page.locator(".catalog-search-combobox [data-search-suggestions]").isHidden(), true);
+    await page.locator("[data-global-search-clear]").click();
+    await page.waitForFunction(() => document.querySelector("[data-global-search]").value === "" &&
+      document.querySelector("[data-search]").value === "");
+    await headerPanel.waitFor({ state: "hidden" });
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("search finds products by filled Kazakh name and description", async () => {
+  const searchProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Казахский Поисковый Товар",
+    priceMinor: 8800,
+    image: "assets/img/honey.jpg"
+  });
+  await admin.query(
+    "UPDATE public.product_translations SET name=$1, description=$2 WHERE product_id=$3 AND locale='kk'",
+    ["Көктемгі Алма Ағашы", "Тәтті Жеміс Сипаттамасы", searchProduct.id]
+  );
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const assertOneResult = async (query) => {
+    await page.fill("[data-search]", query);
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator("[data-products-grid] .product-card").count(), 1, query);
+    const suggestion = page.locator(".catalog-search-combobox .search-suggestion-title").first();
+    await suggestion.waitFor({ state: "visible" });
+    assert.equal(await suggestion.innerText(), "Көктемгі Алма Ағашы", query);
+    assert.match(await page.locator("[data-products-grid]").innerText(), /Көктемгі Алма Ағашы/, query);
+  };
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=kz`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction((id) => Boolean(
+      window.NissoStore && window.NissoStore.isSearchReady() &&
+      window.NissoStore.getSearchProducts().some((product) => product.id === id)
+    ), searchProduct.legacyId);
+    await assertOneResult("көктемгі алма ағашы");
+    await assertOneResult("тәтті жеміс сипаттамасы");
+    await assertOneResult("казахский поисковый товар");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("search suggestions wait for public products instead of using static fallback", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  let releaseProducts;
+  const productsGate = new Promise((resolve) => { releaseProducts = resolve; });
+  await page.route("**/api/products", async (route) => {
+    await productsGate;
+    await route.continue();
+  });
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru&q=${encodeURIComponent("молок")}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => document.querySelector("[data-search]")?.value === "молок");
+    await page.locator("[data-search]").click();
+    await page.waitForTimeout(250);
+    assert.equal(await page.locator(".catalog-search-combobox [data-search-suggestions]").isHidden(), true);
+    assert.equal(await page.locator(".catalog-search-combobox [data-search-suggestion]").count(), 0);
+    assert.equal(await page.evaluate(() => window.NissoStore.isSearchReady()), false);
+    releaseProducts();
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const suggestion = page.locator(".catalog-search-combobox [data-search-suggestion]").first();
+    await suggestion.waitFor({ state: "visible" });
+    assert.match(await suggestion.innerText(), /Тестовое молоко E2E/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    releaseProducts();
+    await context.close();
+  }
+});
+
+test("search suggestions exclude archived and inactive-category products", async () => {
+  const activeCategory = await fx.createCategory(admin, "search-active");
+  const inactiveCategory = await fx.createCategory(admin, "search-inactive");
+  await admin.query("UPDATE public.categories SET is_active=false WHERE id=$1", [inactiveCategory.id]);
+  const archived = await fx.createProduct(admin, {
+    categoryId: activeCategory.id,
+    name: "Архивный Поисковый Товар"
+  });
+  await admin.query("UPDATE public.products SET status='archived' WHERE id=$1", [archived.id]);
+  const inactiveCategoryProduct = await fx.createProduct(admin, {
+    categoryId: inactiveCategory.id,
+    name: "Скрытый Поисковый Товар"
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const storeNames = await page.evaluate(() => window.NissoStore.getSearchProducts().map((product) => product.name));
+    assert.equal(storeNames.includes(archived.name), false);
+    assert.equal(storeNames.includes(inactiveCategoryProduct.name), false);
+    for (const query of ["архивный поисковый товар", "скрытый поисковый товар"]) {
+      await page.fill("[data-search]", query);
+      await page.waitForTimeout(300);
+      assert.equal(await page.locator(".catalog-search-combobox [data-search-suggestion]").count(), 0, query);
+      assert.equal(await page.locator("[data-products-grid] .product-card").count(), 0, query);
+      assert.equal(await page.locator("[data-catalog-empty]").isVisible(), true, query);
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("search suggestions remain usable on mobile catalog and home", async () => {
+  const searchProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Мобильная Ягода ${fx.uid("mobile-search")}`,
+    priceMinor: 6600,
+    image: "assets/img/cheese.jpg"
+  });
+  const checkPanel = async (page, root) => {
+    const panel = page.locator(`${root} [data-search-suggestions]`);
+    await panel.waitFor({ state: "visible" });
+    const panelBox = await panel.boundingBox();
+    const optionBox = await page.locator(`${root} [data-search-suggestion]`).first().boundingBox();
+    assert.ok(panelBox, "suggestion panel is rendered");
+    assert.ok(optionBox, "suggestion option is rendered");
+    assert.ok(panelBox.x >= 0 && panelBox.x + panelBox.width <= 361, "suggestions fit the mobile viewport");
+    assert.ok(optionBox.height >= 44, "suggestion keeps a comfortable touch target");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+  };
+  for (const pageName of ["catalog", "home"]) {
+    const context = await browser.newContext({ viewport: { width: 360, height: 780 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    try {
+      const url = pageName === "catalog" ? `${app.base}/catalog.html?lang=ru` : `${app.base}/?lang=ru`;
+      await page.goto(url, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction((id) => Boolean(
+        window.NissoStore && window.NissoStore.getProducts().some((product) => product.id === id)
+      ), searchProduct.legacyId);
+      const root = pageName === "catalog" ? ".catalog-search-combobox" : ".mk-search-combobox";
+      await page.fill(pageName === "catalog" ? "[data-search]" : "[data-home-search]", "мобильная");
+      await checkPanel(page, root);
+      await page.locator(`${root} [data-search-suggestion]`).first().click();
+      await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+      assert.match(await page.locator("[data-product-name]").innerText(), /Мобильная Ягода/);
+      assert.equal(errors.length, 0, errors.join("; "));
+    } finally {
+      await context.close();
+    }
+  }
+});
+
+test("catalog sorting, filters, active chips and URL state work together", async () => {
+  const filterCategory = await fx.createCategory(admin, "filters-242");
+  const categoryName = "Каталог Фильтры";
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2", [categoryName, filterCategory.id]);
+  const apple = await fx.createProduct(admin, { categoryId: filterCategory.id, name: "Яблоко", priceMinor: 10000 });
+  const orange = await fx.createProduct(admin, { categoryId: filterCategory.id, name: "Апельсин", priceMinor: 20000 });
+  const banana = await fx.createProduct(admin, { categoryId: filterCategory.id, name: "Банан", priceMinor: 30000 });
+  const apricot = await fx.createProduct(admin, { categoryId: filterCategory.id, name: "Абрикос", priceMinor: 5000 });
+  await admin.query("UPDATE public.products SET compare_at_price_minor=$1 WHERE id=$2", [12000, apple.id]);
+  await admin.query("UPDATE public.products SET compare_at_price_minor = base_price_minor WHERE id=$1", [orange.id]);
+  await admin.query("UPDATE public.products SET compare_at_price_minor=$1 WHERE id=$2", [8000, apricot.id]);
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const waitNames = (expected) => page.waitForFunction((names) => {
+    const actual = Array.from(document.querySelectorAll("[data-products-grid] .product-name button"))
+      .map((el) => el.textContent.trim());
+    return JSON.stringify(actual) === JSON.stringify(names);
+  }, expected);
+  const search = page.locator("[data-search]");
+  const minInput = page.locator(".catalog-sidebar [data-price-min]");
+  const maxInput = page.locator(".catalog-sidebar [data-price-max]");
+  const discount = page.locator(".catalog-sidebar [data-only-discount]");
+  const discountSwitch = page.locator(".catalog-sidebar .catalog-switch");
+  const setDiscount = async (checked) => {
+    if ((await discount.isChecked()) !== checked) await discountSwitch.click();
+  };
+  const setPrice = async (input, value) => {
+    await input.fill(value);
+    await input.evaluate((el) => el.dispatchEvent(new Event("change", { bubbles: true })));
+  };
+  const fillSearch = async (value) => {
+    await search.fill(value);
+    await page.keyboard.press("Escape");
+    if (value) await page.locator('[data-catalog-remove="query"]').waitFor({ state: "visible" });
+  };
+  const chips = () => page.locator("[data-catalog-active] .catalog-chip").count();
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru&category=${encodeURIComponent(categoryName)}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const defaultOrder = ["Яблоко", "Апельсин", "Банан", "Абрикос"];
+    await waitNames(defaultOrder);
+
+    await page.selectOption("[data-catalog-sort]", "price-asc");
+    await waitNames(["Абрикос", "Яблоко", "Апельсин", "Банан"]);
+    await page.selectOption("[data-catalog-sort]", "price-desc");
+    await waitNames(["Банан", "Апельсин", "Яблоко", "Абрикос"]);
+    await page.selectOption("[data-catalog-sort]", "name-asc");
+    await waitNames(["Абрикос", "Апельсин", "Банан", "Яблоко"]);
+    assert.equal(new URL(page.url()).searchParams.get("sort"), "name-asc");
+    await page.selectOption("[data-catalog-sort]", "default");
+    await waitNames(defaultOrder);
+
+    await setDiscount(true);
+    await waitNames(["Яблоко", "Абрикос"]);
+    await setDiscount(false);
+    await waitNames(defaultOrder);
+
+    await setPrice(minInput, "80");
+    await waitNames(["Яблоко", "Апельсин", "Банан"]);
+    await setPrice(maxInput, "210");
+    await waitNames(["Яблоко", "Апельсин"]);
+    assert.equal(await chips(), 3);
+
+    await setDiscount(true);
+    await fillSearch("яблоко");
+    await waitNames(["Яблоко"]);
+    await page.selectOption("[data-catalog-sort]", "name-asc");
+    await waitNames(["Яблоко"]);
+    assert.equal(await chips(), 5);
+    assert.equal(await page.locator("[data-catalog-active] [data-catalog-reset]").innerText(), "Сбросить всё");
+    assert.equal(await page.locator(".catalog-result-count strong").innerText(), "1");
+    let params = new URL(page.url()).searchParams;
+    assert.equal(params.get("category"), categoryName);
+    assert.equal(params.get("q"), "яблоко");
+    assert.equal(params.get("min"), "80");
+    assert.equal(params.get("max"), "210");
+    assert.equal(params.get("discount"), "1");
+    assert.equal(params.get("sort"), "name-asc");
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    await waitNames(["Яблоко"]);
+    assert.equal(await search.inputValue(), "яблоко");
+    assert.equal(await minInput.inputValue(), "80");
+    assert.equal(await maxInput.inputValue(), "210");
+    assert.equal(await discount.isChecked(), true);
+    assert.equal(await page.locator("[data-catalog-sort]").inputValue(), "name-asc");
+    assert.equal(await chips(), 5);
+
+    await page.locator('[data-catalog-remove="query"]').click();
+    await waitNames(["Яблоко"]);
+    assert.equal(await search.inputValue(), "");
+    assert.equal(await chips(), 4);
+
+    await page.locator('[data-catalog-remove="onlyDiscount"]').click();
+    await waitNames(["Апельсин", "Яблоко"]);
+    assert.equal(await discount.isChecked(), false);
+    assert.equal(await chips(), 3);
+
+    await page.locator('[data-catalog-remove="priceMin"]').click();
+    await waitNames(["Абрикос", "Апельсин", "Яблоко"]);
+    assert.equal(await minInput.inputValue(), "");
+    assert.equal(await chips(), 2);
+
+    await page.locator('[data-catalog-remove="priceMax"]').click();
+    await waitNames(["Абрикос", "Апельсин", "Банан", "Яблоко"]);
+    assert.equal(await maxInput.inputValue(), "");
+    assert.equal(await chips(), 1);
+
+    await page.locator('[data-catalog-remove="category"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-catalog-active] .catalog-chip").length === 0);
+    assert.equal(await page.locator("[data-catalog-active] [data-catalog-reset]").count(), 0);
+
+    await fillSearch("яблоко");
+    await waitNames(["Яблоко"]);
+    await setPrice(minInput, "90");
+    await setDiscount(true);
+    await page.selectOption("[data-catalog-sort]", "price-desc");
+    await waitNames(["Яблоко"]);
+    assert.equal(await chips(), 3);
+    await page.locator("[data-catalog-active] [data-catalog-reset]").click();
+    await page.waitForFunction(() => document.querySelector("[data-search]").value === "");
+    await page.waitForFunction(() => document.querySelectorAll("[data-catalog-active] .catalog-chip").length === 0);
+    assert.ok(await page.locator("[data-products-grid] .product-card").count() > 4);
+    assert.equal(await minInput.inputValue(), "");
+    assert.equal(await maxInput.inputValue(), "");
+    assert.equal(await discount.isChecked(), false);
+    assert.equal(await page.locator("[data-catalog-sort]").inputValue(), "default");
+    assert.equal(await chips(), 0);
+    params = new URL(page.url()).searchParams;
+    ["category", "q", "min", "max", "discount", "sort"].forEach((key) => assert.equal(params.get(key), null, key));
+
+    await fillSearch("яблоко");
+    await waitNames(["Яблоко"]);
+    await setPrice(minInput, "90");
+    await setDiscount(true);
+    await page.selectOption("[data-catalog-sort]", "name-asc");
+    await waitNames(["Яблоко"]);
+    await page.locator("[data-catalog-category]").filter({ hasText: categoryName }).first().click();
+    await waitNames(["Яблоко"]);
+    assert.equal(await search.inputValue(), "яблоко");
+    assert.equal(await minInput.inputValue(), "90");
+    assert.equal(await discount.isChecked(), true);
+    assert.equal(await page.locator("[data-catalog-sort]").inputValue(), "name-asc");
+    assert.equal(await chips(), 4);
+    await page.locator('[data-catalog-category="all"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-catalog-active] .catalog-chip").length === 3);
+    assert.equal(await search.inputValue(), "яблоко");
+    assert.equal(await page.locator("[data-catalog-sort]").inputValue(), "name-asc");
+    await page.locator("[data-catalog-active] [data-catalog-reset]").click();
+    await page.waitForFunction(() => document.querySelector("[data-search]").value === "");
+
+    await fillSearch("яблоко");
+    await waitNames(["Яблоко"]);
+    await page.locator(`[data-quick-add="${apple.legacyId}"]`).click();
+    await page.waitForFunction((id) => Boolean(
+      window.NissoOrderStore && window.NissoOrderStore.readCart().some((line) => line.id === id)
+    ), apple.legacyId);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("catalog filters and sorting remain compact and persistent on mobile 360/390", async () => {
+  const filterCategory = await fx.createCategory(admin, "mobile-filters-242");
+  const categoryName = "Мобильные Фильтры";
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2", [categoryName, filterCategory.id]);
+  const apple = await fx.createProduct(admin, { categoryId: filterCategory.id, name: "Мобильное Яблоко", priceMinor: 10000 });
+  const banana = await fx.createProduct(admin, { categoryId: filterCategory.id, name: "Мобильный Банан", priceMinor: 20000 });
+  await admin.query("UPDATE public.products SET compare_at_price_minor=$1 WHERE id=$2", [12000, apple.id]);
+  await admin.query("UPDATE public.products SET compare_at_price_minor = base_price_minor WHERE id=$1", [banana.id]);
+
+  for (const [width, height] of [[360, 780], [390, 844]]) {
+    const context = await browser.newContext({ viewport: { width, height } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    const waitNames = (expected) => page.waitForFunction((names) => {
+      const actual = Array.from(document.querySelectorAll("[data-products-grid] .product-name button"))
+        .map((el) => el.textContent.trim());
+      return JSON.stringify(actual) === JSON.stringify(names);
+    }, expected);
+    try {
+      await page.goto(`${app.base}/catalog.html?lang=ru&category=${encodeURIComponent(categoryName)}`, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+      await waitNames(["Мобильное Яблоко", "Мобильный Банан"]);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px overflow`);
+
+      await page.locator("[data-open-catalog-filters]").click();
+      await page.locator(".catalog-sheet.is-open").waitFor({ state: "visible" });
+      const sheetBox = await page.locator(".catalog-sheet-panel").boundingBox();
+      assert.ok(sheetBox && sheetBox.x >= 0 && sheetBox.x + sheetBox.width <= width + 1, `${width}px filter sheet fits`);
+      await page.locator(".catalog-sheet-body [data-price-min]").fill("80");
+      await page.locator(".catalog-sheet-body [data-price-max]").fill("210");
+      await page.locator(".catalog-sheet-body .catalog-switch").click();
+      await page.locator("[data-catalog-apply]").click();
+      await page.locator(".catalog-sheet.is-open").waitFor({ state: "hidden" });
+      await waitNames(["Мобильное Яблоко"]);
+      assert.equal(await page.locator(".catalog-filter-count").innerText(), "4");
+      assert.equal(await page.locator("[data-catalog-active] .catalog-chip").count(), 4);
+
+      await page.selectOption("[data-catalog-sort]", "name-asc");
+      await page.fill("[data-search]", "мобильн");
+      await page.keyboard.press("Escape");
+      await page.locator('[data-catalog-remove="query"]').waitFor({ state: "visible" });
+      await waitNames(["Мобильное Яблоко"]);
+      assert.equal(await page.locator(".catalog-filter-count").innerText(), "5");
+      assert.equal(await page.locator("[data-catalog-active] .catalog-chip").count(), 5);
+      assert.equal(await page.locator("[data-catalog-active] [data-catalog-reset]").isVisible(), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px overflow after filters`);
+
+      await page.reload({ waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+      await waitNames(["Мобильное Яблоко"]);
+      assert.equal(await page.locator("[data-search]").inputValue(), "мобильн");
+      assert.equal(await page.locator(".catalog-sheet-body [data-price-min]").inputValue(), "80");
+      assert.equal(await page.locator(".catalog-sheet-body [data-price-max]").inputValue(), "210");
+      assert.equal(await page.locator(".catalog-sheet-body [data-only-discount]").isChecked(), true);
+      assert.equal(await page.locator("[data-catalog-sort]").inputValue(), "name-asc");
+      assert.equal(await page.locator("[data-catalog-active] .catalog-chip").count(), 5);
+
+      await page.locator('[data-catalog-remove="onlyDiscount"]').click();
+      await waitNames(["Мобильное Яблоко", "Мобильный Банан"]);
+      assert.equal(await page.locator("[data-catalog-active] .catalog-chip").count(), 4);
+      await page.locator("[data-catalog-active] [data-catalog-reset]").click();
+      await page.waitForFunction(() => document.querySelector("[data-search]").value === "");
+      await page.waitForFunction(() => document.querySelectorAll("[data-catalog-active] .catalog-chip").length === 0);
+      assert.equal(await page.locator("[data-catalog-sort]").inputValue(), "default");
+      assert.equal(await page.locator(".catalog-filter-count").isHidden(), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px overflow after reset`);
+      assert.equal(errors.length, 0, errors.join("; "));
+    } finally {
+      await context.close();
+    }
+  }
+});
+
+test("product cards show valid discounts, units, photo fallbacks and synchronize quantity", async () => {
+  const cardCategory = await fx.createCategory(admin, "product-cards-243");
+  const categoryName = "Карточки Desktop";
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2", [categoryName, cardCategory.id]);
+  const discountProduct = await fx.createProduct(admin, {
+    categoryId: cardCategory.id, name: "Карточка Скидка", priceMinor: 10000, image: "assets/img/milk.jpg"
+  });
+  const regularProduct = await fx.createProduct(admin, {
+    categoryId: cardCategory.id, name: "Карточка Без Скидки", priceMinor: 15000, image: "assets/img/bread.jpg"
+  });
+  const noPhotoProduct = await fx.createProduct(admin, {
+    categoryId: cardCategory.id, name: "Карточка Без Фото", priceMinor: 5000
+  });
+  await admin.query("UPDATE public.products SET compare_at_price_minor=$1, package_label=$2, badge_code=$3 WHERE id=$4",
+    [12000, "500 г", "Сезон", discountProduct.id]);
+  await admin.query("UPDATE public.products SET compare_at_price_minor = base_price_minor, package_label=$1 WHERE id=$2",
+    ["1 л", regularProduct.id]);
+  await admin.query("UPDATE public.products SET package_label=$1 WHERE id=$2", ["1 шт", noPhotoProduct.id]);
+  await admin.query(
+    "UPDATE public.product_translations SET name=$1 WHERE product_id=$2 AND locale='kk'",
+    ["Карточка Жеңілдік", discountProduct.id]
+  );
+  for (const [order, item] of [[0, discountProduct], [1, regularProduct], [2, noPhotoProduct]]) {
+    await admin.query(
+      "UPDATE public.products SET metadata=$1::jsonb WHERE id=$2",
+      [JSON.stringify({ homeSections: ["popular"], homeOrder: order }), item.id]
+    );
+  }
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const cartQty = (id) => page.evaluate((productId) => {
+    const line = window.NissoOrderStore.readCart().find((item) => item.id === productId && !item.size);
+    return line ? line.qty : 0;
+  }, id);
+  const waitQty = (id, qty) => page.waitForFunction(({ productId, expected }) => {
+    const line = window.NissoOrderStore.readCart().find((item) => item.id === productId && !item.size);
+    return (line ? line.qty : 0) === expected;
+  }, { productId: id, expected: qty });
+  const cardStyle = async (card) => card.locator(".card-media").evaluate((media) => {
+    const image = media.querySelector("img");
+    const rect = media.getBoundingClientRect();
+    return {
+      ratio: rect.height ? rect.width / rect.height : 0,
+      fit: image ? getComputedStyle(image).objectFit : "",
+      missing: media.classList.contains("is-image-missing")
+    };
+  });
+  try {
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const popularCard = (id) => page.locator(`[data-popular-grid] [data-mk-product="${id}"]`).first();
+    await popularCard(discountProduct.legacyId).waitFor({ state: "visible" });
+    const homeDiscount = popularCard(discountProduct.legacyId);
+    const homeRegular = popularCard(regularProduct.legacyId);
+    const homeNoPhoto = popularCard(noPhotoProduct.legacyId);
+    await homeRegular.waitFor({ state: "visible" });
+    await homeNoPhoto.waitFor({ state: "visible" });
+
+    const discountText = (await homeDiscount.innerText()).replace(/\u00a0/g, " ");
+    assert.match(discountText, /Карточка Скидка/);
+    assert.match(discountText, /100\s*₸/);
+    assert.match(discountText, /120\s*₸/);
+    assert.match(discountText, /−17%/);
+    assert.match(discountText, /500\s*г/);
+    assert.equal(await homeDiscount.locator(".product-discount").innerText(), "−17%");
+    assert.match(await homeDiscount.locator(".product-badge").innerText(), /Сезон/i);
+    assert.equal(await homeRegular.locator("s").count(), 0);
+    assert.equal(await homeRegular.locator(".product-discount").count(), 0);
+    assert.match((await homeRegular.innerText()).replace(/\u00a0/g, " "), /1\s*л/);
+    assert.equal(await homeNoPhoto.locator(".card-media").evaluate((el) => el.classList.contains("is-image-missing")), true);
+    assert.equal(await homeNoPhoto.locator(".card-photo-fallback").isVisible(), true);
+    assert.match(await homeNoPhoto.locator(".card-photo-fallback").innerText(), /Нет фото/i);
+    assert.match((await homeNoPhoto.innerText()).replace(/\u00a0/g, " "), /1\s*шт/);
+    const homeStyle = await cardStyle(homeDiscount);
+    assert.ok(Math.abs(homeStyle.ratio - 0.8) < 0.03, `home card ratio ${homeStyle.ratio}`);
+    assert.equal(homeStyle.fit, "contain");
+
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction((id) => Boolean(
+      document.querySelector(`[data-popular-grid] [data-mk-product="${id}"] .product-name`) &&
+      document.querySelector(`[data-popular-grid] [data-mk-product="${id}"] .product-name`).textContent.includes("Карточка Жеңілдік")
+    ), discountProduct.legacyId);
+    assert.match(await homeDiscount.locator(".product-name").innerText(), /Карточка Жеңілдік/);
+    assert.match(await homeNoPhoto.locator(".card-photo-fallback").innerText(), /Фото жоқ/i);
+    assert.equal(await homeDiscount.locator(".product-discount").innerText(), "−17%");
+    await page.locator('[data-lang="ru"]:visible').first().click();
+    await page.waitForFunction((id) => {
+      const name = document.querySelector(`[data-popular-grid] [data-mk-product="${id}"] .product-name`);
+      return name && name.textContent.includes("Карточка Скидка");
+    }, discountProduct.legacyId);
+
+    await homeDiscount.locator(`[data-mk-add="${discountProduct.legacyId}"]`).click();
+    await waitQty(discountProduct.legacyId, 1);
+    await homeDiscount.locator("[data-card-qty]").waitFor({ state: "visible" });
+    assert.equal(await homeDiscount.locator("[data-card-qty-value]").innerText(), "1");
+    assert.equal(await homeDiscount.locator(".quick-add").isHidden(), true);
+    assert.match(await homeDiscount.locator("[data-card-in-cart]").innerText(), /В корзине:\s*1/);
+    await homeDiscount.locator("[data-mk-plus]").click();
+    await waitQty(discountProduct.legacyId, 2);
+    assert.equal(await homeDiscount.locator("[data-card-qty-value]").innerText(), "2");
+    await homeDiscount.locator("[data-mk-minus]").click();
+    await waitQty(discountProduct.legacyId, 1);
+    assert.equal(await homeDiscount.locator("[data-card-qty-value]").innerText(), "1");
+    await homeDiscount.locator("[data-mk-plus]").click();
+    await waitQty(discountProduct.legacyId, 2);
+
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    await popularCard(discountProduct.legacyId).waitFor({ state: "visible" });
+    await page.waitForFunction((id) => document.querySelector(`[data-popular-grid] [data-mk-product="${id}"] [data-card-qty-value]`)?.textContent === "2", discountProduct.legacyId);
+
+    await page.goto(`${app.base}/catalog.html?lang=ru&category=${encodeURIComponent(categoryName)}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const catalogDiscount = page.locator("[data-products-grid] .product-card").filter({ hasText: "Карточка Скидка" }).first();
+    await catalogDiscount.waitFor({ state: "visible" });
+    assert.equal(await catalogDiscount.locator("[data-card-qty-value]").innerText(), "2");
+    assert.equal(await catalogDiscount.locator(".quick-add").isHidden(), true);
+    assert.match((await catalogDiscount.innerText()).replace(/\u00a0/g, " "), /−17%/);
+    assert.match((await catalogDiscount.innerText()).replace(/\u00a0/g, " "), /500\s*г/);
+    const catalogStyle = await cardStyle(catalogDiscount);
+    assert.ok(Math.abs(catalogStyle.ratio - 0.8) < 0.03, `catalog card ratio ${catalogStyle.ratio}`);
+    assert.equal(catalogStyle.fit, "contain");
+    await catalogDiscount.locator("[data-card-plus]").click();
+    await waitQty(discountProduct.legacyId, 3);
+    assert.equal(await catalogDiscount.locator("[data-card-qty-value]").innerText(), "3");
+    const catalogNoPhoto = page.locator("[data-products-grid] .product-card").filter({ hasText: "Карточка Без Фото" }).first();
+    await catalogNoPhoto.locator(`[data-quick-add="${noPhotoProduct.legacyId}"]`).click();
+    await waitQty(noPhotoProduct.legacyId, 1);
+    assert.equal(await catalogNoPhoto.locator("[data-card-qty-value]").innerText(), "1");
+
+    await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    await popularCard(discountProduct.legacyId).waitFor({ state: "visible" });
+    assert.equal(await cartQty(discountProduct.legacyId), 3);
+    assert.equal(await popularCard(discountProduct.legacyId).locator("[data-card-qty-value]").innerText(), "3");
+    assert.equal(await popularCard(noPhotoProduct.legacyId).locator("[data-card-qty-value]").innerText(), "1");
+
+    const homeDiscountAgain = popularCard(discountProduct.legacyId);
+    await homeDiscountAgain.locator(".card-open").click();
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-product-modal].is-open [data-product-discount]").innerText(), "−17%");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    await popularCard(noPhotoProduct.legacyId).locator(".card-open").click();
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-product-modal].is-open .product-media").evaluate((el) => el.classList.contains("is-image-missing")), true);
+    assert.match(await page.locator("[data-product-modal].is-open .product-media .card-photo-fallback").innerText(), /Нет фото/i);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("product cards stay consistent and usable on mobile 360/390", async () => {
+  const cardCategory = await fx.createCategory(admin, "product-cards-mobile-243");
+  const categoryName = "Карточки Mobile";
+  await admin.query("UPDATE public.category_translations SET name=$1 WHERE category_id=$2", [categoryName, cardCategory.id]);
+  const discountProduct = await fx.createProduct(admin, {
+    categoryId: cardCategory.id, name: "Мобильная Карточка Скидка", priceMinor: 10000, image: "assets/img/pasta.jpg"
+  });
+  const noPhotoProduct = await fx.createProduct(admin, {
+    categoryId: cardCategory.id, name: "Мобильная Карточка Без Фото", priceMinor: 5000
+  });
+  await admin.query("UPDATE public.products SET compare_at_price_minor=$1, package_label=$2 WHERE id=$3",
+    [12000, "500 г", discountProduct.id]);
+  await admin.query("UPDATE public.products SET package_label=$1 WHERE id=$2", ["1 шт", noPhotoProduct.id]);
+  for (const [order, item] of [[0, discountProduct], [1, noPhotoProduct]]) {
+    await admin.query(
+      "UPDATE public.products SET metadata=$1::jsonb WHERE id=$2",
+      [JSON.stringify({ homeSections: ["new"], homeOrder: order }), item.id]
+    );
+  }
+
+  for (const [width, height] of [[360, 780], [390, 844]]) {
+    const context = await browser.newContext({ viewport: { width, height } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    const waitQty = (id, qty) => page.waitForFunction(({ productId, expected }) => {
+      const line = window.NissoOrderStore.readCart().find((item) => item.id === productId && !item.size);
+      return (line ? line.qty : 0) === expected;
+    }, { productId: id, expected: qty });
+    try {
+      await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+      const homeDiscount = page.locator(`[data-new-grid] [data-mk-product="${discountProduct.legacyId}"]`).first();
+      const homeNoPhoto = page.locator(`[data-new-grid] [data-mk-product="${noPhotoProduct.legacyId}"]`).first();
+      await homeDiscount.waitFor({ state: "visible" });
+      await homeNoPhoto.waitFor({ state: "visible" });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px home overflow`);
+      const discountText = (await homeDiscount.innerText()).replace(/\u00a0/g, " ");
+      assert.match(discountText, /Мобильная Карточка Скидка/);
+      assert.match(discountText, /−17%/);
+      assert.match(discountText, /500\s*г/);
+      assert.equal(await homeDiscount.locator(".card-media").evaluate((media) => {
+        const image = media.querySelector("img");
+        const rect = media.getBoundingClientRect();
+        return Math.abs(rect.width / rect.height - 0.8) < 0.03 && getComputedStyle(image).objectFit === "contain";
+      }), true, `${width}px home image ratio/contain`);
+      assert.equal(await homeNoPhoto.locator(".card-media").evaluate((el) => el.classList.contains("is-image-missing")), true);
+      assert.equal(await homeNoPhoto.locator(".card-photo-fallback").isVisible(), true);
+      assert.match(await homeNoPhoto.locator(".card-photo-fallback").innerText(), /Нет фото/i);
+
+      await homeDiscount.locator(`[data-mk-add="${discountProduct.legacyId}"]`).click();
+      await waitQty(discountProduct.legacyId, 1);
+      await homeDiscount.locator("[data-card-qty]").waitFor({ state: "visible" });
+      assert.equal(await homeDiscount.locator("[data-card-qty-value]").innerText(), "1");
+      await homeDiscount.locator("[data-mk-plus]").click();
+      await waitQty(discountProduct.legacyId, 2);
+      assert.equal(await homeDiscount.locator("[data-card-qty-value]").innerText(), "2");
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px home overflow after add`);
+
+      await page.goto(`${app.base}/catalog.html?lang=ru&category=${encodeURIComponent(categoryName)}`, { waitUntil: "domcontentloaded" });
+      await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+      const catalogDiscount = page.locator("[data-products-grid] .product-card").filter({ hasText: "Мобильная Карточка Скидка" }).first();
+      await catalogDiscount.waitFor({ state: "visible" });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px catalog overflow`);
+      assert.equal(await catalogDiscount.locator("[data-card-qty-value]").innerText(), "2");
+      assert.equal(await catalogDiscount.locator(".card-media").evaluate((media) => {
+        const image = media.querySelector("img");
+        const rect = media.getBoundingClientRect();
+        return Math.abs(rect.width / rect.height - 0.8) < 0.03 && getComputedStyle(image).objectFit === "contain";
+      }), true, `${width}px catalog image ratio/contain`);
+      assert.match((await catalogDiscount.innerText()).replace(/\u00a0/g, " "), /−17%/);
+      assert.equal(errors.length, 0, errors.join("; "));
+    } finally {
+      await context.close();
+    }
+  }
+});

@@ -39,7 +39,28 @@
   const pUnit = (product) => (I18n ? I18n.productUnit(product) : (product.color || ""));
   const pCategory = (product, short = false) => (I18n ? I18n.categoryName(product.category, short) : product.category);
   const pBadge = (product) => (I18n ? I18n.productBadge(product) : (product.badge || ""));
-  const hasDiscount = (product) => Number(product && product.oldPrice) > Number(product && product.price);
+  const hasValidDiscount = (product) => {
+    const price = Number(product && product.price);
+    const oldPrice = Number(product && product.oldPrice);
+    return Number.isFinite(price) && price >= 0 && Number.isFinite(oldPrice) && oldPrice > 0 && oldPrice > price;
+  };
+  const discountPercent = (product) => {
+    if (!hasValidDiscount(product)) return 0;
+    const price = Number(product.price);
+    const oldPrice = Number(product.oldPrice);
+    const percent = Math.round(((oldPrice - price) / oldPrice) * 100);
+    return percent > 0 ? percent : 0;
+  };
+  const sortLocale = () => (I18n && I18n.isKz() ? "kk" : "ru");
+  const compareProductNames = (left, right) => pName(left).localeCompare(pName(right), sortLocale(), {
+    sensitivity: "base", numeric: true
+  });
+  const SORT_OPTIONS = ["price-asc", "price-desc", "name-asc"];
+  const parsePriceFilter = (value) => {
+    if (value === null || value === undefined || value === "") return null;
+    const number = Number(value);
+    return Number.isFinite(number) ? Math.max(0, number) : null;
+  };
   const itemWord = (count) => (I18n ? I18n.productWord(count) : (count === 1 ? "товар" : "товаров"));
   let CATEGORIES = null;
   let CATEGORY_LIST = [...new Set(PRODUCTS.map((product) => product.category).filter(Boolean))];
@@ -103,6 +124,7 @@
   let deliverySlotData = null;
   let stateRecoveryError = null;
   let productLoadState = "idle";
+  let productLoadSource = "fallback";
   let productLoadPromise = null;
   let productLoadError = null;
   let catalogInitialized = false;
@@ -249,6 +271,7 @@
 
   async function loadProductsFromApi() {
     if (location.protocol === "file:") {
+      productLoadSource = "fallback";
       productLoadState = "ready";
       return { ok: true, products: PRODUCTS };
     }
@@ -265,6 +288,7 @@
         if (!Array.isArray(data.products)) throw new Error("Invalid products response");
         PRODUCTS = data.products;
         window.PRODUCTS = PRODUCTS;
+        productLoadSource = "api";
         if (categoryLoadState !== "ready") {
           CATEGORY_LIST = [...new Set(PRODUCTS.map((product) => product.category).filter(Boolean))];
         }
@@ -383,13 +407,15 @@
     const badge = product.badge
       ? '<span class="product-badge" data-tone="' + badgeTone + '">' + esc(pBadge(product)) + "</span>"
       : "";
-    const hasDiscount = Number(product.oldPrice) > Number(product.price);
-    const oldPrice = hasDiscount ? "<s>" + money(product.oldPrice) + "</s>" : "";
+    const oldPrice = hasValidDiscount(product) ? "<s>" + money(product.oldPrice) + "</s>" : "";
+    const percent = discountPercent(product);
+    const discount = percent ? '<span class="product-discount" data-product-discount="' + percent + '">−' + percent + "%</span>" : "";
 
     return (
       '<article class="product-card" style="animation-delay:' + Math.min(index * 55, 330) + 'ms">' +
-        '<div class="card-media">' +
+        '<div class="' + (product.image ? "card-media" : "card-media is-image-missing") + '">' +
           '<img src="' + esc(product.image) + '" alt="' + esc(pName(product)) + '" width="800" height="1000" loading="lazy" decoding="async">' +
+          '<span class="card-photo-fallback">' + esc(t("Нет фото")) + "</span>" +
           '<button class="card-open" type="button" data-quick-view="' + esc(product.id) + '" aria-label="' + esc(t("Открыть ")) + esc(pName(product)) + '"></button>' +
           badge +
           '<button class="quick-add" type="button" data-quick-add="' + esc(product.id) + '" aria-label="' + esc(t("Добавить ")) + esc(pName(product)) + esc(t(" в корзину")) + '">' +
@@ -404,10 +430,10 @@
         '<div class="card-info">' +
           '<p class="product-category">' + esc(pCategory(product)) + "</p>" +
           '<h3 class="product-name"><button type="button" data-quick-view="' + esc(product.id) + '">' + esc(pName(product)) + "</button></h3>" +
-          '<div class="product-price-row"><span>' + money(product.price) + "</span>" + oldPrice +
+          '<div class="product-price-row"><span>' + money(product.price) + "</span>" + oldPrice + discount +
             '<span class="product-color">' + esc(pUnit(product)) + "</span>" +
           "</div>" +
-          '<span class="card-in-cart" data-card-in-cart="' + esc(product.id) + '" hidden>В корзине: <b data-card-in-cart-count>0</b></span>' +
+          '<span class="card-in-cart" data-card-in-cart="' + esc(product.id) + '" hidden>' + esc(t("В корзине:")) + ' <b data-card-in-cart-count>0</b></span>' +
         "</div>" +
       "</article>"
     );
@@ -416,28 +442,35 @@
   function renderProducts() {
     const grid = $("[data-products-grid]");
     if (!grid) return;
-    const query = searchQuery.trim().toLowerCase();
+    const searchApi = window.NissoSearch;
+    const queryTokens = searchApi && typeof searchApi.tokens === "function"
+      ? searchApi.tokens(searchQuery)
+      : searchQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const hasSearch = queryTokens.length > 0;
     const minPrice = Number.isFinite(priceMin) ? priceMin : null;
     const maxPrice = Number.isFinite(priceMax) ? priceMax : null;
     const filtered = PRODUCTS.filter((product) => {
       const matchesCategory = activeFilter === "all" || product.category === activeFilter;
-      const haystack = [
-        product.name, product.nameKz, product.description, product.descriptionKz,
-        product.category, pCategory(product), product.color, pUnit(product)
-      ].filter(Boolean).join(" ").toLowerCase();
+      const matchesQuery = searchApi && typeof searchApi.matchesProduct === "function"
+        ? searchApi.matchesProduct(product, searchQuery)
+        : (!hasSearch || [
+          product.name, product.nameKz, product.description, product.descriptionKz,
+          product.category, pCategory(product), product.color, pUnit(product)
+        ].filter(Boolean).join(" ").toLowerCase().includes(searchQuery.trim().toLowerCase()));
       const price = Number(product.price) || 0;
       const matchesMin = minPrice == null || price >= minPrice;
       const matchesMax = maxPrice == null || price <= maxPrice;
-      const discounted = Number(product.oldPrice) > price;
+      const discounted = hasValidDiscount(product);
       const matchesDiscount = !onlyDiscount || discounted;
-      return matchesCategory && matchesMin && matchesMax && matchesDiscount &&
-        (!query || haystack.includes(query));
+      return matchesCategory && matchesMin && matchesMax && matchesDiscount && matchesQuery;
     });
 
     if (sortBy === "price-asc") {
-      filtered.sort((a, b) => (Number(a.price) - Number(b.price)) || pName(a).localeCompare(pName(b), "ru"));
+      filtered.sort((a, b) => (Number(a.price) - Number(b.price)) || compareProductNames(a, b));
     } else if (sortBy === "price-desc") {
-      filtered.sort((a, b) => (Number(b.price) - Number(a.price)) || pName(a).localeCompare(pName(b), "ru"));
+      filtered.sort((a, b) => (Number(b.price) - Number(a.price)) || compareProductNames(a, b));
+    } else if (sortBy === "name-asc") {
+      filtered.sort(compareProductNames);
     }
 
     grid.innerHTML = filtered.map(productCard).join("");
@@ -448,22 +481,25 @@
     const errorWithoutProducts = productLoadState === "error" && PRODUCTS.length === 0;
     if (emptyBox) emptyBox.hidden = filtered.length !== 0 || errorWithoutProducts;
     if (filtered.length === 0 && emptyBox) {
-      const categoryEmpty = activeFilter !== "all" && !query && minPrice == null && maxPrice == null && !onlyDiscount;
+      const categoryEmpty = activeFilter !== "all" && !hasSearch && minPrice == null && maxPrice == null && !onlyDiscount;
       if (trulyEmpty) {
         $("h3", emptyBox).textContent = t("Каталог пока пуст");
         $("p", emptyBox).textContent = t("Мы уже наполняем его товарами. Загляните чуть позже.");
         $("[data-reset-filters]", emptyBox).hidden = true;
       } else {
+        const onlySearch = hasSearch && activeFilter === "all" && minPrice == null && maxPrice == null && !onlyDiscount;
         $("[data-reset-filters]", emptyBox).hidden = false;
         $("h3", emptyBox).textContent = categoryEmpty
           ? t("В этой категории пока нет товаров")
           : t("Ничего не нашлось");
         $("p", emptyBox).textContent = categoryEmpty
           ? t("Мы уже работаем над этим. Пока посмотрите другие продукты.")
-          : t("Попробуйте другой запрос или снимите часть фильтров.");
+          : (hasSearch
+            ? t("Попробуйте другой запрос или посмотрите все продукты.")
+            : t("Попробуйте другой запрос или снимите часть фильтров."));
         $("[data-reset-filters]", emptyBox).textContent = categoryEmpty
           ? t("Показать все категории")
-          : t("Сбросить фильтры");
+          : (onlySearch ? t("Очистить поиск") : t("Сбросить фильтры"));
       }
     }
 
@@ -606,7 +642,7 @@
 
     const image = $("[data-product-image]");
     const media = image.closest(".product-media");
-    if (media) media.classList.remove("is-image-missing");
+    if (media) media.classList.toggle("is-image-missing", !product.image);
     image.onerror = () => { if (media) media.classList.add("is-image-missing"); };
     image.onload = () => { if (media) media.classList.remove("is-image-missing"); };
     image.src = product.image;
@@ -615,8 +651,15 @@
     $("[data-product-name]").textContent = pName(product);
     $("[data-product-price]").textContent = money(product.price);
     const oldPrice = $("[data-product-old-price]");
-    oldPrice.hidden = !hasDiscount(product);
-    oldPrice.textContent = hasDiscount(product) ? money(product.oldPrice) : "";
+    oldPrice.hidden = !hasValidDiscount(product);
+    oldPrice.textContent = hasValidDiscount(product) ? money(product.oldPrice) : "";
+    const productDiscount = $("[data-product-discount]", $("[data-product-modal]"));
+    if (productDiscount) {
+      const percent = discountPercent(product);
+      productDiscount.hidden = !percent;
+      productDiscount.textContent = percent ? "−" + percent + "%" : "";
+      if (percent) productDiscount.dataset.productDiscount = String(percent);
+    }
     const description = $("[data-product-description]");
     description.textContent = pDesc(product);
     description.hidden = !pDesc(product);
@@ -673,6 +716,13 @@
     const badge = $("[data-product-badge]");
     badge.hidden = !product.badge;
     badge.textContent = pBadge(product);
+    const productDiscount = $("[data-product-discount]", $("[data-product-modal]"));
+    if (productDiscount) {
+      const percent = discountPercent(product);
+      productDiscount.hidden = !percent;
+      productDiscount.textContent = percent ? "−" + percent + "%" : "";
+      if (percent) productDiscount.dataset.productDiscount = String(percent);
+    }
     const details = $("[data-product-details]");
     const detailItems = pDetails(product);
     details.innerHTML = detailItems.map((detail) => "<li>" + esc(detail) + "</li>").join("");
@@ -992,16 +1042,14 @@
     if (category && CATEGORY_LIST.includes(category)) activeFilter = category;
     const query = params.get("q");
     if (query) searchQuery = query;
-    const min = params.get("min");
-    const max = params.get("max");
-    if (min !== null && min !== "") priceMin = Math.max(0, Number(min));
-    if (max !== null && max !== "") priceMax = Math.max(0, Number(max));
+    priceMin = parsePriceFilter(params.get("min"));
+    priceMax = parsePriceFilter(params.get("max"));
     if (Number.isFinite(priceMin) && Number.isFinite(priceMax) && priceMin > priceMax) {
       const swap = priceMin; priceMin = priceMax; priceMax = swap;
     }
     onlyDiscount = params.get("discount") === "1";
     const sort = params.get("sort");
-    if (["price-asc", "price-desc"].includes(sort)) sortBy = sort;
+    if (SORT_OPTIONS.includes(sort)) sortBy = sort;
     const search = $("[data-search]");
     if (search) search.value = searchQuery;
   }
@@ -1046,15 +1094,15 @@
       const search = $("[data-search]");
       if (search) search.value = searchQuery;
     }
-    if ("priceMin" in next) priceMin = next.priceMin === "" || next.priceMin == null ? null : Math.max(0, Number(next.priceMin));
-    if ("priceMax" in next) priceMax = next.priceMax === "" || next.priceMax == null ? null : Math.max(0, Number(next.priceMax));
+    if ("priceMin" in next) priceMin = parsePriceFilter(next.priceMin);
+    if ("priceMax" in next) priceMax = parsePriceFilter(next.priceMax);
     if (Number.isFinite(priceMin) && Number.isFinite(priceMax) && priceMin > priceMax) {
       const swap = priceMin;
       priceMin = priceMax;
       priceMax = swap;
     }
     if ("onlyDiscount" in next) onlyDiscount = Boolean(next.onlyDiscount);
-    if ("sort" in next) sortBy = ["price-asc", "price-desc"].includes(next.sort) ? next.sort : "default";
+    if ("sort" in next) sortBy = SORT_OPTIONS.includes(next.sort) ? next.sort : "default";
     renderProducts();
   }
 
@@ -2096,7 +2144,12 @@
   window.NissoStore = {
     openProduct,
     addToCart,
+    hasValidDiscount,
+    discountPercent,
+    syncProductCards: syncCardQuantities,
     getProducts: () => PRODUCTS,
+    isSearchReady: () => productLoadSource === "api" && productLoadState === "ready",
+    getSearchProducts: () => (productLoadSource === "api" && productLoadState === "ready" ? PRODUCTS : []),
     getCart: () => cart.map((line) => ({ ...line })),
     getCartLine,
     setLineQty,

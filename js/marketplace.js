@@ -13,6 +13,27 @@
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
   }[c]));
   const money = (value) => Number(value || 0).toLocaleString("ru-RU").replace(/\s/g, " ") + " ₸";
+  const t = (value) => (I18n && typeof I18n.t === "function" ? I18n.t(value) : String(value || ""));
+  const displayName = (product) => (I18n && typeof I18n.productName === "function" ? I18n.productName(product) : (product.name || ""));
+  const displayCategory = (product) => (I18n && typeof I18n.categoryName === "function" ? I18n.categoryName(product.category) : (product.category || ""));
+  const displayUnit = (product) => (I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : (product.color || ""));
+  const displayBadge = (product) => (I18n && typeof I18n.productBadge === "function" ? I18n.productBadge(product) : (product.badge || ""));
+  const hasValidDiscount = (product) => {
+    const store = window.NissoStore;
+    if (store && typeof store.hasValidDiscount === "function") return store.hasValidDiscount(product);
+    const price = Number(product && product.price);
+    const oldPrice = Number(product && product.oldPrice);
+    return Number.isFinite(price) && price >= 0 && Number.isFinite(oldPrice) && oldPrice > 0 && oldPrice > price;
+  };
+  const discountPercent = (product) => {
+    const store = window.NissoStore;
+    if (store && typeof store.discountPercent === "function") return store.discountPercent(product);
+    if (!hasValidDiscount(product)) return 0;
+    const price = Number(product.price);
+    const oldPrice = Number(product.oldPrice);
+    const percent = Math.round(((oldPrice - price) / oldPrice) * 100);
+    return percent > 0 ? percent : 0;
+  };
   const products = () => (Array.isArray(window.PRODUCTS) ? window.PRODUCTS : []);
   const findProduct = (id) => products().find((product) => product.id === id);
 
@@ -38,6 +59,31 @@
     triggerGrid(id, "data-quick-add");
   }
 
+  function changeProductQty(id, delta) {
+    const product = findProduct(id);
+    if (!product) return;
+    if (product.sizes && product.sizes.length) {
+      openProduct(id);
+      return;
+    }
+    const store = window.NissoStore;
+    if (!store) return;
+    if (delta > 0) {
+      if (typeof store.addToCart === "function") {
+        store.addToCart(id, null, 1);
+        return;
+      }
+      triggerGrid(id, "data-card-plus");
+      return;
+    }
+    const line = typeof store.getCartLine === "function" ? store.getCartLine(id, null) : null;
+    if (line && typeof store.setLineQty === "function") {
+      store.setLineQty(id, null, line.qty - 1);
+    } else {
+      triggerGrid(id, "data-card-minus");
+    }
+  }
+
   function triggerGrid(id, attribute) {
     const grid = $("[data-products-grid]");
     if (!grid) return;
@@ -56,23 +102,34 @@
   }
 
   function productCard(product) {
+    const name = displayName(product);
     const badge = product.badge ? '<span class="product-badge" data-tone="' +
-      (product.badge === "Хит" ? "accent" : "green") + '">' + esc(product.badge) + "</span>" : "";
-    const old = Number(product.oldPrice) > Number(product.price) ? "<s>" + money(product.oldPrice) + "</s>" : "";
+      (product.badge === "Хит" ? "accent" : "green") + '">' + esc(displayBadge(product)) + "</span>" : "";
+    const old = hasValidDiscount(product) ? "<s>" + money(product.oldPrice) + "</s>" : "";
+    const percent = discountPercent(product);
+    const discount = percent ? '<span class="product-discount" data-product-discount="' + percent + '">−' + percent + "%</span>" : "";
     return '<article class="product-card" data-mk-product="' + esc(product.id) + '">' +
-      '<div class="card-media">' +
-        '<img src="' + esc(product.image) + '" alt="' + esc(product.name) + '" width="600" height="720" loading="lazy">' +
-        '<button class="card-open" type="button" data-mk-open="' + esc(product.id) + '" aria-label="Открыть ' + esc(product.name) + '"></button>' +
+      '<div class="' + (product.image ? "card-media" : "card-media is-image-missing") + '">' +
+        '<img src="' + esc(product.image) + '" alt="' + esc(name) + '" width="800" height="1000" loading="lazy" decoding="async">' +
+        '<span class="card-photo-fallback">' + esc(t("Нет фото")) + "</span>" +
+        '<button class="card-open" type="button" data-mk-open="' + esc(product.id) + '" aria-label="' + esc(t("Открыть ")) + esc(name) + '"></button>' +
         badge +
-        '<button class="quick-add" type="button" data-mk-add="' + esc(product.id) + '" aria-label="Добавить ' + esc(product.name) + ' в корзину">' +
+        '<button class="quick-add" type="button" data-mk-add="' + esc(product.id) + '" aria-label="' + esc(t("Добавить ")) + esc(name) + esc(t(" в корзину")) + '">' +
           '<svg class="icon"><use href="#i-plus"/></svg>' +
         "</button>" +
+        '<div class="card-qty" data-card-qty="' + esc(product.id) + '" hidden>' +
+          '<button type="button" data-mk-minus="' + esc(product.id) + '" aria-label="' + esc(t("Уменьшить ")) + esc(name) + '"><svg class="icon"><use href="#i-minus"/></svg></button>' +
+          '<span data-card-qty-value>0</span>' +
+          '<button type="button" data-mk-plus="' + esc(product.id) + '" aria-label="' + esc(t("Добавить ")) + esc(name) + '"><svg class="icon"><use href="#i-plus"/></svg></button>' +
+        "</div>" +
       "</div>" +
       '<div class="card-info">' +
-        '<p class="product-category">' + esc(product.category) + "</p>" +
-        '<h3 class="product-name"><button type="button" data-mk-open="' + esc(product.id) + '">' + esc(product.name) + "</button></h3>" +
-        '<div class="product-price-row"><span>' + money(product.price) + "</span>" + old + "</div>" +
-        '<span class="product-color">' + esc(product.color || "") + "</span>" +
+        '<p class="product-category">' + esc(displayCategory(product)) + "</p>" +
+        '<h3 class="product-name"><button type="button" data-mk-open="' + esc(product.id) + '">' + esc(name) + "</button></h3>" +
+        '<div class="product-price-row"><span>' + money(product.price) + "</span>" + old + discount +
+          '<span class="product-color">' + esc(displayUnit(product)) + "</span>" +
+        "</div>" +
+        '<span class="card-in-cart" data-card-in-cart="' + esc(product.id) + '" hidden>' + esc(t("В корзине:")) + ' <b data-card-in-cart-count>0</b></span>' +
       "</div>" +
     "</article>";
   }
@@ -118,7 +175,7 @@
       configured(product) && product.homeSections.includes(section)));
     const legacy = all.filter((product) => !configured(product));
     const hits = legacy.filter((p) => p.badge === "Хит");
-    const superLegacy = uniqueProducts(legacy.filter((p) => Number(p.oldPrice) > Number(p.price)).concat(hits));
+    const superLegacy = uniqueProducts(legacy.filter((p) => hasValidDiscount(p)).concat(hits));
     const superLegacyTop = superLegacy.slice(0, 6);
     const superItems = uniqueProducts(sortExplicitHome(explicit("superprice"), all).concat(superLegacy)).slice(0, 6);
     const popular = uniqueProducts(sortExplicitHome(explicit("popular"), all).concat(hits, legacy)).slice(0, 6);
@@ -181,7 +238,7 @@
   function banners() {
     const all = products();
     return all.slice(0, 6).map((product) => {
-      const isSale = Number(product.oldPrice) > Number(product.price);
+      const isSale = hasValidDiscount(product);
       return {
         productId: product.id,
         eyebrow: isSale ? "Суперцена" : (product.badge === "Хит" ? "Хит продаж" : "Свежий выбор"),
@@ -205,7 +262,7 @@
         '<p class="mk-slide__copy">' + esc(banner.copy) + "</p>" +
         '<div class="mk-slide__footer">' +
           '<span class="mk-slide__price">' + money(p.price) + "</span>" +
-          (Number(p.oldPrice) > Number(p.price) ? '<span class="mk-slide__old">' + money(p.oldPrice) + "</span>" : "") +
+          (hasValidDiscount(p) ? '<span class="mk-slide__old">' + money(p.oldPrice) + "</span>" : "") +
           '<button class="mk-slide__action" type="button" data-mk-banner="' + esc(p.id) + '">Смотреть</button>' +
         "</div>" +
       "</div>" +
@@ -409,6 +466,10 @@
       if (open) { openProduct(open.dataset.mkOpen); return; }
       const add = event.target.closest("[data-mk-add]");
       if (add) { addProduct(add.dataset.mkAdd); return; }
+      const plus = event.target.closest("[data-mk-plus]");
+      if (plus) { changeProductQty(plus.dataset.mkPlus, 1); return; }
+      const minus = event.target.closest("[data-mk-minus]");
+      if (minus) { changeProductQty(minus.dataset.mkMinus, -1); return; }
       const banner = event.target.closest("[data-mk-banner]");
       if (banner) { openProduct(banner.dataset.mkBanner); return; }
       const all = event.target.closest("[data-category-all]");
@@ -418,9 +479,15 @@
     });
   }
 
+  function syncProductCards() {
+    const store = window.NissoStore;
+    if (store && typeof store.syncProductCards === "function") store.syncProductCards();
+  }
+
   function renderAll() {
     renderCategoryGrid();
     renderRails();
+    syncProductCards();
     if (!$("[data-promo-slider]")?.dataset.ready) {
       const root = $("[data-promo-slider]");
       if (root) root.dataset.ready = "1";
@@ -454,7 +521,11 @@
       renderCategoryGrid();
       renderRails();
       renderChips();
+      syncProductCards();
       retriggerSlider();
+    });
+    document.addEventListener("nisso:langchange", function () {
+      renderAll();
     });
   }
 

@@ -131,11 +131,14 @@
     if (state.query) {
       chips.push({ key: "query", label: "«" + state.query + "»", value: "" });
     }
+    const resetLabel = I18n && typeof I18n.t === "function" ? I18n.t("Сбросить всё") : "Сбросить всё";
     root.innerHTML = chips.map((chip) =>
       '<span class="catalog-chip">' + escapeHtml(chip.label) +
       '<button type="button" data-catalog-remove="' + chip.key + '" aria-label="Убрать фильтр ' + escapeAttr(chip.label) + '">' +
       '<svg class="icon"><use href="#i-close"/></svg></button></span>'
-    ).join("");
+    ).join("") + (chips.length
+      ? '<button class="catalog-text-button catalog-active-reset" type="button" data-catalog-reset>' + escapeHtml(resetLabel) + '</button>'
+      : "");
   }
 
   function renderState(state, count) {
@@ -273,6 +276,10 @@
     const active = $("[data-catalog-active]");
     if (active) {
       active.addEventListener("click", (event) => {
+        if (event.target.closest("[data-catalog-reset]")) {
+          resetFilters();
+          return;
+        }
         const remove = event.target.closest("[data-catalog-remove]");
         if (!remove) return;
         const key = remove.dataset.catalogRemove;

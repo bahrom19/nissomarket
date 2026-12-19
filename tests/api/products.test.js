@@ -59,6 +59,34 @@ test("public catalog is returned without authentication", async () => {
   assert.ok(result.body.products.some((p) => p.id === product.legacyId));
 });
 
+test("public catalog exposes filled KZ translations without fabricating missing ones", async () => {
+  const client = new TestHttpClient(app.base);
+  const result = await client.request("/api/products");
+  assert.equal(result.status, 200);
+  const item = result.body.products.find((entry) => entry.id === product.legacyId);
+  assert.ok(item, "fixture product is public");
+  assert.equal(item.name, "Synthetic public catalog product");
+  assert.equal(item.description, "Synthetic test description for Synthetic public catalog product");
+  assert.equal(item.nameKz, "Synthetic public catalog product (KK)");
+  assert.equal(item.descriptionKz, "Synthetic KZ test description for Synthetic public catalog product");
+
+  const withoutKz = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Synthetic product without KZ translation"
+  });
+  try {
+    await admin.query("DELETE FROM public.product_translations WHERE product_id=$1 AND locale='kk'", [withoutKz.id]);
+    const missingResult = await client.request("/api/products");
+    const missing = missingResult.body.products.find((entry) => entry.id === withoutKz.legacyId);
+    assert.ok(missing, "product without KZ translation remains public in RU");
+    assert.equal(missing.name, "Synthetic product without KZ translation");
+    assert.equal(missing.nameKz, "");
+    assert.equal(missing.descriptionKz, "");
+  } finally {
+    await deleteApiProduct(withoutKz.legacyId, withoutKz.id);
+  }
+});
+
 test("admin product listing is unauthorized without a session", async () => {
   const client = new TestHttpClient(app.base);
   const result = await client.request("/api/admin/products");

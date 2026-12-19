@@ -43,6 +43,10 @@ test-results/
 *.bak
 .DS_Store
 
+# Local manual-test artifacts (keep local, never ship in a release)
+/.local-storage/products.json
+/assets/img/manual-home-test-20261219.png
+
 # Phase 22B temporary artifact, not source
 /scripts/backup-crypto.js.phase187-tmp
 

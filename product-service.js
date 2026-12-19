@@ -85,6 +85,7 @@ function publicProduct(row) {
   return {
     id: row.legacy_id || row.id,
     name: row.name_ru,
+    nameKz: row.name_kk || "",
     category: row.category_ru,
     price,
     oldPrice,
@@ -92,6 +93,7 @@ function publicProduct(row) {
     image: row.image_path || "",
     color: row.package_label || "",
     description: row.description_ru || "",
+    descriptionKz: row.description_kk || "",
     details: Array.isArray(row.details) ? row.details : [],
     sizes: [],
     homeSections: home.homeSections,
@@ -127,6 +129,7 @@ const SELECT_COLUMNS = `
   p.id, p.legacy_id, p.status, p.package_label, p.base_price_minor,
   p.compare_at_price_minor, p.badge_code, p.metadata, p.updated_at,
   pt.name AS name_ru, pt.description AS description_ru, pt.details,
+  ptk.name AS name_kk, ptk.description AS description_kk,
   ct.name AS category_ru, c.code AS category_code,
   pi.storage_key AS image_path
 `;
@@ -147,6 +150,8 @@ async function listPublic(storeId) {
        FROM public.products p
        JOIN public.product_translations pt
          ON pt.product_id=p.id AND pt.store_id=p.store_id AND pt.locale='ru'
+       LEFT JOIN public.product_translations ptk
+         ON ptk.product_id=p.id AND ptk.store_id=p.store_id AND ptk.locale='kk'
        JOIN public.categories c
          ON c.id=p.category_id AND c.store_id=p.store_id
        JOIN public.category_translations ct
@@ -166,6 +171,8 @@ async function listAdmin(storeId) {
        FROM public.products p
        JOIN public.product_translations pt
          ON pt.product_id=p.id AND pt.store_id=p.store_id AND pt.locale='ru'
+       LEFT JOIN public.product_translations ptk
+         ON ptk.product_id=p.id AND ptk.store_id=p.store_id AND ptk.locale='kk'
        JOIN public.categories c
          ON c.id=p.category_id AND c.store_id=p.store_id
        JOIN public.category_translations ct

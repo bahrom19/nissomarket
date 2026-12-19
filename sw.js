@@ -2,7 +2,7 @@
 "use strict";
 
 const CACHE_PREFIX = "nissomarket-static-";
-const CACHE_VERSION = "v28";
+const CACHE_VERSION = "v29";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const OFFLINE_URL = "/offline.html";
 
@@ -18,6 +18,7 @@ const PRECACHE = [
   "/js/i18n.js",
   "/js/products.js",
   "/js/app.js",
+  "/js/search.js",
   "/js/order-store.js",
   "/js/catalog.js",
   "/js/pwa.js",
@@ -51,6 +52,7 @@ const STATIC_PATHS = new Set([
   "/js/i18n.js",
   "/js/products.js",
   "/js/app.js",
+  "/js/search.js",
   "/js/order-store.js",
   "/js/catalog.js",
   "/js/pwa.js",

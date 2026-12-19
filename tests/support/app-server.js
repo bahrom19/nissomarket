@@ -71,6 +71,7 @@ async function startApp({ secureCookies = false, customerAuthMode = "test", cust
       CUSTOMER_OTP_COOLDOWN_SECONDS: "0",
       CUSTOMER_OTP_PHONE_LIMIT: "1000",
       CUSTOMER_OTP_IP_LIMIT: "1000",
+      PUBLIC_CART_CREATE_LIMIT: "1000",
       CUSTOMER_AUTH_VERIFY_IP_LIMIT: "1000",
       CUSTOMER_AUTH_LOGIN_PHONE_LIMIT: "1000",
       CUSTOMER_AUTH_LOGIN_IP_LIMIT: "1000",
