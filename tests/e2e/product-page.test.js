@@ -2,6 +2,7 @@
 
 const { before, after, test } = require("node:test");
 const assert = require("node:assert/strict");
+const crypto = require("node:crypto");
 const { chromium } = require("playwright-core");
 
 const { startApp } = require("../support/app-server");
@@ -11,6 +12,8 @@ const fx = require("../support/fixtures");
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const CATEGORY_NAME = "Овощи, фрукты, зелень";
 const CATEGORY_NAME_KZ = "Көкөністер, жемістер, шөптер";
+const GALLERY_CATEGORY_NAME = "PDP Галерея";
+const GALLERY_CATEGORY_NAME_KZ = "PDP Галереясы";
 
 let app;
 let admin;
@@ -20,6 +23,8 @@ let similarProduct;
 let emptyProduct;
 let archivedProduct;
 let otherProduct;
+let galleryProduct;
+let brokenGalleryProduct;
 
 async function setHomePlacement(item, sections, order) {
   await admin.query(
@@ -47,6 +52,16 @@ before(async () => {
   await admin.query(
     "UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='kk'",
     [CATEGORY_NAME_KZ, category.id]
+  );
+
+  const galleryCategory = await fx.createCategory(admin, "pdp-gallery");
+  await admin.query(
+    "UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='ru'",
+    [GALLERY_CATEGORY_NAME, galleryCategory.id]
+  );
+  await admin.query(
+    "UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='kk'",
+    [GALLERY_CATEGORY_NAME_KZ, galleryCategory.id]
   );
 
   product = await fx.createProduct(admin, {
@@ -124,6 +139,49 @@ before(async () => {
     priceMinor: 6000,
     image: "assets/img/tea.jpg"
   });
+
+  galleryProduct = await fx.createProduct(admin, {
+    categoryId: galleryCategory.id,
+    name: "PDP Товар С Галереей",
+    priceMinor: 11000,
+    image: "assets/img/avocado.jpg"
+  });
+  for (const image of [
+    { key: "assets/img/bananas.jpg", sort: 1, alt: "Bananas" },
+    { key: "assets/img/bread.jpg", sort: 2, alt: "Bread" }
+  ]) {
+    await admin.query(
+      `INSERT INTO public.product_images(product_id, storage_key, alt_text, mime_type, byte_size, checksum_sha256, sort_order, is_primary)
+       VALUES ($1,$2,$3,'image/jpeg',1,$4,$5,false)`,
+      [galleryProduct.id, image.key, image.alt, crypto.createHash("sha256").update(image.key).digest("hex"), image.sort]
+    );
+  }
+
+  brokenGalleryProduct = await fx.createProduct(admin, {
+    categoryId: galleryCategory.id,
+    name: "PDP Товар С Битым Фото",
+    priceMinor: 12000
+  });
+  await admin.query(
+    `INSERT INTO public.product_images(product_id, storage_key, alt_text, mime_type, byte_size, checksum_sha256, sort_order, is_primary)
+     VALUES ($1,$2,$3,'image/jpeg',1,$4,0,true)`,
+    [
+      brokenGalleryProduct.id,
+      "assets/img/gallery-missing.jpg",
+      "Broken",
+      crypto.createHash("sha256").update("assets/img/gallery-missing.jpg").digest("hex")
+    ]
+  );
+  await admin.query(
+    `INSERT INTO public.product_images(product_id, storage_key, alt_text, mime_type, byte_size, checksum_sha256, sort_order, is_primary)
+     VALUES ($1,$2,$3,'image/jpeg',1,$4,1,false)`,
+    [
+      brokenGalleryProduct.id,
+      "assets/img/milk.jpg",
+      "Milk",
+      crypto.createHash("sha256").update("assets/img/milk.jpg").digest("hex")
+    ]
+  );
 
   browser = await chromium.launch({ headless: true, executablePath: CHROME });
 });
@@ -340,6 +398,93 @@ test("product page supports KZ, unavailable products and optional sections", asy
     assert.equal(errors.length, 0, errors.join("; "));
   } finally {
     await context.close();
+  }
+});
+
+test("product gallery switches images with thumbnails, arrows, swipe, KZ category and back link", async () => {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(galleryProduct.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await waitForPdp(page, galleryProduct.legacyId);
+    await page.waitForFunction(() => document.querySelectorAll("[data-pdp-gallery-thumb]").length === 3);
+    assert.equal(await page.locator("[data-pdp-gallery-counter]").innerText(), "1 / 3");
+    assert.equal(await page.locator("[data-pdp-gallery-prev]").isVisible(), true);
+    assert.equal(await page.locator("[data-pdp-gallery-next]").isVisible(), true);
+    assert.match(await page.locator("[data-pdp-image]").getAttribute("src"), /assets\/img\/avocado\.jpg$/);
+    assert.equal(await page.locator("[data-pdp-gallery-thumb]").count(), 3);
+    assert.equal(await page.locator("[data-pdp-gallery-thumb].is-active").getAttribute("data-pdp-gallery-thumb"), "0");
+
+    await page.locator('[data-pdp-gallery-thumb="1"]').click();
+    await page.waitForFunction(() => document.querySelector("[data-pdp-image]").getAttribute("src").endsWith("assets/img/bananas.jpg"));
+    assert.equal(await page.locator("[data-pdp-gallery-counter]").innerText(), "2 / 3");
+    assert.equal(await page.locator("[data-pdp-gallery-thumb].is-active").getAttribute("data-pdp-gallery-thumb"), "1");
+
+    await page.locator("[data-pdp-gallery-next]").click();
+    await page.waitForFunction(() => document.querySelector("[data-pdp-image]").getAttribute("src").endsWith("assets/img/bread.jpg"));
+    assert.equal(await page.locator("[data-pdp-gallery-counter]").innerText(), "3 / 3");
+
+    const media = await page.locator("[data-pdp-media]").boundingBox();
+    await page.mouse.move(media.x + media.width * 0.75, media.y + media.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(media.x + media.width * 0.2, media.y + media.height * 0.5, { steps: 6 });
+    await page.mouse.up();
+    await page.waitForFunction(() => document.querySelector("[data-pdp-image]").getAttribute("src").endsWith("assets/img/avocado.jpg"));
+    assert.equal(await page.locator("[data-pdp-gallery-counter]").innerText(), "1 / 3");
+
+    const back = page.locator("[data-pdp-back]");
+    assert.equal(await back.getAttribute("href"), "catalog.html?category=" + encodeURIComponent(GALLERY_CATEGORY_NAME));
+    assert.match(await back.innerText(), /В каталог/i);
+
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => document.documentElement.lang === "kk");
+    await page.waitForFunction(() => document.querySelector("[data-pdp-name]")?.textContent === "PDP Товар С Галереей (KK)");
+    assert.equal((await page.locator("[data-pdp-category]").innerText()).trim().toLowerCase(), GALLERY_CATEGORY_NAME_KZ.toLowerCase());
+    assert.match(await page.locator("[data-pdp-back]").innerText(), /Каталогқа/i);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("product gallery skips a broken image and falls back when no usable image remains", async () => {
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  try {
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(brokenGalleryProduct.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await waitForPdp(page, brokenGalleryProduct.legacyId);
+    await page.waitForFunction(() => document.querySelector("[data-pdp-image]").getAttribute("src")?.endsWith("assets/img/milk.jpg"));
+    assert.equal(await page.locator("[data-pdp-gallery-counter]").innerText(), "2 / 2");
+    assert.equal(await page.locator("[data-pdp-media]").evaluate((el) => el.classList.contains("is-image-missing")), false);
+  } finally {
+    await context.close();
+  }
+});
+
+test("product gallery uses dots and stays within 360/390 mobile viewports", async () => {
+  for (const width of [360, 390]) {
+    const context = await browser.newContext({ viewport: { width, height: 844 }, hasTouch: true });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(String(error)));
+    try {
+      await page.goto(`${app.base}/product.html?id=${encodeURIComponent(galleryProduct.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+      await waitForPdp(page, galleryProduct.legacyId);
+      await page.waitForFunction(() => document.querySelectorAll("[data-pdp-gallery-dot]").length === 3);
+      assert.equal(await page.locator("[data-pdp-gallery-thumbs]").isHidden(), true);
+      assert.equal(await page.locator("[data-pdp-gallery-dots]").isVisible(), true);
+      assert.equal(await page.locator("[data-pdp-gallery-dots]").evaluate((el) => el.getBoundingClientRect().width > 0), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true, `${width}px overflow`);
+      await page.locator('[data-pdp-gallery-dot="2"]').click();
+      await page.waitForFunction(() => document.querySelector("[data-pdp-image]").getAttribute("src").endsWith("assets/img/bread.jpg"));
+      assert.equal(await page.locator("[data-pdp-gallery-counter]").innerText(), "3 / 3");
+      assert.equal(await page.locator("[data-pdp-gallery-dot].is-active").getAttribute("data-pdp-gallery-dot"), "2");
+      assert.equal(errors.length, 0, errors.join("; "));
+    } finally {
+      await context.close();
+    }
   }
 });
 

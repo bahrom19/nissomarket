@@ -1836,6 +1836,94 @@ async function handleApi(req, res, url) {
     }
   }
 
+  const productImagesMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/images$/);
+  if (productImagesMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "products.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const productId = decodeURIComponent(productImagesMatch[1]);
+    try {
+      const body = await readJson(req);
+      return sendJson(res, 201, await productService.addProductImage(session.storeId, productId, body));
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось добавить фото",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const productImageReorderMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/images\/reorder$/);
+  if (productImageReorderMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "products.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const productId = decodeURIComponent(productImageReorderMatch[1]);
+    try {
+      const body = await readJson(req);
+      return sendJson(res, 200, await productService.reorderProductImages(session.storeId, productId, body.imageIds));
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось изменить порядок фото",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const productImagePrimaryMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/images\/([0-9a-f-]+)\/primary$/i);
+  if (productImagePrimaryMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "products.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      return sendJson(res, 200, await productService.setPrimaryProductImage(
+        session.storeId,
+        decodeURIComponent(productImagePrimaryMatch[1]),
+        productImagePrimaryMatch[2]
+      ));
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось выбрать главное фото",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const productImageDeleteMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/images\/([0-9a-f-]+)$/i);
+  if (productImageDeleteMatch && method === "DELETE") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "products.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      return sendJson(res, 200, await productService.deleteProductImage(
+        session.storeId,
+        decodeURIComponent(productImageDeleteMatch[1]),
+        productImageDeleteMatch[2]
+      ));
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось удалить фото",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
   const productMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)$/);
   if (productMatch && (method === "PUT" || method === "PATCH" || method === "DELETE")) {
     const session = await requireAdmin(req, res, { csrf: true });

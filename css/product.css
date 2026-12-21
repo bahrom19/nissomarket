@@ -62,9 +62,31 @@
   gap: clamp(30px, 5vw, 72px);
 }
 
-.pdp-media {
+.pdp-gallery {
   position: sticky;
   top: 96px;
+  min-width: 0;
+  touch-action: pan-y;
+  user-select: none;
+}
+
+.pdp-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  transition: color 0.2s var(--ease);
+}
+.pdp-back:hover { color: var(--accent); }
+.pdp-back-icon { width: 15px; height: 15px; transform: rotate(180deg); }
+
+.pdp-media {
+  position: relative;
   min-height: 0;
   aspect-ratio: 4 / 5;
   overflow: hidden;
@@ -81,6 +103,85 @@
 }
 .pdp-media .product-badge { top: 18px; left: 18px; }
 .favorite-toggle--pdp { top: 18px; right: 18px; width: 44px; height: 44px; min-width: 44px; min-height: 44px; background: var(--surface); }
+
+.pdp-gallery-arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid rgba(27, 26, 22, 0.12);
+  border-radius: 50%;
+  background: rgba(255, 252, 246, 0.94);
+  color: var(--ink);
+  transform: translateY(-50%);
+  box-shadow: 0 8px 24px rgba(27, 26, 22, 0.12);
+  transition: background 0.2s var(--ease), transform 0.2s var(--ease);
+}
+.pdp-gallery-arrow:hover { background: #fff; transform: translateY(-50%) scale(1.04); }
+.pdp-gallery-prev { left: 14px; }
+.pdp-gallery-next { right: 14px; }
+.pdp-gallery-prev .icon { transform: rotate(180deg); }
+.pdp-gallery-arrow .icon { width: 18px; height: 18px; }
+.pdp-gallery-counter {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 3;
+  padding: 6px 10px;
+  border-radius: 999px;
+  background: rgba(27, 26, 22, 0.78);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.pdp-gallery-thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(64px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+.pdp-gallery-thumb {
+  position: relative;
+  aspect-ratio: 4 / 5;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid transparent;
+  border-radius: 13px;
+  background: var(--surface-2);
+  cursor: pointer;
+  transition: border-color 0.2s var(--ease), opacity 0.2s var(--ease);
+}
+.pdp-gallery-thumb img {
+  width: 100%;
+  height: 100%;
+  padding: 5px;
+  object-fit: contain;
+}
+.pdp-gallery-thumb:hover { border-color: rgba(27, 26, 22, 0.16); }
+.pdp-gallery-thumb.is-active { border-color: var(--green); }
+.pdp-gallery-dots {
+  display: none;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  margin-top: 12px;
+}
+.pdp-gallery-dot {
+  width: 7px;
+  height: 7px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(27, 26, 22, 0.22);
+  transition: width 0.2s var(--ease), background 0.2s var(--ease);
+}
+.pdp-gallery-dot.is-active { width: 22px; background: var(--green); }
 .favorite-toggle--pdp .icon { width: 20px; height: 20px; }
 
 .pdp-info { min-width: 0; padding-top: 4px; }
@@ -313,7 +414,8 @@
 
 @media (max-width: 860px) {
   .pdp-layout { grid-template-columns: 1fr; gap: 28px; }
-  .pdp-media { position: static; aspect-ratio: 4 / 5; }
+  .pdp-gallery { position: static; }
+  .pdp-media { aspect-ratio: 4 / 5; }
   .pdp-title { font-size: clamp(32px, 7vw, 46px); }
   .pdp-related { margin-top: 48px; padding-top: 28px; }
   .pdp-related-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 14px; }
@@ -321,10 +423,17 @@
 
 @media (max-width: 680px) {
   .pdp-main { padding: 18px 0 70px; }
+  .pdp-back { margin-bottom: 10px; }
   .pdp-breadcrumbs { margin-bottom: 14px; font-size: 9px; }
   .pdp-media { aspect-ratio: 1 / 1; border-radius: 22px; }
   .pdp-media img { padding: 12px; }
   .favorite-toggle--pdp { top: 12px; right: 12px; }
+  .pdp-gallery-arrow { width: 36px; height: 36px; }
+  .pdp-gallery-prev { left: 10px; }
+  .pdp-gallery-next { right: 10px; }
+  .pdp-gallery-counter { left: 12px; bottom: 12px; }
+  .pdp-gallery-thumbs { display: none; }
+  .pdp-gallery-dots { display: flex; }
   .pdp-info { padding-top: 0; }
   .pdp-title { margin-bottom: 16px; }
   .pdp-price-row { margin-bottom: 14px; }

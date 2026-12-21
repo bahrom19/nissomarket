@@ -129,16 +129,31 @@
       </div>
 
       <section class="pdp-product" data-pdp-product hidden aria-labelledby="pdpTitle">
+        <a class="pdp-back" data-pdp-back href="catalog.html">
+          <svg class="icon pdp-back-icon" aria-hidden="true"><use href="#i-arrow"/></svg>
+          <span data-i18n="В каталог">В каталог</span>
+        </a>
         <nav class="pdp-breadcrumbs" data-pdp-breadcrumbs aria-label="Навигация"></nav>
         <div class="pdp-layout">
-          <div class="product-media pdp-media" data-pdp-media>
-            <span class="product-badge" data-pdp-badge hidden></span>
-            <img data-pdp-image src="" alt="" width="1000" height="1250" decoding="async">
-            <span class="card-photo-fallback">Нет фото</span>
-            <button class="favorite-toggle favorite-toggle--pdp" type="button" data-pdp-favorite data-favorite-toggle="" data-favorite-name="" aria-label="Добавить в избранное" aria-pressed="false">
-              <svg class="icon favorite-icon favorite-icon--outline"><use href="#i-heart"/></svg>
-              <svg class="icon favorite-icon favorite-icon--filled"><use href="#i-heart-filled"/></svg>
-            </button>
+          <div class="pdp-gallery" data-pdp-gallery>
+            <div class="product-media pdp-media" data-pdp-media>
+              <span class="product-badge" data-pdp-badge hidden></span>
+              <img data-pdp-image src="" alt="" width="1000" height="1250" decoding="async" draggable="false">
+              <span class="card-photo-fallback">Нет фото</span>
+              <button class="pdp-gallery-arrow pdp-gallery-prev" type="button" data-pdp-gallery-prev hidden aria-label="Предыдущее фото">
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </button>
+              <button class="pdp-gallery-arrow pdp-gallery-next" type="button" data-pdp-gallery-next hidden aria-label="Следующее фото">
+                <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg>
+              </button>
+              <span class="pdp-gallery-counter" data-pdp-gallery-counter hidden></span>
+              <button class="favorite-toggle favorite-toggle--pdp" type="button" data-pdp-favorite data-favorite-toggle="" data-favorite-name="" aria-label="Добавить в избранное" aria-pressed="false">
+                <svg class="icon favorite-icon favorite-icon--outline"><use href="#i-heart"/></svg>
+                <svg class="icon favorite-icon favorite-icon--filled"><use href="#i-heart-filled"/></svg>
+              </button>
+            </div>
+            <div class="pdp-gallery-thumbs" data-pdp-gallery-thumbs hidden></div>
+            <div class="pdp-gallery-dots" data-pdp-gallery-dots hidden></div>
           </div>
 
           <div class="pdp-info">

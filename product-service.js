@@ -143,15 +143,19 @@ function publicProduct(row) {
   const price = Number(row.base_price_minor) / 100;
   const oldPrice = row.compare_at_price_minor == null ? null : Number(row.compare_at_price_minor) / 100;
   const home = homeConfig(row.metadata);
+  const images = Array.isArray(row.images) ? row.images : [];
+  const primaryImage = images.find((image) => image && image.isPrimary) || images[0] || null;
   return {
     id: row.legacy_id || row.id,
     name: row.name_ru,
     nameKz: row.name_kk || "",
     category: row.category_ru,
+    categoryKz: row.category_kk || row.category_ru || "",
     price,
     oldPrice,
     badge: row.badge_code || "",
-    image: row.image_path || "",
+    image: row.image_path || (primaryImage && primaryImage.url) || "",
+    images,
     color: row.package_label || "",
     description: row.description_ru || "",
     descriptionKz: row.description_kk || "",
@@ -192,8 +196,22 @@ const SELECT_COLUMNS = `
   p.compare_at_price_minor, p.badge_code, p.metadata, p.updated_at,
   pt.name AS name_ru, pt.description AS description_ru, pt.details,
   ptk.name AS name_kk, ptk.description AS description_kk, ptk.details AS details_kk,
-  ct.name AS category_ru, c.code AS category_code,
-  pi.storage_key AS image_path
+  ct.name AS category_ru, c.code AS category_code, ctk.name AS category_kk,
+  pi.storage_key AS image_path,
+  COALESCE((
+    SELECT jsonb_agg(
+      jsonb_build_object(
+        'id', pimg.id,
+        'url', pimg.storage_key,
+        'alt', COALESCE(pimg.alt_text, ''),
+        'isPrimary', pimg.is_primary,
+        'sortOrder', pimg.sort_order
+      )
+      ORDER BY pimg.is_primary DESC, pimg.sort_order ASC, pimg.created_at ASC, pimg.id ASC
+    )
+      FROM public.product_images pimg
+     WHERE pimg.product_id = p.id
+  ), '[]'::jsonb) AS images
 `;
 
 const CATEGORY_SELECT = `
@@ -218,6 +236,8 @@ async function listPublic(storeId) {
          ON c.id=p.category_id AND c.store_id=p.store_id
        JOIN public.category_translations ct
          ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+       LEFT JOIN public.category_translations ctk
+         ON ctk.category_id=c.id AND ctk.store_id=c.store_id AND ctk.locale='kk'
        LEFT JOIN public.product_images pi
          ON pi.product_id=p.id AND pi.is_primary
       WHERE p.store_id=$1 AND p.status='active' AND c.is_active
@@ -239,6 +259,8 @@ async function listAdmin(storeId) {
          ON c.id=p.category_id AND c.store_id=p.store_id
        JOIN public.category_translations ct
          ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+       LEFT JOIN public.category_translations ctk
+         ON ctk.category_id=c.id AND ctk.store_id=c.store_id AND ctk.locale='kk'
        LEFT JOIN public.product_images pi
          ON pi.product_id=p.id AND pi.is_primary
       WHERE p.store_id=$1
@@ -501,6 +523,24 @@ function normalizeHomeOrder(value) {
   return order;
 }
 
+function normalizeImageList(value) {
+  if (value === undefined) return null;
+  if (value === null) return [];
+  if (!Array.isArray(value)) throw Object.assign(new Error("Некорректный список изображений"), { status: 400 });
+  if (value.length > 20) throw Object.assign(new Error("Слишком много изображений"), { status: 400 });
+  const result = [];
+  const seen = new Set();
+  for (const item of value) {
+    const raw = typeof item === "string" ? item : (item && typeof item === "object" ? (item.image || item.url || "") : "");
+    const parsed = imagePath(raw);
+    if (!parsed) throw Object.assign(new Error("Некорректный путь изображения"), { status: 400 });
+    if (seen.has(parsed.relative)) continue;
+    seen.add(parsed.relative);
+    result.push(parsed);
+  }
+  return result;
+}
+
 function normalizeInput(body) {
   if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
   const name = text(body.name, 200);
@@ -511,7 +551,8 @@ function normalizeInput(body) {
     : [];
   const badge = text(body.badge, 40);
   const color = text(body.color || body.unit || body.packageLabel, 80);
-  const image = imagePath(body.image);
+  const parsedImages = normalizeImageList(body.images);
+  const image = imagePath(body.image) || (parsedImages && parsedImages[0]) || null;
   const status = ["active", "draft", "archived"].includes(body.status) ? body.status : null;
   const homeSections = Object.prototype.hasOwnProperty.call(body, "homeSections")
     ? normalizeHomeSections(body.homeSections) : undefined;
@@ -528,7 +569,7 @@ function normalizeInput(body) {
   if (oldPriceMinor !== null && oldPriceMinor < priceMinor) {
     throw Object.assign(new Error("Старая цена не может быть меньше текущей"), { status: 400 });
   }
-  return { name, category, description, details, badge, color, image, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
+  return { name, category, description, details, badge, color, image, images: parsedImages, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
 }
 
 async function upsert(storeId, body, legacyIdOverride) {
@@ -620,8 +661,223 @@ async function upsert(storeId, body, legacyIdOverride) {
         [productId, info.storageKey, data.name, info.mime, info.byteSize, info.checksum, position.rows[0].next]
       );
     }
+    if (Array.isArray(data.images) && data.images.length) {
+      const existingImages = await client.query(
+        "SELECT storage_key, sort_order FROM public.product_images WHERE product_id=$1",
+        [productId]
+      );
+      const existingKeys = new Set(existingImages.rows.map((row) => row.storage_key));
+      let nextSort = existingImages.rows.reduce((max, row) => Math.max(max, Number(row.sort_order)), -1) + 1;
+      for (const image of data.images) {
+        if (data.image && image.relative === data.image.relative) continue;
+        if (existingKeys.has(image.relative)) continue;
+        const info = imageInfo(image);
+        await client.query(
+          `INSERT INTO public.product_images(product_id, storage_key, alt_text, mime_type, byte_size, checksum_sha256, sort_order, is_primary)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,false)`,
+          [productId, info.storageKey, data.name, info.mime, info.byteSize, info.checksum, nextSort]
+        );
+        existingKeys.add(image.relative);
+        nextSort += 1;
+      }
+    }
     await client.query("COMMIT");
     return { id: legacyId, internalId: productId };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+const MAX_PRODUCT_IMAGES = 20;
+
+function productImagePayload(row) {
+  return {
+    id: row.id,
+    url: row.storage_key,
+    alt: row.alt_text || "",
+    isPrimary: Boolean(row.is_primary),
+    sortOrder: Number(row.sort_order)
+  };
+}
+
+async function productImageState(client, productId) {
+  const result = await client.query(
+    `SELECT id, storage_key, alt_text, is_primary, sort_order
+       FROM public.product_images
+      WHERE product_id=$1
+      ORDER BY is_primary DESC, sort_order ASC, created_at ASC, id ASC`,
+    [productId]
+  );
+  const images = result.rows.map(productImagePayload);
+  return {
+    images,
+    image: (images.find((image) => image.isPrimary) || images[0] || {}).url || ""
+  };
+}
+
+async function productForImageAdmin(client, storeId, legacyId, lock = false) {
+  const result = await client.query(
+    `SELECT p.id, p.legacy_id, pt.name AS name_ru
+       FROM public.products p
+       LEFT JOIN public.product_translations pt
+         ON pt.product_id=p.id AND pt.store_id=p.store_id AND pt.locale='ru'
+      WHERE p.store_id=$1 AND p.legacy_id=$2
+      ${lock ? "FOR UPDATE OF p" : ""}`,
+    [storeId, legacyId]
+  );
+  if (!result.rowCount) throw Object.assign(new Error("Товар не найден"), { status: 404, code: "PRODUCT_NOT_FOUND" });
+  return result.rows[0];
+}
+
+async function addProductImage(storeId, legacyId, body) {
+  const parsed = imagePath(body && body.image);
+  if (!parsed) throw Object.assign(new Error("Укажите изображение"), { status: 400, code: "IMAGE_REQUIRED" });
+  const info = imageInfo(parsed);
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const product = await productForImageAdmin(client, storeId, legacyId, true);
+    const alt = text(body && body.alt, 200) || product.name_ru || product.legacy_id || "";
+    const makePrimary = body && body.isPrimary === true;
+    const existing = await client.query(
+      "SELECT id, product_id FROM public.product_images WHERE storage_key=$1 FOR UPDATE",
+      [info.storageKey]
+    );
+    if (existing.rows[0]) {
+      if (existing.rows[0].product_id !== product.id) {
+        throw Object.assign(new Error("Изображение уже используется другим товаром"), { status: 409, code: "IMAGE_CONFLICT" });
+      }
+      if (makePrimary) {
+        await client.query("UPDATE public.product_images SET is_primary=false WHERE product_id=$1", [product.id]);
+        await client.query("UPDATE public.product_images SET is_primary=true WHERE id=$1 AND product_id=$2", [existing.rows[0].id, product.id]);
+      }
+      await client.query("UPDATE public.product_images SET alt_text=$1 WHERE id=$2", [alt, existing.rows[0].id]);
+      const state = await productImageState(client, product.id);
+      await client.query("COMMIT");
+      return state;
+    }
+    const aggregate = await client.query(
+      "SELECT count(*)::int AS count, count(*) FILTER (WHERE is_primary)::int AS primary_count, COALESCE(MAX(sort_order), -1) AS max_sort FROM public.product_images WHERE product_id=$1",
+      [product.id]
+    );
+    if (aggregate.rows[0].count >= MAX_PRODUCT_IMAGES) {
+      throw Object.assign(new Error("Слишком много изображений"), { status: 400, code: "TOO_MANY_IMAGES" });
+    }
+    const shouldBePrimary = makePrimary || aggregate.rows[0].primary_count === 0;
+    if (shouldBePrimary) {
+      await client.query("UPDATE public.product_images SET is_primary=false WHERE product_id=$1", [product.id]);
+    }
+    await client.query(
+      `INSERT INTO public.product_images(product_id, storage_key, alt_text, mime_type, byte_size, checksum_sha256, sort_order, is_primary)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [product.id, info.storageKey, alt, info.mime, info.byteSize, info.checksum, Number(aggregate.rows[0].max_sort) + 1, shouldBePrimary]
+    );
+    const state = await productImageState(client, product.id);
+    await client.query("COMMIT");
+    return state;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function setPrimaryProductImage(storeId, legacyId, imageId) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const product = await productForImageAdmin(client, storeId, legacyId, true);
+    const image = await client.query(
+      "SELECT id FROM public.product_images WHERE id=$1 AND product_id=$2 FOR UPDATE",
+      [imageId, product.id]
+    );
+    if (!image.rowCount) throw Object.assign(new Error("Фото не найдено"), { status: 404, code: "IMAGE_NOT_FOUND" });
+    await client.query("UPDATE public.product_images SET is_primary=false WHERE product_id=$1", [product.id]);
+    await client.query("UPDATE public.product_images SET is_primary=true WHERE id=$1 AND product_id=$2", [imageId, product.id]);
+    const state = await productImageState(client, product.id);
+    await client.query("COMMIT");
+    return state;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function reorderProductImages(storeId, legacyId, imageIds) {
+  if (!Array.isArray(imageIds)) throw Object.assign(new Error("Некорректный порядок изображений"), { status: 400, code: "INVALID_IMAGE_ORDER" });
+  const normalized = imageIds.map((id) => String(id == null ? "" : id).trim()).filter(Boolean);
+  if (normalized.length !== new Set(normalized).size) {
+    throw Object.assign(new Error("Некорректный порядок изображений"), { status: 400, code: "INVALID_IMAGE_ORDER" });
+  }
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const product = await productForImageAdmin(client, storeId, legacyId, true);
+    const rows = await client.query(
+      "SELECT id, sort_order FROM public.product_images WHERE product_id=$1 FOR UPDATE",
+      [product.id]
+    );
+    const existing = new Set(rows.rows.map((row) => row.id));
+    if (normalized.length !== existing.size || normalized.some((id) => !existing.has(id))) {
+      throw Object.assign(new Error("Некорректный порядок изображений"), { status: 400, code: "INVALID_IMAGE_ORDER" });
+    }
+    if (rows.rows.length) {
+      await client.query("UPDATE public.product_images SET sort_order = sort_order + 1000000 WHERE product_id=$1", [product.id]);
+      for (let index = 0; index < normalized.length; index += 1) {
+        await client.query(
+          "UPDATE public.product_images SET sort_order=$1 WHERE id=$2 AND product_id=$3",
+          [index, normalized[index], product.id]
+        );
+      }
+    }
+    const state = await productImageState(client, product.id);
+    await client.query("COMMIT");
+    return state;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function deleteProductImage(storeId, legacyId, imageId) {
+  const client = await getPool().connect();
+  let removedStorageKey = null;
+  try {
+    await client.query("BEGIN");
+    const product = await productForImageAdmin(client, storeId, legacyId, true);
+    const image = await client.query(
+      "SELECT id, storage_key, is_primary FROM public.product_images WHERE id=$1 AND product_id=$2 FOR UPDATE",
+      [imageId, product.id]
+    );
+    if (!image.rowCount) throw Object.assign(new Error("Фото не найдено"), { status: 404, code: "IMAGE_NOT_FOUND" });
+    removedStorageKey = image.rows[0].storage_key;
+    await client.query("DELETE FROM public.product_images WHERE id=$1 AND product_id=$2", [imageId, product.id]);
+    if (image.rows[0].is_primary) {
+      const next = await client.query(
+        "SELECT id FROM public.product_images WHERE product_id=$1 ORDER BY sort_order ASC, created_at ASC, id ASC LIMIT 1 FOR UPDATE",
+        [product.id]
+      );
+      if (next.rows[0]) {
+        await client.query("UPDATE public.product_images SET is_primary=true WHERE id=$1 AND product_id=$2", [next.rows[0].id, product.id]);
+      }
+    }
+    const state = await productImageState(client, product.id);
+    await client.query("COMMIT");
+    if (removedStorageKey && removedStorageKey.startsWith("uploads/")) {
+      const storage = storageModule.getConfiguredStorage();
+      if (storage) {
+        try { storage.delete(removedStorageKey); } catch { /* best-effort orphan cleanup */ }
+      }
+    }
+    return state;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -644,5 +900,6 @@ async function close() { if (pool) await pool.end(); }
 module.exports = {
   ping, poolStats, listPublic, listAdmin, listPublicCategories, listAdminCategories,
   createCategory, updateCategory, upsert, archive, close, imagePath, imageInfo, normalizeInput,
+  addProductImage, setPrimaryProductImage, reorderProductImages, deleteProductImage,
   categoryFor, publicProduct, adminProduct, moneyToMinor, slugifyProductId, transliterateCyrillic
 };

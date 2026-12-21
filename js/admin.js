@@ -21,6 +21,10 @@
     inventoryAdjustAccess: false,
     editingId: null,
     uploading: false,
+    galleryImages: [],
+    pendingImages: [],
+    galleryUploading: false,
+    galleryBusy: false,
     csrfToken: ""
   };
 
@@ -933,11 +937,217 @@
     }
   }
 
+  function galleryPrimaryPath() {
+    return productForm && productForm.elements.image ? productForm.elements.image.value.trim() : "";
+  }
+
+  function setMainImagePath(path) {
+    if (!productForm || !productForm.elements.image) return;
+    const value = String(path || "").trim();
+    productForm.elements.image.value = value;
+    setPreview(value);
+  }
+
+  function galleryItemsForRender() {
+    if (state.editingId) {
+      return state.galleryImages.map((image, index) => ({
+        id: image.id || "",
+        url: image.url || "",
+        alt: image.alt || "",
+        isPrimary: Boolean(image.isPrimary),
+        sortOrder: Number(image.sortOrder || index),
+        index
+      }));
+    }
+    const primary = galleryPrimaryPath();
+    return state.pendingImages.map((url, index) => ({
+      id: "",
+      url,
+      alt: productForm && productForm.elements.name ? productForm.elements.name.value.trim() : "",
+      isPrimary: url === primary || (!primary && index === 0),
+      sortOrder: index,
+      index
+    }));
+  }
+
+  function renderGallery() {
+    const list = $("[data-gallery-list]");
+    const empty = $("[data-gallery-empty]");
+    if (!list) return;
+    const items = galleryItemsForRender();
+    if (empty) empty.hidden = items.length > 0;
+    list.innerHTML = items.map((item) => {
+      const disabled = state.galleryBusy ? " disabled" : "";
+      const primaryDisabled = item.isPrimary || state.galleryBusy ? " disabled" : "";
+      const upDisabled = item.index === 0 || state.galleryBusy ? " disabled" : "";
+      const downDisabled = item.index === items.length - 1 || state.galleryBusy ? " disabled" : "";
+      return (
+        '<article class="admin-gallery-item' + (item.isPrimary ? " is-primary" : "") + '" data-gallery-item data-gallery-index="' + item.index + '" data-gallery-id="' + esc(item.id) + '" data-gallery-url="' + esc(item.url) + '">' +
+          '<div class="admin-gallery-thumb">' +
+            '<img src="' + esc(item.url) + '" alt="' + esc(item.alt || t("Фото")) + '" loading="lazy">' +
+          '</div>' +
+          '<div class="admin-gallery-meta">' +
+            '<span class="admin-gallery-primary-label">' + (item.isPrimary ? esc(t("Главное")) : "") + '</span>' +
+            '<div class="admin-gallery-actions">' +
+              '<button type="button" class="btn btn-ghost btn-sm" data-gallery-action="primary" aria-label="' + esc(t("Сделать главной")) + '" title="' + esc(t("Сделать главной")) + '"' + primaryDisabled + '>' + esc(t("Главное")) + '</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" data-gallery-action="up" aria-label="' + esc(t("Вверх")) + '" title="' + esc(t("Вверх")) + '"' + upDisabled + '>↑</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" data-gallery-action="down" aria-label="' + esc(t("Вниз")) + '" title="' + esc(t("Вниз")) + '"' + downDisabled + '>↓</button>' +
+              '<button type="button" class="btn btn-ghost btn-sm" data-gallery-action="remove" aria-label="' + esc(t("Удалить")) + '" title="' + esc(t("Удалить")) + '"' + disabled + '>' + esc(t("Удалить")) + '</button>' +
+            '</div>' +
+          '</div>' +
+        '</article>'
+      );
+    }).join("");
+  }
+
+  function applyGalleryPayload(productId, payload) {
+    state.galleryImages = Array.isArray(payload && payload.images) ? payload.images.slice() : [];
+    const primary = (payload && payload.image) ||
+      (state.galleryImages.find((image) => image.isPrimary) || {}).url || "";
+    setMainImagePath(primary);
+    const product = state.products.find((item) => item.id === productId);
+    if (product) {
+      product.images = state.galleryImages.slice();
+      product.image = primary;
+    }
+    renderGallery();
+    render();
+  }
+
+  function setGalleryStatus(message, isError = false) {
+    const status = $("[data-gallery-status]");
+    if (!status) return;
+    status.textContent = message || "";
+    status.style.color = isError ? "var(--accent)" : "";
+  }
+
+  async function handleGalleryAction(action, index) {
+    if (state.galleryBusy) return;
+    const items = galleryItemsForRender();
+    const item = items[index];
+    if (!item) return;
+    if (!state.editingId) {
+      if (action === "primary") {
+        setMainImagePath(item.url);
+      } else if (action === "up" && index > 0) {
+        const current = state.pendingImages[index];
+        state.pendingImages[index] = state.pendingImages[index - 1];
+        state.pendingImages[index - 1] = current;
+      } else if (action === "down" && index < state.pendingImages.length - 1) {
+        const current = state.pendingImages[index];
+        state.pendingImages[index] = state.pendingImages[index + 1];
+        state.pendingImages[index + 1] = current;
+      } else if (action === "remove") {
+        state.pendingImages.splice(index, 1);
+        if (galleryPrimaryPath() === item.url) {
+          setMainImagePath(state.pendingImages[0] || "");
+        }
+      }
+      renderGallery();
+      return;
+    }
+
+    state.galleryBusy = true;
+    renderGallery();
+    setGalleryStatus(t("Сохраняем…"));
+    try {
+      let payload;
+      if (action === "primary") {
+        payload = await api("/api/admin/products/" + encodeURIComponent(state.editingId) + "/images/" + encodeURIComponent(item.id) + "/primary", { method: "POST" });
+      } else if (action === "up" || action === "down") {
+        const ids = items.map((entry) => entry.id);
+        const target = action === "up" ? index - 1 : index + 1;
+        if (target < 0 || target >= ids.length) return;
+        const current = ids[index];
+        ids[index] = ids[target];
+        ids[target] = current;
+        payload = await api("/api/admin/products/" + encodeURIComponent(state.editingId) + "/images/reorder", {
+          method: "POST",
+          body: JSON.stringify({ imageIds: ids })
+        });
+      } else if (action === "remove") {
+        payload = await api("/api/admin/products/" + encodeURIComponent(state.editingId) + "/images/" + encodeURIComponent(item.id), { method: "DELETE" });
+      }
+      if (payload) applyGalleryPayload(state.editingId, payload);
+      setGalleryStatus("");
+    } catch (error) {
+      setGalleryStatus(error.message, true);
+      showToast(error.message);
+    } finally {
+      state.galleryBusy = false;
+      renderGallery();
+    }
+  }
+
+  function bindGallery() {
+    const list = $("[data-gallery-list]");
+    if (list) {
+      list.addEventListener("click", (event) => {
+        const control = event.target.closest("[data-gallery-action]");
+        if (!control) return;
+        const card = control.closest("[data-gallery-item]");
+        if (!card) return;
+        handleGalleryAction(control.dataset.galleryAction, Number(card.dataset.galleryIndex));
+      });
+    }
+    const file = $("[data-gallery-file]");
+    if (file) {
+      file.addEventListener("change", async (event) => {
+        const files = Array.from(event.target.files || []);
+        if (!files.length || !productForm) return;
+        state.galleryUploading = true;
+        setGalleryStatus(t("Готовим фото…"));
+        try {
+          for (const fileItem of files) {
+            if (!fileItem.type.startsWith("image/")) {
+              setGalleryStatus(t("Выберите файл изображения"), true);
+              continue;
+            }
+            if (fileItem.size > 20 * 1024 * 1024) {
+              setGalleryStatus(t("Файл больше 20 МБ"), true);
+              continue;
+            }
+            setGalleryStatus(t("Загружаем фото…"));
+            const dataUrl = await compressImage(fileItem);
+            const uploaded = await api("/api/admin/upload", {
+              method: "POST",
+              body: JSON.stringify({ filename: fileItem.name, data: dataUrl })
+            });
+            if (state.editingId) {
+              const payload = await api("/api/admin/products/" + encodeURIComponent(state.editingId) + "/images", {
+                method: "POST",
+                body: JSON.stringify({ image: uploaded.path })
+              });
+              applyGalleryPayload(state.editingId, payload);
+            } else {
+              state.pendingImages.push(uploaded.path);
+              if (!galleryPrimaryPath()) setMainImagePath(uploaded.path);
+              renderGallery();
+            }
+          }
+          setGalleryStatus(t("Фото загружено"));
+          showToast(t("Фото загружено"));
+        } catch (error) {
+          setGalleryStatus(error.message, true);
+          showToast(error.message);
+        } finally {
+          state.galleryUploading = false;
+          event.target.value = "";
+        }
+      });
+    }
+  }
+
   function openForm(product = null) {
     const historyRequest = ++inventoryHistoryRequest;
     productForm.reset();
     state.editingId = product ? product.id : null;
     state.uploading = false;
+    state.galleryImages = product && Array.isArray(product.images) ? product.images.slice() : [];
+    state.pendingImages = [];
+    state.galleryUploading = false;
+    state.galleryBusy = false;
+    setGalleryStatus("");
     $("[data-form-mode]").textContent = product ? "Редактирование" : "Новый товар";
     $("[data-form-title]").textContent = product ? "Изменить товар" : "Добавить товар";
     $("[data-form-error]").hidden = true;
@@ -981,6 +1191,7 @@
     formModal.classList.add("is-open");
     formModal.setAttribute("aria-hidden", "false");
     document.body.classList.add("has-dialog");
+    renderGallery();
     if (inventoryVisible) loadInventoryHistory(product, historyRequest);
     setTimeout(() => $("#productName").focus(), 80);
   }
@@ -996,6 +1207,10 @@
     document.body.classList.remove("has-dialog");
     state.editingId = null;
     state.uploading = false;
+    state.galleryImages = [];
+    state.pendingImages = [];
+    state.galleryUploading = false;
+    state.galleryBusy = false;
     if (lastFocused && document.contains(lastFocused)) lastFocused.focus({ preventScroll: true });
   }
 
@@ -1374,13 +1589,14 @@
     const error = $("[data-form-error]");
     error.hidden = true;
 
-    if (state.uploading) {
+    if (state.uploading || state.galleryUploading) {
       error.textContent = "Дождитесь загрузки фото";
       error.hidden = false;
       return;
     }
 
     const form = productForm.elements;
+    const primaryImage = form.image.value.trim() || (!state.editingId ? (state.pendingImages[0] || "") : "");
     const payload = {
       name: form.name.value.trim(),
       category: form.category.value,
@@ -1390,7 +1606,8 @@
       badge: form.badge.value.trim(),
       description: form.description.value.trim(),
       details: form.details.value.split("\n").map((line) => line.trim()).filter(Boolean),
-      image: form.image.value.trim(),
+      image: primaryImage,
+      ...(state.editingId ? {} : { images: state.pendingImages.slice() }),
       status: form.status.value,
       homeSections: $$('[data-home-sections] input[name="homeSections"]:checked').map((input) => input.value),
       homeOrder: form.homeOrder.value === "" ? null : form.homeOrder.value
@@ -1406,12 +1623,6 @@
       error.hidden = false;
       return;
     }
-    if (!payload.image) {
-      error.textContent = "Загрузите фото или укажите путь к нему";
-      error.hidden = false;
-      return;
-    }
-
     const button = $("[data-save-product]");
     button.disabled = true;
     button.style.opacity = ".7";
@@ -2334,5 +2545,6 @@
     if (adminView && !adminView.hidden) render();
   });
 
+  bindGallery();
   init();
 })();

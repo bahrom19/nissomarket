@@ -251,7 +251,7 @@
         </div>
 
         <div class="field field-full">
-          <label>Фото товара</label>
+          <label>Главное фото</label>
           <div class="admin-image-box">
             <div class="admin-image-preview" data-image-preview>
               <span>Нет фото</span>
@@ -268,6 +268,23 @@
               <p class="admin-hint" data-upload-status></p>
             </div>
           </div>
+        </div>
+
+        <div class="field field-full admin-gallery-section" data-gallery-section>
+          <div class="admin-gallery-head">
+            <div>
+              <label>Галерея товара</label>
+              <p class="admin-hint">Фото из галереи показываются на странице товара. Главное фото открывается первым; остальные можно сортировать и удалять.</p>
+            </div>
+            <input type="file" id="productGalleryFiles" accept="image/*" multiple hidden data-gallery-file>
+            <label class="btn btn-ghost admin-gallery-upload" for="productGalleryFiles">
+              <svg class="icon"><use href="#i-image"/></svg>
+              Добавить фото
+            </label>
+          </div>
+          <div class="admin-gallery-empty" data-gallery-empty>Нет фотографий. Загрузите первое фото.</div>
+          <div class="admin-gallery-list" data-gallery-list></div>
+          <p class="admin-hint" data-gallery-status></p>
         </div>
 
         <div class="field field-full admin-inventory-section" data-inventory-section hidden>

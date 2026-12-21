@@ -3,6 +3,8 @@
 const { before, after, test } = require("node:test");
 const assert = require("node:assert/strict");
 const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
 
 const { startApp } = require("../support/app-server");
 const { openAdminClient } = require("../support/test-db");
@@ -31,6 +33,18 @@ async function deleteApiProduct(id, internalId) {
   await admin.query("DELETE FROM public.products WHERE id=$1", [internalId]);
 }
 
+async function insertProductImage(productId, storageKey, sortOrder, isPrimary, alt) {
+  await admin.query(
+    `INSERT INTO public.product_images(product_id, storage_key, alt_text, mime_type, byte_size, checksum_sha256, sort_order, is_primary)
+     VALUES ($1,$2,$3,'image/jpeg',1,$4,$5,$6)`,
+    [productId, storageKey, alt, crypto.createHash("sha256").update(storageKey).digest("hex"), sortOrder, isPrimary]
+  );
+}
+
+function adminMutation(client, body = {}) {
+  return { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+}
+
 before(async () => {
   admin = await openAdminClient();
   await fx.resetTestFixtures(admin);
@@ -57,6 +71,104 @@ test("public catalog is returned without authentication", async () => {
   assert.equal(result.status, 200);
   assert.ok(Array.isArray(result.body.products));
   assert.ok(result.body.products.some((p) => p.id === product.legacyId));
+});
+
+test("public catalog exposes ordered image gallery and categoryKz", async () => {
+  const galleryProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Synthetic gallery product",
+    priceMinor: 10000
+  });
+  try {
+    await insertProductImage(galleryProduct.id, "assets/img/milk.jpg", 0, false, "Milk");
+    await insertProductImage(galleryProduct.id, "assets/img/eggs.jpg", 2, true, "Eggs");
+    await insertProductImage(galleryProduct.id, "assets/img/juice.jpg", 1, false, "Juice");
+    const client = new TestHttpClient(app.base);
+    const result = await client.request("/api/products");
+    assert.equal(result.status, 200);
+    const item = result.body.products.find((entry) => entry.id === galleryProduct.legacyId);
+    assert.ok(item, "gallery product is public");
+    assert.deepEqual(item.images.map((image) => image.url), [
+      "assets/img/eggs.jpg",
+      "assets/img/milk.jpg",
+      "assets/img/juice.jpg"
+    ]);
+    assert.equal(item.images[0].isPrimary, true);
+    assert.equal(item.images[0].alt, "Eggs");
+    assert.equal(item.image, "assets/img/eggs.jpg");
+    const categoryKz = (await admin.query(
+      "SELECT name FROM public.category_translations WHERE category_id=$1 AND locale='kk'",
+      [category.id]
+    )).rows[0].name;
+    assert.equal(item.categoryKz, categoryKz);
+  } finally {
+    await deleteApiProduct(galleryProduct.legacyId, galleryProduct.id);
+  }
+});
+
+test("categoryKz falls back to the RU category when KZ translation is missing", async () => {
+  const fallbackCategory = await fx.createCategory(admin, "kz-fallback");
+  const categoryRu = (await admin.query(
+    "SELECT name FROM public.category_translations WHERE category_id=$1 AND locale='ru'",
+    [fallbackCategory.id]
+  )).rows[0].name;
+  await admin.query(
+    "DELETE FROM public.category_translations WHERE category_id=$1 AND locale='kk'",
+    [fallbackCategory.id]
+  );
+  const fallbackProduct = await fx.createProduct(admin, {
+    categoryId: fallbackCategory.id,
+    name: "Synthetic category fallback product",
+    priceMinor: 10000
+  });
+  try {
+    const client = new TestHttpClient(app.base);
+    const result = await client.request("/api/products");
+    const item = result.body.products.find((entry) => entry.id === fallbackProduct.legacyId);
+    assert.ok(item, "fallback product is public");
+    assert.equal(item.category, categoryRu);
+    assert.equal(item.categoryKz, categoryRu);
+  } finally {
+    await deleteApiProduct(fallbackProduct.legacyId, fallbackProduct.id);
+    await fx.deleteCategory(admin, fallbackCategory.id);
+  }
+});
+
+test("public product image gallery can be created atomically with a new product", async () => {
+  const client = await loginAs(manager);
+  const id = fx.uid("test-api-gallery-create");
+  const body = {
+    id,
+    name: "Synthetic API gallery product",
+    category: category.code,
+    price: 780,
+    image: "assets/img/eggs.jpg",
+    images: ["assets/img/eggs.jpg", "assets/img/juice.jpg", "assets/img/milk.jpg"]
+  };
+  let created = null;
+  try {
+    const response = await client.request("/api/admin/products", {
+      method: "POST",
+      headers: adminMutation(client, body),
+      body
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    created = response.body.product;
+    const adminItem = response.body.products.find((item) => item.id === id);
+    assert.ok(adminItem);
+    assert.deepEqual(adminItem.images.map((image) => image.url), [
+      "assets/img/eggs.jpg",
+      "assets/img/juice.jpg",
+      "assets/img/milk.jpg"
+    ]);
+    assert.equal(adminItem.image, "assets/img/eggs.jpg");
+    const publicItem = (await new TestHttpClient(app.base).request("/api/products")).body.products.find((item) => item.id === id);
+    assert.ok(publicItem);
+    assert.equal(publicItem.images.length, 3);
+    assert.equal(publicItem.images[0].isPrimary, true);
+  } finally {
+    if (created) await deleteApiProduct(id, created.internalId);
+  }
 });
 
 test("public catalog exposes filled KZ translations without fabricating missing ones", async () => {
@@ -94,6 +206,118 @@ test("public catalog exposes filled KZ translations without fabricating missing 
     assert.deepEqual(missing.detailsKz, []);
   } finally {
     await deleteApiProduct(withoutKz.legacyId, withoutKz.id);
+  }
+});
+
+test("manager uploads and manages ordered product images", async () => {
+  const managerClient = await loginAs(manager);
+  const supportClient = await loginAs(support);
+  const galleryProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Synthetic admin gallery product",
+    priceMinor: 10000
+  });
+  const uploadedPaths = [];
+  try {
+    const forbidden = await supportClient.request(
+      `/api/admin/products/${encodeURIComponent(galleryProduct.legacyId)}/images`,
+      {
+        method: "POST",
+        headers: adminMutation(supportClient, { image: "assets/img/eggs.jpg" }),
+        body: { image: "assets/img/eggs.jpg" }
+      }
+    );
+    assert.equal(forbidden.status, 403);
+
+    const imageBytes = fs.readFileSync(path.join(__dirname, "../../assets/img/eggs.jpg"));
+    const upload = await managerClient.request("/api/admin/upload", {
+      method: "POST",
+      headers: adminMutation(managerClient, { filename: "gallery-eggs.jpg", data: "data:image/jpeg;base64," + imageBytes.toString("base64") }),
+      body: { filename: "gallery-eggs.jpg", data: "data:image/jpeg;base64," + imageBytes.toString("base64") }
+    });
+    assert.equal(upload.status, 201, JSON.stringify(upload.body));
+    assert.match(upload.body.path, /^uploads\//);
+    uploadedPaths.push(upload.body.path);
+
+    const addPath = `/api/admin/products/${encodeURIComponent(galleryProduct.legacyId)}/images`;
+    const first = await managerClient.request(addPath, {
+      method: "POST",
+      headers: adminMutation(managerClient, { image: upload.body.path }),
+      body: { image: upload.body.path }
+    });
+    assert.equal(first.status, 201, JSON.stringify(first.body));
+    assert.equal(first.body.images.length, 1);
+    assert.equal(first.body.images[0].url, upload.body.path);
+    assert.equal(first.body.images[0].isPrimary, true);
+    assert.equal(first.body.image, upload.body.path);
+
+    const second = await managerClient.request(addPath, {
+      method: "POST",
+      headers: adminMutation(managerClient, { image: "assets/img/juice.jpg" }),
+      body: { image: "assets/img/juice.jpg", alt: "Juice" }
+    });
+    assert.equal(second.status, 201);
+    const third = await managerClient.request(addPath, {
+      method: "POST",
+      headers: adminMutation(managerClient, { image: "assets/img/milk.jpg" }),
+      body: { image: "assets/img/milk.jpg", alt: "Milk" }
+    });
+    assert.equal(third.status, 201);
+    assert.deepEqual(third.body.images.map((image) => image.url), [
+      upload.body.path,
+      "assets/img/juice.jpg",
+      "assets/img/milk.jpg"
+    ]);
+
+    const juice = third.body.images.find((image) => image.url === "assets/img/juice.jpg");
+    const milk = third.body.images.find((image) => image.url === "assets/img/milk.jpg");
+    const uploadedImage = third.body.images.find((image) => image.url === upload.body.path);
+    const primary = await managerClient.request(`${addPath}/${juice.id}/primary`, {
+      method: "POST",
+      headers: adminMutation(managerClient)
+    });
+    assert.equal(primary.status, 200, JSON.stringify(primary.body));
+    assert.equal(primary.body.images[0].url, "assets/img/juice.jpg");
+    assert.equal(primary.body.image, "assets/img/juice.jpg");
+
+    const reorder = await managerClient.request(`${addPath}/reorder`, {
+      method: "POST",
+      headers: adminMutation(managerClient, { imageIds: [juice.id, milk.id, uploadedImage.id] }),
+      body: { imageIds: [juice.id, milk.id, uploadedImage.id] }
+    });
+    assert.equal(reorder.status, 200, JSON.stringify(reorder.body));
+    assert.deepEqual(reorder.body.images.map((image) => image.url), [
+      "assets/img/juice.jpg",
+      "assets/img/milk.jpg",
+      upload.body.path
+    ]);
+
+    const removePrimary = await managerClient.request(`${addPath}/${juice.id}`, {
+      method: "DELETE",
+      headers: adminMutation(managerClient)
+    });
+    assert.equal(removePrimary.status, 200, JSON.stringify(removePrimary.body));
+    assert.equal(removePrimary.body.images[0].url, "assets/img/milk.jpg");
+    assert.equal(removePrimary.body.image, "assets/img/milk.jpg");
+
+    const removeMilk = await managerClient.request(`${addPath}/${milk.id}`, {
+      method: "DELETE",
+      headers: adminMutation(managerClient)
+    });
+    assert.equal(removeMilk.status, 200);
+    assert.equal(removeMilk.body.images[0].url, upload.body.path);
+    assert.equal(removeMilk.body.images[0].isPrimary, true);
+
+    const removeUploaded = await managerClient.request(`${addPath}/${uploadedImage.id}`, {
+      method: "DELETE",
+      headers: adminMutation(managerClient)
+    });
+    assert.equal(removeUploaded.status, 200);
+    assert.deepEqual(removeUploaded.body.images, []);
+    assert.equal(removeUploaded.body.image, "");
+    assert.equal(fs.existsSync(path.join(app.tempDir, "storage", upload.body.path)), false);
+  } finally {
+    await deleteApiProduct(galleryProduct.legacyId, galleryProduct.id);
   }
 });
 
