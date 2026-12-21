@@ -38,11 +38,7 @@
   const findProduct = (id) => products().find((product) => product.id === id);
 
   function openProduct(id) {
-    if (window.NissoStore && typeof window.NissoStore.openProduct === "function") {
-      window.NissoStore.openProduct(id);
-      return;
-    }
-    triggerGrid(id, "data-quick-view");
+    window.location.href = "product.html?id=" + encodeURIComponent(id);
   }
 
   function addProduct(id) {
@@ -108,11 +104,16 @@
     const old = hasValidDiscount(product) ? "<s>" + money(product.oldPrice) + "</s>" : "";
     const percent = discountPercent(product);
     const discount = percent ? '<span class="product-discount" data-product-discount="' + percent + '">−' + percent + "%</span>" : "";
+    const favoriteLabel = t("Добавить в избранное") + ": " + name;
     return '<article class="product-card" data-mk-product="' + esc(product.id) + '">' +
       '<div class="' + (product.image ? "card-media" : "card-media is-image-missing") + '">' +
         '<img src="' + esc(product.image) + '" alt="' + esc(name) + '" width="800" height="1000" loading="lazy" decoding="async">' +
         '<span class="card-photo-fallback">' + esc(t("Нет фото")) + "</span>" +
         '<button class="card-open" type="button" data-mk-open="' + esc(product.id) + '" aria-label="' + esc(t("Открыть ")) + esc(name) + '"></button>' +
+        '<button class="favorite-toggle" type="button" data-favorite-toggle="' + esc(product.id) + '" data-favorite-name="' + esc(name) + '" data-favorite-image="' + esc(product.image || "") + '" aria-label="' + esc(favoriteLabel) + '" aria-pressed="false">' +
+          '<svg class="icon favorite-icon favorite-icon--outline"><use href="#i-heart"/></svg>' +
+          '<svg class="icon favorite-icon favorite-icon--filled"><use href="#i-heart-filled"/></svg>' +
+        "</button>" +
         badge +
         '<button class="quick-add" type="button" data-mk-add="' + esc(product.id) + '" aria-label="' + esc(t("Добавить ")) + esc(name) + esc(t(" в корзину")) + '">' +
           '<svg class="icon"><use href="#i-plus"/></svg>' +
@@ -144,6 +145,7 @@
     }
     if (section) section.hidden = false;
     root.innerHTML = items.map(productCard).join("");
+    if (window.NissoFavoritesUI) window.NissoFavoritesUI.sync();
   }
 
   function uniqueProducts(items) {
@@ -253,9 +255,14 @@
 
   function slideMarkup(banner) {
     const p = banner.product;
+    const name = displayName(p);
     return '<article class="mk-slide">' +
       '<img class="mk-slide__image" src="' + esc(p.image) + '" alt="" loading="lazy">' +
       '<div class="mk-slide__overlay"></div>' +
+      '<button class="favorite-toggle" type="button" data-favorite-toggle="' + esc(p.id) + '" data-favorite-name="' + esc(name) + '" data-favorite-image="' + esc(p.image || "") + '" aria-label="' + esc(t("Добавить в избранное") + ": " + name) + '" aria-pressed="false">' +
+        '<svg class="icon favorite-icon favorite-icon--outline"><use href="#i-heart"/></svg>' +
+        '<svg class="icon favorite-icon favorite-icon--filled"><use href="#i-heart-filled"/></svg>' +
+      "</button>" +
       '<div class="mk-slide__body">' +
         '<p class="mk-slide__eyebrow">' + esc(banner.eyebrow) + "</p>" +
         "<h3>" + esc(banner.title) + "</h3>" +
@@ -286,6 +293,7 @@
     root.hidden = false;
     const markup = items.map(slideMarkup);
     track.innerHTML = markup[markup.length - 1] + markup.join("") + markup[0];
+    if (window.NissoFavoritesUI) window.NissoFavoritesUI.sync();
     dots.innerHTML = items.map((_, index) =>
       '<button class="mk-slider__dot' + (index === 0 ? " is-active" : "") + '" type="button" data-slide-dot="' + index + '" aria-label="Акция ' + (index + 1) + '"></button>'
     ).join("");

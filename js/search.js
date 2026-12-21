@@ -153,12 +153,7 @@
       if (!product) return;
       hide();
       if (document.activeElement === input) input.blur();
-      const store = window.NissoStore;
-      if (store && typeof store.openProduct === "function") {
-        store.openProduct(product.id);
-        return;
-      }
-      window.location.href = "catalog.html?q=" + encodeURIComponent(input.value.trim());
+      window.location.href = "product.html?id=" + encodeURIComponent(product.id);
     }
 
     function render() {

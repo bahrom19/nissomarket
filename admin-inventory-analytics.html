@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Складская аналитика — Nissomarket</title>
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="assets/icons/favicon-32.png" sizes="32x32">
+  <link rel="stylesheet" href="css/styles.css">
+  <link rel="stylesheet" href="css/admin.css">
+</head>
+<body class="admin-page">
+  <div class="admin-shell">
+    <header class="admin-header">
+      <div class="container admin-header-inner">
+        <a class="logo" href="index.html">
+          <img class="logo-image" src="assets/img/logo.png" alt="" width="36" height="36">
+          <span class="logo-text">Nissomarket</span>
+        </a>
+        <span class="admin-header-label"><i></i> Админ-панель</span>
+        <div class="admin-header-actions">
+          <div class="lang-switch" role="group" aria-label="Язык / Тіл"><button type="button" class="is-active" data-lang="ru">RU</button><button type="button" data-lang="kz">KZ</button></div>
+          <a class="admin-link" href="admin.html">Товары</a>
+          <a class="admin-link" href="admin-categories.html">Категории</a>
+          <a class="admin-link" href="admin-orders.html">Заказы</a>
+          <a class="admin-link" href="admin-deliveries.html">Доставки</a>
+          <a class="admin-link" href="admin-customers.html">Покупатели</a>
+          <a class="admin-link" href="admin-stocktakes.html">Инвентаризация</a>
+          <a class="admin-link is-active" aria-current="page" href="admin-inventory-analytics.html">Аналитика</a>
+          <a class="admin-link" href="index.html" target="_blank" rel="noopener">Открыть магазин</a>
+          <button class="admin-logout" type="button" data-logout>Выйти</button>
+        </div>
+      </div>
+    </header>
+
+    <main class="admin-main">
+      <div class="container">
+        <div class="admin-heading admin-analytics-heading">
+          <div>
+            <p class="eyebrow">Склад</p>
+            <h1 data-analytics-title>Складская аналитика</h1>
+            <p>Снимок остатков, низких запасов, розничной оценки и последних движений.</p>
+          </div>
+          <button class="btn btn-dark" type="button" data-analytics-refresh>Обновить</button>
+        </div>
+
+        <p class="admin-analytics-meta" data-analytics-generated hidden></p>
+        <div class="admin-empty" data-analytics-loading>Загрузка...</div>
+        <div class="admin-analytics-error" data-analytics-error hidden>
+          <p data-analytics-error-message></p>
+          <button class="btn btn-ghost btn-sm" type="button" data-analytics-retry>Повторить</button>
+        </div>
+
+        <div class="admin-analytics-app" data-analytics-app hidden>
+          <section class="admin-analytics-section">
+            <div class="admin-analytics-section-head">
+              <h2>Общая сводка</h2>
+            </div>
+            <div class="admin-analytics-summary" data-analytics-summary></div>
+          </section>
+
+          <section class="admin-analytics-section">
+            <div class="admin-analytics-section-head">
+              <h2>Низкие остатки</h2>
+              <span data-analytics-low-stock-count></span>
+            </div>
+            <div class="admin-analytics-low-stock" data-analytics-low-stock></div>
+          </section>
+
+          <section class="admin-analytics-section">
+            <div class="admin-analytics-section-head">
+              <h2>Розничная оценка остатков</h2>
+            </div>
+            <p class="admin-analytics-warning">Оценка по текущим розничным ценам. Не является закупочной себестоимостью.</p>
+            <div class="admin-analytics-valuation" data-analytics-valuation></div>
+          </section>
+
+          <section class="admin-analytics-section">
+            <div class="admin-analytics-section-head">
+              <h2>Последние движения</h2>
+            </div>
+            <div class="admin-analytics-movements" data-analytics-movements></div>
+          </section>
+
+          <section class="admin-analytics-section">
+            <div class="admin-analytics-section-head">
+              <h2>Товары без настроенного складского учёта</h2>
+            </div>
+            <div class="admin-analytics-unconfigured" data-analytics-unconfigured></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <script src="js/config.js"></script>
+  <script src="js/i18n.js"></script>
+  <script src="js/admin-nav.js" defer></script>
+  <script src="js/admin-inventory-analytics.js" defer></script>
+</body>
+</html>

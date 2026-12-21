@@ -30,9 +30,25 @@
   const money = (value) =>
     new Intl.NumberFormat(cfg.locale || "ru-RU", { maximumFractionDigits: 0 }).format(Number(value) || 0) +
     " " + cfg.currency;
+  const productPageUrl = (id) => "product.html?id=" + encodeURIComponent(id);
 
   const I18n = window.NissoI18n;
   const t = (text) => (I18n ? I18n.t(text) : text);
+  const ADDRESS_LABEL_ALIASES = {
+    "Дом": "Дом",
+    "Үй": "Дом",
+    "Работа": "Работа",
+    "Жұмыс": "Работа",
+    "Другой": "Другой",
+    "Басқа": "Другой"
+  };
+  const canonicalAddressLabel = (value) => ADDRESS_LABEL_ALIASES[String(value == null ? "" : value).trim()] || "";
+  const addressLabelText = (value) => {
+    const canonical = canonicalAddressLabel(value);
+    if (canonical) return t(canonical);
+    const label = String(value == null ? "" : value).trim();
+    return label || t("Адрес");
+  };
   const pName = (product) => (I18n ? I18n.productName(product) : (product.name || ""));
   const pDesc = (product) => (I18n ? I18n.productDescription(product) : (product.description || ""));
   const pDetails = (product) => (I18n ? I18n.productDetails(product) : (product.details || []));
@@ -340,9 +356,16 @@
     if (name) name.textContent = pName(product);
     if (price) price.textContent = money(product.price);
     if (link) {
-      link.dataset.quickView = product.id;
+      link.href = productPageUrl(product.id);
       link.setAttribute("aria-label", t("Посмотреть ") + pName(product));
     }
+    const favorite = $("[data-hero-favorite]", card);
+    if (favorite) {
+      favorite.dataset.favoriteToggle = product.id;
+      favorite.dataset.favoriteName = pName(product);
+      favorite.dataset.favoriteImage = product.image || "";
+    }
+    if (window.NissoFavoritesUI) window.NissoFavoritesUI.sync();
   }
 
   /* ---------- Ссылки из конфига ---------- */
@@ -367,6 +390,11 @@
   /* ---------- Каталог ---------- */
   function markProductImage(media, image) {
     if (!media || !image) return;
+    if (image.dataset.fallbackBound === "1") {
+      if (image.complete && image.naturalWidth === 0) media.classList.add("is-image-missing");
+      return;
+    }
+    image.dataset.fallbackBound = "1";
     const markMissing = () => media.classList.add("is-image-missing");
     const markLoaded = () => media.classList.remove("is-image-missing");
     image.addEventListener("error", markMissing);
@@ -375,8 +403,8 @@
   }
 
   function setupProductImages() {
-    $$(".card-media img, .product-media img").forEach((image) => {
-      markProductImage(image.closest(".card-media, .product-media"), image);
+    $$(".card-media img, .product-media img, .cart-item-media img").forEach((image) => {
+      markProductImage(image.closest(".card-media, .product-media, .cart-item-media"), image);
     });
   }
 
@@ -389,13 +417,13 @@
     document.addEventListener("error", (event) => {
       const image = event.target;
       if (!image || image.tagName !== "IMG") return;
-      const media = image.closest(".card-media, .product-media");
+      const media = image.closest(".card-media, .product-media, .cart-item-media");
       if (media) media.classList.add("is-image-missing");
     }, true);
     document.addEventListener("load", (event) => {
       const image = event.target;
       if (!image || image.tagName !== "IMG") return;
-      const media = image.closest(".card-media, .product-media");
+      const media = image.closest(".card-media, .product-media, .cart-item-media");
       if (media) media.classList.remove("is-image-missing");
     }, true);
   }
@@ -410,6 +438,7 @@
     const oldPrice = hasValidDiscount(product) ? "<s>" + money(product.oldPrice) + "</s>" : "";
     const percent = discountPercent(product);
     const discount = percent ? '<span class="product-discount" data-product-discount="' + percent + '">−' + percent + "%</span>" : "";
+    const favoriteLabel = t("Добавить в избранное") + ": " + pName(product);
 
     return (
       '<article class="product-card" style="animation-delay:' + Math.min(index * 55, 330) + 'ms">' +
@@ -417,6 +446,10 @@
           '<img src="' + esc(product.image) + '" alt="' + esc(pName(product)) + '" width="800" height="1000" loading="lazy" decoding="async">' +
           '<span class="card-photo-fallback">' + esc(t("Нет фото")) + "</span>" +
           '<button class="card-open" type="button" data-quick-view="' + esc(product.id) + '" aria-label="' + esc(t("Открыть ")) + esc(pName(product)) + '"></button>' +
+          '<button class="favorite-toggle" type="button" data-favorite-toggle="' + esc(product.id) + '" data-favorite-name="' + esc(pName(product)) + '" data-favorite-image="' + esc(product.image || "") + '" aria-label="' + esc(favoriteLabel) + '" aria-pressed="false">' +
+            '<svg class="icon favorite-icon favorite-icon--outline"><use href="#i-heart"/></svg>' +
+            '<svg class="icon favorite-icon favorite-icon--filled"><use href="#i-heart-filled"/></svg>' +
+          "</button>" +
           badge +
           '<button class="quick-add" type="button" data-quick-add="' + esc(product.id) + '" aria-label="' + esc(t("Добавить ")) + esc(pName(product)) + esc(t(" в корзину")) + '">' +
             '<svg class="icon"><use href="#i-plus"/></svg>' +
@@ -511,6 +544,7 @@
     if (clear) clear.hidden = !searchQuery;
     setupProductImages();
     syncCardQuantities();
+    if (window.NissoFavoritesUI) window.NissoFavoritesUI.sync();
     applyReadOnlyState();
     syncCatalogUrl();
     window.dispatchEvent(new CustomEvent("nisso:catalog-rendered", {
@@ -576,7 +610,7 @@
     $("[data-products-grid]").addEventListener("click", async (event) => {
       const viewButton = event.target.closest("[data-quick-view]");
       if (viewButton) {
-        openProduct(viewButton.dataset.quickView);
+        window.location.href = productPageUrl(viewButton.dataset.quickView);
         return;
       }
       const plus = event.target.closest("[data-card-plus]");
@@ -584,7 +618,7 @@
         const product = getProduct(plus.dataset.cardPlus);
         if (!product) return;
         if (product.sizes && product.sizes.length) {
-          openProduct(product.id);
+          window.location.href = productPageUrl(product.id);
         } else {
           await addToCart(product.id, null, 1);
         }
@@ -601,7 +635,7 @@
         const product = getProduct(addButton.dataset.quickAdd);
         if (!product) return;
         if (product.sizes && product.sizes.length) {
-          openProduct(product.id);
+          window.location.href = productPageUrl(product.id);
         } else {
           await addToCart(product.id, null, 1);
         }
@@ -958,6 +992,8 @@
     const foot = $("[data-cart-foot]");
     const shipping = $("[data-shipping-progress]");
     const count = cartCount();
+    const countSummary = $("[data-cart-items-count]");
+    if (countSummary) countSummary.textContent = String(count);
     updateCartControls();
 
     if (!cart.length) {
@@ -975,25 +1011,36 @@
     items.innerHTML = cart.map((line) => {
       const product = getProduct(line.id);
       if (!product) return "";
+      const unit = pUnit(product);
+      const metaParts = [];
+      if (line.size) metaParts.push('<span>' + esc(t("Размер")) + '</span> <strong>' + esc(line.size) + "</strong>");
+      if (unit) metaParts.push('<span>' + esc(t("Фасовка")) + '</span> <strong>' + esc(unit) + "</strong>");
+      const meta = metaParts.length ? '<p class="cart-item-meta">' + metaParts.join('<span class="cart-item-meta-sep">·</span>') + "</p>" : "";
+      const imageSrc = product.image ? ' src="' + esc(product.image) + '"' : "";
       return (
-        '<div class="cart-item">' +
-          '<div class="cart-item-media"><img src="' + esc(product.image) + '" alt="' + esc(pName(product)) + '"></div>' +
+        '<div class="cart-item" data-cart-item="' + attrKey(line) + '" data-cart-product="' + esc(product.id) + '">' +
+          '<div class="cart-item-media' + (product.image ? "" : " is-image-missing") + '">' +
+            "<img" + imageSrc + ' alt="' + esc(pName(product)) + '" width="156" height="184" loading="lazy" decoding="async">' +
+            '<span class="card-photo-fallback">' + esc(t("Нет фото")) + "</span>" +
+          "</div>" +
           '<div class="cart-item-info">' +
             '<p class="cart-item-name">' + esc(pName(product)) + "</p>" +
-            '<p class="cart-item-meta">' + (line.size ? esc(t("Размер")) + " " + esc(line.size) + " · " : "") + esc(pUnit(product)) + "</p>" +
+            meta +
+            '<p class="cart-item-unit-price"><span>' + esc(t("Цена за единицу")) + '</span><strong data-cart-unit-price>' + money(product.price) + "</strong></p>" +
             '<div class="cart-item-controls">' +
-              '<div class="qty-stepper">' +
-                '<button type="button" data-cart-minus="' + attrKey(line) + '" aria-label="Уменьшить количество"><svg class="icon"><use href="#i-minus"/></svg></button>' +
-                "<span>" + line.qty + "</span>" +
-                '<button type="button" data-cart-plus="' + attrKey(line) + '" aria-label="Увеличить количество"><svg class="icon"><use href="#i-plus"/></svg></button>' +
+              '<div class="qty-stepper" role="group" aria-label="' + esc(t("Количество")) + '">' +
+                '<button type="button" data-cart-minus="' + attrKey(line) + '" aria-label="' + esc(t("Уменьшить количество")) + '"><svg class="icon"><use href="#i-minus"/></svg></button>' +
+                '<span data-cart-qty>' + line.qty + "</span>" +
+                '<button type="button" data-cart-plus="' + attrKey(line) + '" aria-label="' + esc(t("Увеличить количество")) + '"><svg class="icon"><use href="#i-plus"/></svg></button>' +
               "</div>" +
-              '<button class="cart-item-remove" type="button" data-cart-remove="' + attrKey(line) + '"><svg class="icon"><use href="#i-trash"/></svg> ' + esc(t("Удалить")) + '' +
+              '<button class="cart-item-remove" type="button" data-cart-remove="' + attrKey(line) + '" aria-label="' + esc(t("Удалить")) + " " + esc(pName(product)) + '"><svg class="icon"><use href="#i-trash"/></svg> ' + esc(t("Удалить")) + '</button>' +
             "</div>" +
           "</div>" +
-          '<div class="cart-item-price">' + money(product.price * line.qty) + "</div>" +
+          '<div class="cart-item-price"><span class="cart-item-price-label">' + esc(t("Стоимость")) + '</span><strong data-cart-line-total>' + money(product.price * line.qty) + "</strong></div>" +
         "</div>"
       );
     }).join("");
+    setupProductImages();
 
     const subtotal = cartSubtotal();
     const delivery = deliveryFor("delivery");
@@ -1260,7 +1307,9 @@
     $("[data-checkout]").addEventListener("click", openCheckout);
     $$("[data-clear-cart]").forEach((button) => button.addEventListener("click", clearCart));
     $$("[data-cart-undo]").forEach((button) => button.addEventListener("click", undoCart));
-    $$("[data-empty-catalog]").forEach((button) => button.addEventListener("click", () => {
+    $$("[data-empty-catalog]").forEach((link) => link.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
       const catalog = $("#catalog");
       if (!catalog) {
         window.location.href = "catalog.html";
@@ -1275,6 +1324,7 @@
 
   function openCart() {
     if ($("[data-checkout-modal]").classList.contains("is-open")) return;
+    hideToast();
     lastFocusedElement = document.activeElement;
     $("[data-overlay]").hidden = false;
     requestAnimationFrame(() => $("[data-overlay]").classList.add("is-open"));
@@ -1305,10 +1355,28 @@
   }
 
   /* ---------- Оформление ---------- */
+  function checkoutAddressSummary() {
+    const city = $("#customerCity") ? $("#customerCity").value.trim() : "";
+    const address = $("#customerAddress") ? $("#customerAddress").value.trim() : "";
+    if (!address) return "";
+    return city && !address.toLowerCase().includes(city.toLowerCase()) ? city + ", " + address : address;
+  }
+
+  function checkoutWindowSummary() {
+    const slotSelect = $("#customerDeliverySlot");
+    if (!slotSelect || slotSelect.disabled || !slotSelect.value) return "";
+    const option = slotSelect.selectedOptions[0];
+    return formatDeliveryWindow({
+      deliveryWindowStart: slotSelect.value,
+      deliveryWindowEnd: option ? (option.dataset.end || "") : ""
+    });
+  }
+
   function renderCheckoutSummary() {
     const container = $("[data-checkout-items]");
     if (!container) return;
     const count = cartCount();
+    const method = checkoutMethod();
     $("[data-summary-count]").textContent = count + " " + itemWord(count);
 
     container.innerHTML = cart.map((line) => {
@@ -1325,8 +1393,25 @@
       );
     }).join("");
 
+    const summaryMethod = $("[data-summary-method]");
+    const addressRow = $("[data-summary-address-row]");
+    const addressValue = $("[data-summary-address]");
+    const windowRow = $("[data-summary-window-row]");
+    const windowValue = $("[data-summary-window]");
+    const address = method === "delivery" ? checkoutAddressSummary() : "";
+    const windowText = method === "delivery" ? checkoutWindowSummary() : "";
+    if (summaryMethod) summaryMethod.textContent = method === "pickup" ? t("Самовывоз") : t("Доставка");
+    if (addressRow && addressValue) {
+      addressValue.textContent = address;
+      addressRow.hidden = !address;
+    }
+    if (windowRow && windowValue) {
+      windowValue.textContent = windowText;
+      windowRow.hidden = !windowText;
+    }
+
     const subtotal = cartSubtotal();
-    const delivery = deliveryFor(checkoutMethod());
+    const delivery = deliveryFor(method);
     $("[data-summary-subtotal]").textContent = money(subtotal);
     $("[data-summary-delivery]").textContent = delivery === 0 ? t("Бесплатно") : money(delivery);
     $("[data-summary-total]").textContent = money(subtotal + delivery);
@@ -1375,6 +1460,26 @@
     }
   }
 
+  function renderBuyerCheckoutAddressPreview(address) {
+    const preview = $("[data-saved-address-preview]");
+    if (!preview) return;
+    if (!address) {
+      preview.hidden = true;
+      preview.innerHTML = "";
+      preview.classList.remove("is-default");
+      return;
+    }
+    const label = addressLabelText(address.label);
+    preview.hidden = false;
+    preview.classList.toggle("is-default", Boolean(address.isDefault));
+    preview.innerHTML =
+      '<div class="checkout-address-preview-head"><strong>' + esc(label) + "</strong>" +
+        (address.isDefault ? '<span class="checkout-address-default-badge">' + esc(t("Основной")) + "</span>" : "") +
+      "</div>" +
+      '<p class="checkout-address-preview-address">' + esc(address.formattedAddress || [address.city, address.street, address.house].filter(Boolean).join(", ")) + "</p>" +
+      (address.comment ? '<p class="checkout-address-preview-comment">' + esc(address.comment) + "</p>" : "");
+  }
+
   function resetBuyerCheckoutAddresses() {
     const field = $("[data-saved-address-field]");
     const select = $("[data-saved-address]");
@@ -1388,6 +1493,7 @@
     }
     if (select) select.innerHTML = "";
     if (field) field.hidden = true;
+    renderBuyerCheckoutAddressPreview(null);
     buyerAddresses = [];
     lastSavedAddressId = "";
   }
@@ -1412,6 +1518,8 @@
         cityInput.readOnly = true;
       }
       lastSavedAddressId = selected.id;
+      renderBuyerCheckoutAddressPreview(selected);
+      renderCheckoutSummary();
       return;
     }
     if (lastSavedAddressId) {
@@ -1421,6 +1529,29 @@
     addressInput.readOnly = false;
     if (cityInput) cityInput.readOnly = false;
     lastSavedAddressId = "";
+    renderBuyerCheckoutAddressPreview(null);
+    renderCheckoutSummary();
+  }
+
+  function renderBuyerCheckoutAddressOptions(preserveSelection = false) {
+    const field = $("[data-saved-address-field]");
+    const select = $("[data-saved-address]");
+    if (!field || !select) return;
+    if (!buyerCheckoutIdentity || !buyerAddresses.length) {
+      resetBuyerCheckoutAddresses();
+      return;
+    }
+    const previous = preserveSelection ? select.value : "";
+    select.innerHTML = '<option value="">' + esc(t("Новый адрес")) + "</option>" + buyerAddresses.map((address) => {
+      const label = address.label ? addressLabelText(address.label) + " — " : "";
+      const marker = address.isDefault ? " — " + t("Основной") : "";
+      return '<option value="' + esc(address.id) + '">' + esc(label + (address.formattedAddress || "") + marker) + "</option>";
+    }).join("");
+    const preferred = buyerAddresses.find((address) => address.isDefault) || buyerAddresses[0];
+    const keepSelection = preserveSelection && (previous === "" || buyerAddresses.some((address) => address.id === previous));
+    select.value = keepSelection ? previous : preferred.id;
+    field.hidden = checkoutMethod() === "pickup";
+    applySavedBuyerAddress();
   }
 
   async function loadBuyerCheckoutAddresses() {
@@ -1443,14 +1574,7 @@
       return;
     }
     buyerAddresses = list;
-    select.innerHTML = '<option value="">' + esc(t("Новый адрес")) + "</option>" + list.map((address) => {
-      const label = address.label ? address.label + " — " : "";
-      return '<option value="' + esc(address.id) + '">' + esc(label + (address.formattedAddress || "")) + "</option>";
-    }).join("");
-    const preferred = list.find((address) => address.isDefault) || list[0];
-    select.value = preferred.id;
-    field.hidden = checkoutMethod() === "pickup";
-    applySavedBuyerAddress();
+    renderBuyerCheckoutAddressOptions(false);
   }
 
   async function loadDeliverySlots(date) {
@@ -1465,6 +1589,7 @@
         deliverySlotData = null;
         slotSelect.innerHTML = '<option value="">' + esc(t("Нет доступных интервалов")) + "</option>";
         slotSelect.disabled = true;
+        renderCheckoutSummary();
         return;
       }
       deliverySlotData = data;
@@ -1484,6 +1609,7 @@
         slotSelect.disabled = true;
       }
     }
+    renderCheckoutSummary();
   }
 
   async function openCheckout() {
@@ -1498,6 +1624,7 @@
     if (checkoutOpening) return;
     checkoutOpening = true;
     try {
+      clearCheckoutError();
       await loadBuyerCheckoutIdentity();
       await loadBuyerCheckoutAddresses();
       await loadDeliverySlots();
@@ -1574,6 +1701,20 @@
       input.removeAttribute("aria-invalid");
     }
     if (error) error.hidden = true;
+  }
+
+  function clearCheckoutError() {
+    const error = $("[data-checkout-error]");
+    if (!error) return;
+    error.textContent = "";
+    error.hidden = true;
+  }
+
+  function showCheckoutError(message) {
+    const error = $("[data-checkout-error]");
+    if (!error) return;
+    error.textContent = message;
+    error.hidden = false;
   }
 
   function validateCheckout() {
@@ -1709,9 +1850,14 @@
     if (savedAddress) savedAddress.addEventListener("change", applySavedBuyerAddress);
     const deliveryDate = $("#customerDeliveryDate");
     if (deliveryDate) deliveryDate.addEventListener("change", () => loadDeliverySlots(deliveryDate.value));
+    const deliverySlot = $("#customerDeliverySlot");
+    if (deliverySlot) deliverySlot.addEventListener("change", renderCheckoutSummary);
     ["name", "phone", "city", "address"].forEach((field) => {
       const input = $("#customer" + field.charAt(0).toUpperCase() + field.slice(1));
-      input.addEventListener("input", () => clearError(field));
+      input.addEventListener("input", () => {
+        clearError(field);
+        if (field === "city" || field === "address") renderCheckoutSummary();
+      });
     });
 
     $$("[data-close-checkout]").forEach((el) => el.addEventListener("click", () => closeCheckout()));
@@ -1723,6 +1869,7 @@
         showToast(t("Цены не подтверждены. Повторите загрузку каталога."));
         return;
       }
+      clearCheckoutError();
       const customer = validateCheckout();
       if (!customer) return;
 
@@ -1861,7 +2008,9 @@
             showToast(t("Заказ сохранён. Откройте «Заказы», чтобы продолжить."));
           }
         } else {
-          showToast(t("Не удалось подготовить заказ. Попробуйте ещё раз."));
+          const message = t("Не удалось подготовить заказ. Попробуйте ещё раз.");
+          showCheckoutError(message);
+          showToast(message);
         }
       } finally {
         if (!succeeded) {
@@ -1877,6 +2026,15 @@
   function showSuccess(order, message) {
     $("[data-success-id]").textContent = orderDisplayNumber(order);
     $("[data-success-total]").textContent = money(order.total);
+    const method = order.customer && order.customer.method === "pickup" ? t("Самовывоз") : t("Доставка");
+    const methodEl = $("[data-success-method]");
+    if (methodEl) methodEl.textContent = method;
+    const orderLink = $("[data-success-order-link]");
+    if (orderLink) {
+      orderLink.href = order.serverId
+        ? "order.html?id=" + encodeURIComponent(order.serverId)
+        : "orders.html";
+    }
     $("[data-success-wa]").href = waLink(message);
     $("[data-copy-order]").dataset.orderMessage = message;
     const state = $("[data-success-state]");
@@ -1946,6 +2104,8 @@
     modal.setAttribute("aria-hidden", "false");
     syncBodyLock();
     setTimeout(() => {
+      if (!modal.classList.contains("is-open")) return;
+      if (modal.contains(document.activeElement)) return;
       const target = focusSelector ? $(focusSelector, modal) : $(".modal-close", modal);
       if (target) target.focus({ preventScroll: true });
     }, 70);
@@ -2132,6 +2292,7 @@
     refreshProductModalText();
     if ($("[data-checkout-modal]").classList.contains("is-open")) {
       updateDeliveryUI();
+      if (buyerAddresses.length) renderBuyerCheckoutAddressOptions(true);
       renderCheckoutSummary();
     }
   });
@@ -2146,6 +2307,7 @@
     addToCart,
     hasValidDiscount,
     discountPercent,
+    renderProductCard: productCard,
     syncProductCards: syncCardQuantities,
     getProducts: () => PRODUCTS,
     isSearchReady: () => productLoadSource === "api" && productLoadState === "ready",
@@ -2159,6 +2321,7 @@
 
   /* ---------- Старт ---------- */
   document.addEventListener("DOMContentLoaded", async () => {
+    const openCartRequested = new URLSearchParams(window.location.search).get("openCart") === "1";
     setupStateAvailability();
     if (OrderStore) {
       try {
@@ -2198,9 +2361,14 @@
     setupReveal();
     setupImageFallbacks();
     setupCrossTabSync();
+    if (openCartRequested && cart.length) {
+      setTimeout(openCart, 250);
+    }
 
     if (onlyDigits(cfg.whatsapp).length < 10) {
       console.warn("Проверьте номер WhatsApp в js/config.js — он должен быть в международном формате, только цифры.");
     }
+    document.documentElement.dataset.nissoStoreReady = "1";
+    window.dispatchEvent(new CustomEvent("nisso:store-ready"));
   });
 })();

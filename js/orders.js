@@ -56,6 +56,7 @@
 
   let orders = readOrders();
   let stateRecoveryError = null;
+  const repeatFeedback = $("[data-orders-feedback]");
 
   function orderStatusLabel(order) {
     const serverStatus = order.serverStatus || order.status;
@@ -245,6 +246,7 @@
       list.innerHTML = "";
       empty.hidden = false;
       clearButton.hidden = true;
+      if (repeatFeedback && window.NissoReorder) window.NissoReorder.clearFeedback(repeatFeedback);
       return;
     }
 
@@ -295,6 +297,9 @@
           '<footer class="order-card-foot">' +
             '<div class="order-total" data-order-total="' + esc(order.total || 0) + '"><span>' + count + " " + itemWord(count) + " · " + esc(t("итого")) + "</span><b>" + money(order.total || 0) + "</b></div>" +
             '<div class="order-actions">' +
+              '<button class="btn btn-ghost" type="button" data-repeat-order="' + index + '">' +
+                '<svg class="icon"><use href="#i-bag"/></svg> ' + esc(t("Повторить заказ")) +
+              "</button>" +
               '<a class="btn btn-dark" href="#" target="_blank" rel="noopener" data-order-wa="' + index + '">' +
                 '<svg class="icon"><use href="#i-whatsapp"/></svg> ' + esc(t("Повторить в WhatsApp")) +
               "</a>" +
@@ -343,6 +348,17 @@
   }
 
   $("[data-orders-list]").addEventListener("click", async (event) => {
+    const repeatButton = event.target.closest("[data-repeat-order]");
+    if (repeatButton) {
+      const order = orders[Number(repeatButton.dataset.repeatOrder)];
+      if (!order || !window.NissoReorder) return;
+      await window.NissoReorder.run({
+        button: repeatButton,
+        feedback: repeatFeedback,
+        getItems: () => order.items
+      });
+      return;
+    }
     const confirmButton = event.target.closest("[data-order-confirm]");
     if (confirmButton) {
       const store = window.NissoOrderStore;
@@ -378,6 +394,7 @@
       await store.clearCompletedOrders();
       orders = store.readOrders();
       render();
+      if (repeatFeedback && window.NissoReorder) window.NissoReorder.clearFeedback(repeatFeedback);
       showToast(t("Завершённые заказы удалены"));
     } catch (error) {
       console.error(error);

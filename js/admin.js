@@ -14,7 +14,11 @@
     products: [],
     categories: [],
     filter: "all",
+    statusFilter: "all",
     query: "",
+    selectedIds: new Set(),
+    inventoryAccess: false,
+    inventoryAdjustAccess: false,
     editingId: null,
     uploading: false,
     csrfToken: ""
@@ -32,12 +36,135 @@
   const money = (value) =>
     new Intl.NumberFormat(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", { maximumFractionDigits: 0 }).format(Number(value) || 0) + " ₸";
 
+  const quantity = (value) =>
+    new Intl.NumberFormat(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", { maximumFractionDigits: 3 }).format(Number(value) || 0);
+
+  function signedQuantity(value) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return "—";
+    const sign = amount > 0 ? "+" : (amount < 0 ? "−" : "");
+    return sign + quantity(Math.abs(amount));
+  }
+
+  function dateTimeLabel(value) {
+    const date = new Date(value);
+    if (!Number.isFinite(date.getTime())) return "—";
+    try {
+      return new Intl.DateTimeFormat(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", {
+        dateStyle: "short",
+        timeStyle: "short"
+      }).format(date);
+    } catch {
+      return date.toLocaleString();
+    }
+  }
+
+  function inventoryMovementLabel(type) {
+    const keys = {
+      receipt: "Поступление",
+      allocation: "Распределение",
+      reservation: "Резерв",
+      reservation_release: "Снятие резерва",
+      sale: "Продажа",
+      return: "Возврат",
+      adjustment: "Корректировка",
+      transfer_in: "Перемещение (вход)",
+      transfer_out: "Перемещение (выход)",
+      waste: "Списание",
+      stocktake: "Инвентаризация"
+    };
+    return keys[type] ? t(keys[type]) : String(type || "");
+  }
+
+  function statusLabel(status) {
+    if (status === "draft") return t("Черновик");
+    if (status === "archived") return t("В архиве");
+    return t("Активен");
+  }
+
+  function categoryOptionLabel(category) {
+    return category.name + (category.isActive ? "" : " (" + t("неактивна") + ")");
+  }
+
+  function populateProductCategoryOptions(includeCode = "") {
+    const productCategory = $("#productCategory");
+    if (!productCategory) return;
+    const options = state.categories.filter((category) => category.isActive || category.code === includeCode);
+    productCategory.innerHTML = options.length
+      ? options.map((category) => '<option value="' + esc(category.code) + '">' + esc(categoryOptionLabel(category)) + "</option>").join("")
+      : '<option value="">' + esc(t("Нет активных категорий")) + "</option>";
+    const selected = options.find((category) => category.code === includeCode) || options.find((category) => category.isActive);
+    productCategory.value = selected ? selected.code : "";
+  }
+
   const loginView = $("[data-login-view]");
   const adminView = $("[data-admin-view]");
   const formModal = $("[data-form-modal]");
   const productForm = $("[data-product-form]");
   const loginForm = $("[data-login-form]");
+  const bulkPriceModal = $("[data-bulk-price-modal]");
+  const bulkPriceForm = $("[data-bulk-price-form]");
+  const bulkPricePreview = $("[data-bulk-price-preview]");
+  const bulkPriceResult = $("[data-bulk-price-result]");
+  const bulkPriceError = $("[data-bulk-price-error]");
+  const bulkResultSummary = $("[data-bulk-result-summary]");
+  const bulkResultList = $("[data-bulk-result-list]");
+  const bulkSelectedCount = $("[data-admin-selected-count]");
+  const bulkSelectVisible = $("[data-admin-select-visible]");
+  const bulkClearSelection = $("[data-admin-clear-selection]");
+  const bulkPriceButton = $("[data-admin-bulk-price]");
+  const bulkPriceApply = $("[data-apply-bulk-price]");
+  const bulkPriceAmountLabel = $("[data-bulk-price-amount-label]");
+  const bulkConflictNote = $("[data-bulk-conflict-note]");
+  const bulkFormRefresh = $("[data-bulk-refresh-preview]");
+  const bulkResultRefresh = $("[data-bulk-result-refresh]");
+  const bulkStatusButton = $("[data-admin-bulk-status]");
+  const bulkStatusModal = $("[data-bulk-status-modal]");
+  const bulkStatusForm = $("[data-bulk-status-form]");
+  const bulkStatusPreview = $("[data-bulk-status-preview]");
+  const bulkStatusResult = $("[data-bulk-status-result]");
+  const bulkStatusError = $("[data-bulk-status-error]");
+  const bulkStatusResultSummary = $("[data-bulk-status-result-summary]");
+  const bulkStatusResultList = $("[data-bulk-status-result-list]");
+  const bulkStatusApply = $("[data-apply-bulk-status]");
+  const bulkStatusConflictNote = $("[data-bulk-status-conflict-note]");
+  const bulkStatusFormRefresh = $("[data-bulk-status-refresh-preview]");
+  const bulkStatusResultRefresh = $("[data-bulk-status-result-refresh]");
+  const inventoryReceiptModal = $("[data-inventory-receipt-modal]");
+  const inventoryReceiptForm = $("[data-inventory-receipt-form]");
+  const inventoryReceiptError = $("[data-inventory-receipt-error]");
+  const inventoryWasteModal = $("[data-inventory-waste-modal]");
+  const inventoryWasteForm = $("[data-inventory-waste-form]");
+  const inventoryWasteError = $("[data-inventory-waste-error]");
+  const inventoryAdjustmentModal = $("[data-inventory-adjustment-modal]");
+  const inventoryAdjustmentForm = $("[data-inventory-adjustment-form]");
+  const inventoryAdjustmentError = $("[data-inventory-adjustment-error]");
   let lastFocused = null;
+  let bulkLastFocused = null;
+  let bulkApplying = false;
+  let bulkLoading = false;
+  let bulkChecking = false;
+  let bulkCurrentPlan = null;
+  let bulkPreviewVersions = new Map();
+  let bulkStatusLastFocused = null;
+  let bulkStatusApplying = false;
+  let bulkStatusLoading = false;
+  let bulkStatusChecking = false;
+  let bulkStatusCurrentPlan = null;
+  let bulkStatusPreviewVersions = new Map();
+  let inventoryHistoryRequest = 0;
+  let inventoryReceiptProduct = null;
+  let inventoryReceiptLastFocused = null;
+  let inventoryReceiptKey = "";
+  let inventoryReceiptSubmitting = false;
+  let inventoryWasteProduct = null;
+  let inventoryWasteLastFocused = null;
+  let inventoryWasteKey = "";
+  let inventoryWasteSubmitting = false;
+  let inventoryAdjustmentProduct = null;
+  let inventoryAdjustmentLastFocused = null;
+  let inventoryAdjustmentKey = "";
+  let inventoryAdjustmentSubmitting = false;
   let toastTimer;
 
   /* ---------- API ---------- */
@@ -67,10 +194,15 @@
     if (response.status === 401 && path !== "/api/auth/login" && path !== "/api/admin/login") {
       state.csrfToken = "";
       showLogin();
-      throw new Error(t("Сессия истекла. Войдите снова."));
+      const error = new Error(t("Сессия истекла. Войдите снова."));
+      error.status = 401;
+      throw error;
     }
     if (!response.ok) {
-      throw new Error(data.error ? t(data.error) : (t("Ошибка запроса") + " (" + response.status + ")"));
+      const error = new Error(data.error ? t(data.error) : (t("Ошибка запроса") + " (" + response.status + ")"));
+      error.status = response.status;
+      error.code = data.code || "";
+      throw error;
     }
     return data;
   }
@@ -83,7 +215,14 @@
     const password = $("#adminPassword");
     if (password) password.value = "";
     state.csrfToken = "";
+    state.selectedIds.clear();
+    if (bulkStatusModal && bulkStatusModal.classList.contains("is-open")) closeBulkStatusModal(true);
+    if (bulkPriceModal && bulkPriceModal.classList.contains("is-open")) closeBulkPriceModal(true);
+    if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) closeInventoryAdjustmentModal(true);
+    if (inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) closeInventoryWasteModal(true);
+    if (inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) closeInventoryReceiptModal(true);
     closeForm();
+    updateBulkUI();
   }
 
   function showAdmin(user) {
@@ -137,17 +276,14 @@
     event.currentTarget.textContent = show ? "Скрыть" : "Показать";
   });
 
-  $("[data-logout]").addEventListener("click", async () => {
-    try { await api("/api/auth/logout", { method: "POST" }); } catch { /* ignore */ }
-    showLogin();
-    showToast("Вы вышли из админ-панели");
-  });
-
   /* ---------- Данные ---------- */
   async function loadProducts() {
     try {
       const data = await api("/api/admin/products");
       state.products = Array.isArray(data.products) ? data.products : [];
+      if (typeof data.inventoryAccess === "boolean") state.inventoryAccess = data.inventoryAccess;
+      if (typeof data.inventoryAdjustAccess === "boolean") state.inventoryAdjustAccess = data.inventoryAdjustAccess;
+      pruneSelection();
       render();
     } catch (error) {
       showToast(error.message);
@@ -155,20 +291,11 @@
   }
 
   function populateCategoryControls() {
-    const productCategory = $("#productCategory");
-    const active = state.categories.filter((category) => category.isActive);
-    if (productCategory) {
-      productCategory.innerHTML = active.length
-        ? active.map((category) => '<option value="' + esc(category.code) + '">' + esc(category.name) + "</option>").join("")
-        : '<option value="">Нет активных категорий</option>';
-      if (!active.some((category) => category.code === productCategory.value)) {
-        productCategory.value = active.length ? active[0].code : "";
-      }
-    }
+    populateProductCategoryOptions();
     const filter = $("[data-admin-filter]");
     if (filter) {
       filter.innerHTML = '<option value="all">Все категории</option>' + state.categories.map((category) =>
-        '<option value="' + esc(category.code) + '">' + esc(category.name) + (category.isActive ? "" : " (неактивна)") + "</option>"
+        '<option value="' + esc(category.code) + '">' + esc(categoryOptionLabel(category)) + "</option>"
       ).join("");
       filter.value = state.categories.some((category) => category.code === state.filter) ? state.filter : "all";
       state.filter = filter.value;
@@ -191,9 +318,471 @@
     const query = state.query.trim().toLowerCase();
     return state.products.filter((product) => {
       const categoryMatch = state.filter === "all" || product.categoryCode === state.filter;
+      const statusMatch = state.statusFilter === "all" || product.status === state.statusFilter;
       const haystack = (product.name + " " + product.category + " " + (product.description || "")).toLowerCase();
-      return categoryMatch && (!query || haystack.includes(query));
+      return categoryMatch && statusMatch && (!query || haystack.includes(query));
     });
+  }
+
+  function productWord(count) {
+    return I18n && typeof I18n.productWord === "function" ? I18n.productWord(count) : "товаров";
+  }
+
+  function selectedCountLabel(count) {
+    return t("Выбрано") + ": " + count + " " + productWord(count);
+  }
+
+  function pruneSelection() {
+    const ids = new Set(state.products.map((product) => product.id));
+    Array.from(state.selectedIds).forEach((id) => {
+      if (!ids.has(id)) state.selectedIds.delete(id);
+    });
+  }
+
+  function updateBulkUI() {
+    const count = state.selectedIds.size;
+    if (bulkSelectedCount) bulkSelectedCount.textContent = selectedCountLabel(count);
+    if (bulkClearSelection) bulkClearSelection.disabled = count === 0;
+    if (bulkPriceButton) bulkPriceButton.disabled = count === 0;
+    if (bulkStatusButton) bulkStatusButton.disabled = count === 0;
+    if (bulkSelectVisible) bulkSelectVisible.disabled = visibleProducts().length === 0;
+  }
+
+  function syncSelectionUI() {
+    $$("[data-select-product]").forEach((checkbox) => {
+      checkbox.checked = state.selectedIds.has(checkbox.dataset.selectProduct);
+    });
+    updateBulkUI();
+  }
+
+  function inventorySummaryLine(product) {
+    if (!state.inventoryAccess || !product || product.inventoryConfigured === undefined) return "";
+    if (!product.inventoryConfigured) {
+      return '<span class="admin-product-inventory is-empty" data-inventory-summary>' + esc(t("Остаток не настроен")) + "</span>";
+    }
+    const available = Number(product.available);
+    const low = Number.isFinite(available) && available < 0;
+    const title = t("В резерве") + ": " + quantity(product.reserved) +
+      " · " + t("Страховой запас") + ": " + quantity(product.safetyStock);
+    return '<span class="admin-product-inventory' + (low ? " is-low" : "") + '" data-inventory-summary title="' + esc(title) + '">' +
+      esc(t("Доступно")) + ": " + esc(quantity(available)) +
+      " · " + esc(t("На складе")) + ": " + esc(quantity(product.onHand)) +
+      (low ? " · " + esc(t("Ниже safety stock")) : "") +
+    "</span>";
+  }
+
+  function setInventoryHistoryMessage(message) {
+    const history = $("[data-inventory-history]");
+    if (history) history.innerHTML = '<p class="admin-hint">' + esc(message) + "</p>";
+  }
+
+  function renderInventorySection(product) {
+    const section = $("[data-inventory-section]");
+    if (!section) return false;
+    const visible = Boolean(product && state.inventoryAccess && product.inventoryConfigured !== undefined);
+    section.hidden = !visible;
+    const receiptButton = $("[data-inventory-receipt]");
+    if (receiptButton) {
+      receiptButton.hidden = !(visible && state.inventoryAdjustAccess && product.variantId);
+    }
+    const wasteButton = $("[data-inventory-waste]");
+    if (wasteButton) {
+      wasteButton.hidden = !(visible && state.inventoryAdjustAccess && product.variantId);
+    }
+    const adjustmentButton = $("[data-inventory-adjustment]");
+    if (adjustmentButton) {
+      adjustmentButton.hidden = !(visible && state.inventoryAdjustAccess && product.variantId);
+    }
+    if (!visible) {
+      setInventoryHistoryMessage("");
+      return false;
+    }
+    const configured = Boolean(product.inventoryConfigured);
+    const available = configured ? Number(product.available) : null;
+    const low = configured && Number.isFinite(available) && available < 0;
+    const stateEl = $("[data-inventory-state]");
+    if (stateEl) {
+      stateEl.textContent = configured ? (low ? t("Ниже safety stock") : t("Настроен")) : t("Не настроен");
+      stateEl.classList.toggle("is-empty", !configured);
+      stateEl.classList.toggle("is-low", low);
+    }
+    const setMetric = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = configured ? quantity(value) : "—";
+    };
+    setMetric("[data-inventory-available]", product.available);
+    setMetric("[data-inventory-on-hand]", product.onHand);
+    setMetric("[data-inventory-reserved]", product.reserved);
+    setMetric("[data-inventory-safety-stock]", product.safetyStock);
+    const availableEl = $("[data-inventory-available]");
+    if (availableEl) availableEl.classList.toggle("is-low", low);
+    return true;
+  }
+
+  function renderInventoryHistory(movements) {
+    const history = $("[data-inventory-history]");
+    if (!history) return;
+    if (!movements.length) {
+      history.innerHTML = '<p class="admin-hint">' + esc(t("Движений пока нет")) + "</p>";
+      return;
+    }
+    history.innerHTML = movements.map((movement) => {
+      const onHand = Number(movement.onHandDelta);
+      const reserved = Number(movement.reservedDelta);
+      const onHandClass = onHand > 0 ? " is-positive" : (onHand < 0 ? " is-negative" : "");
+      const reservedClass = reserved > 0 ? " is-positive" : (reserved < 0 ? " is-negative" : "");
+      return '<div class="admin-inventory-movement" data-inventory-movement-id="' + esc(movement.id) + '">' +
+        '<div class="admin-inventory-movement-head">' +
+          "<strong>" + esc(inventoryMovementLabel(movement.movementType)) + "</strong>" +
+          "<span>" + esc(dateTimeLabel(movement.createdAt)) + "</span>" +
+        "</div>" +
+        '<div class="admin-inventory-movement-deltas">' +
+          "<span>" + esc(t("Остаток")) + ': <b class="' + onHandClass.trim() + '">' + esc(signedQuantity(onHand)) + "</b></span>" +
+          "<span>" + esc(t("Резерв")) + ': <b class="' + reservedClass.trim() + '">' + esc(signedQuantity(reserved)) + "</b></span>" +
+        "</div>" +
+        (movement.reason ? '<p class="admin-inventory-movement-meta">' + esc(t("Причина")) + ": " + esc(movement.reason) + "</p>" : "") +
+      "</div>";
+    }).join("");
+  }
+
+  async function loadInventoryHistory(product, requestId) {
+    if (!product || !state.inventoryAccess) return;
+    if (!product.variantId) {
+      setInventoryHistoryMessage(t("Остаток не настроен"));
+      return;
+    }
+    setInventoryHistoryMessage(t("Загрузка истории…"));
+    try {
+      const data = await api("/api/admin/inventory/movements?variantId=" + encodeURIComponent(product.variantId) + "&limit=50");
+      if (requestId !== inventoryHistoryRequest || state.editingId !== product.id) return;
+      renderInventoryHistory(Array.isArray(data.movements) ? data.movements : []);
+    } catch (error) {
+      if (requestId !== inventoryHistoryRequest || state.editingId !== product.id) return;
+      const history = $("[data-inventory-history]");
+      if (history) history.innerHTML = '<p class="admin-form-error">' + esc(error.message || t("Не удалось загрузить историю")) + "</p>";
+    }
+  }
+
+  function newInventoryReceiptKey() {
+    if (window.crypto && typeof window.crypto.randomUUID === "function") return window.crypto.randomUUID();
+    return "receipt-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
+  }
+
+  function receiptQuantityInput() {
+    return inventoryReceiptForm ? inventoryReceiptForm.elements.quantity : null;
+  }
+
+  function renderInventoryReceiptPreview() {
+    if (!inventoryReceiptProduct) return;
+    const product = inventoryReceiptProduct;
+    const configured = Boolean(product.inventoryConfigured);
+    const currentOnHand = configured ? Number(product.onHand) : 0;
+    const currentReserved = configured ? Number(product.reserved) : 0;
+    const currentSafetyStock = configured ? Number(product.safetyStock) : 0;
+    const currentAvailable = configured ? Number(product.available) : 0;
+    const input = receiptQuantityInput();
+    const quantityValue = input ? Number(input.value) : NaN;
+    const validQuantity = Number.isFinite(quantityValue) && quantityValue > 0;
+    const newOnHand = validQuantity ? currentOnHand + quantityValue : null;
+    const newAvailable = validQuantity ? newOnHand - currentReserved - currentSafetyStock : null;
+    const setMetric = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : quantity(value);
+    };
+    setMetric("[data-receipt-current-on-hand]", configured ? currentOnHand : 0);
+    setMetric("[data-receipt-new-on-hand]", newOnHand);
+    setMetric("[data-receipt-current-available]", configured ? currentAvailable : 0);
+    setMetric("[data-receipt-new-available]", newAvailable);
+    const hint = $("[data-inventory-receipt-hint]");
+    if (hint) hint.hidden = configured;
+    const submit = $("[data-submit-inventory-receipt]");
+    if (submit) submit.disabled = inventoryReceiptSubmitting || !validQuantity;
+  }
+
+  function openInventoryReceiptModal() {
+    const product = state.editingId ? state.products.find((item) => item.id === state.editingId) : null;
+    if (!product || !state.inventoryAccess || !state.inventoryAdjustAccess || !product.variantId) return;
+    inventoryReceiptProduct = product;
+    inventoryReceiptKey = "";
+    inventoryReceiptSubmitting = false;
+    inventoryReceiptLastFocused = document.activeElement;
+    if (inventoryReceiptForm) inventoryReceiptForm.reset();
+    if (inventoryReceiptError) {
+      inventoryReceiptError.hidden = true;
+      inventoryReceiptError.textContent = "";
+    }
+    if (inventoryReceiptModal) {
+      inventoryReceiptModal.classList.add("is-open");
+      inventoryReceiptModal.setAttribute("aria-hidden", "false");
+    }
+    document.body.classList.add("has-dialog");
+    renderInventoryReceiptPreview();
+    setTimeout(() => {
+      const input = receiptQuantityInput();
+      if (input) input.focus();
+    }, 80);
+  }
+
+  function closeInventoryReceiptModal(force = false) {
+    if (!inventoryReceiptModal || !inventoryReceiptModal.classList.contains("is-open")) return;
+    if (inventoryReceiptSubmitting && !force) return;
+    inventoryReceiptModal.classList.remove("is-open");
+    inventoryReceiptModal.setAttribute("aria-hidden", "true");
+    inventoryReceiptSubmitting = false;
+    inventoryReceiptKey = "";
+    inventoryReceiptProduct = null;
+    if (inventoryReceiptError) {
+      inventoryReceiptError.hidden = true;
+      inventoryReceiptError.textContent = "";
+    }
+    if (!formModal.classList.contains("is-open") &&
+        !(bulkStatusModal && bulkStatusModal.classList.contains("is-open")) &&
+        !(bulkPriceModal && bulkPriceModal.classList.contains("is-open"))) {
+      document.body.classList.remove("has-dialog");
+    }
+    if (inventoryReceiptLastFocused && document.contains(inventoryReceiptLastFocused) && formModal.classList.contains("is-open")) {
+      inventoryReceiptLastFocused.focus({ preventScroll: true });
+    }
+    inventoryReceiptLastFocused = null;
+  }
+
+  function newInventoryWasteKey() {
+    return newInventoryReceiptKey();
+  }
+
+  function wasteQuantityInput() {
+    return inventoryWasteForm ? inventoryWasteForm.elements.quantity : null;
+  }
+
+  function wasteReasonInput() {
+    return inventoryWasteForm ? inventoryWasteForm.elements.reason : null;
+  }
+
+  function renderInventoryWastePreview() {
+    if (!inventoryWasteProduct) return;
+    const product = inventoryWasteProduct;
+    const configured = Boolean(product.inventoryConfigured);
+    const currentOnHand = configured ? Number(product.onHand) : 0;
+    const currentReserved = configured ? Number(product.reserved) : 0;
+    const currentSafetyStock = configured ? Number(product.safetyStock) : 0;
+    const currentAvailable = configured ? Number(product.available) : 0;
+    const maxWaste = configured ? Math.max(0, currentOnHand - currentReserved) : 0;
+    const input = wasteQuantityInput();
+    const quantityValue = input ? Number(input.value) : NaN;
+    const positiveQuantity = Number.isFinite(quantityValue) && quantityValue > 0;
+    const withinLimit = configured && positiveQuantity && quantityValue <= maxWaste + 0.0000001;
+    const newOnHand = configured && positiveQuantity ? currentOnHand - quantityValue : null;
+    const newAvailable = newOnHand === null ? null : newOnHand - currentReserved - currentSafetyStock;
+    const setMetric = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : quantity(value);
+    };
+    setMetric("[data-waste-current-on-hand]", configured ? currentOnHand : null);
+    setMetric("[data-waste-quantity]", positiveQuantity ? quantityValue : null);
+    setMetric("[data-waste-new-on-hand]", newOnHand);
+    setMetric("[data-waste-reserved]", configured ? currentReserved : null);
+    setMetric("[data-waste-current-available]", configured ? currentAvailable : null);
+    setMetric("[data-waste-new-available]", newAvailable);
+    const hint = $("[data-inventory-waste-hint]");
+    if (hint) {
+      hint.hidden = false;
+      if (!configured) {
+        hint.textContent = t("Остаток не настроен. Сначала оформите поступление.");
+      } else if (positiveQuantity && !withinLimit) {
+        hint.textContent = t("Недостаточно остатка") + ". " + t("Максимум к списанию") + ": " + quantity(maxWaste);
+      } else {
+        hint.textContent = t("Максимум к списанию") + ": " + quantity(maxWaste);
+      }
+    }
+    const reason = wasteReasonInput();
+    const submit = $("[data-submit-inventory-waste]");
+    if (submit) {
+      submit.disabled = inventoryWasteSubmitting || !configured || !withinLimit || !(reason && reason.value.trim());
+    }
+  }
+
+  function openInventoryWasteModal() {
+    const product = state.editingId ? state.products.find((item) => item.id === state.editingId) : null;
+    if (!product || !state.inventoryAccess || !state.inventoryAdjustAccess || !product.variantId) return;
+    inventoryWasteProduct = product;
+    inventoryWasteKey = "";
+    inventoryWasteSubmitting = false;
+    inventoryWasteLastFocused = document.activeElement;
+    if (inventoryWasteForm) inventoryWasteForm.reset();
+    if (inventoryWasteError) {
+      inventoryWasteError.hidden = true;
+      inventoryWasteError.textContent = "";
+    }
+    if (inventoryWasteModal) {
+      inventoryWasteModal.classList.add("is-open");
+      inventoryWasteModal.setAttribute("aria-hidden", "false");
+    }
+    document.body.classList.add("has-dialog");
+    renderInventoryWastePreview();
+    setTimeout(() => {
+      if (!inventoryWasteModal || !inventoryWasteModal.classList.contains("is-open")) return;
+      if (inventoryWasteModal.contains(document.activeElement)) return;
+      const input = wasteQuantityInput();
+      if (input) input.focus();
+    }, 80);
+  }
+
+  function closeInventoryWasteModal(force = false) {
+    if (!inventoryWasteModal || !inventoryWasteModal.classList.contains("is-open")) return;
+    if (inventoryWasteSubmitting && !force) return;
+    inventoryWasteModal.classList.remove("is-open");
+    inventoryWasteModal.setAttribute("aria-hidden", "true");
+    inventoryWasteSubmitting = false;
+    inventoryWasteKey = "";
+    inventoryWasteProduct = null;
+    if (inventoryWasteError) {
+      inventoryWasteError.hidden = true;
+      inventoryWasteError.textContent = "";
+    }
+    if (!formModal.classList.contains("is-open") &&
+        !(inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) &&
+        !(bulkStatusModal && bulkStatusModal.classList.contains("is-open")) &&
+        !(bulkPriceModal && bulkPriceModal.classList.contains("is-open"))) {
+      document.body.classList.remove("has-dialog");
+    }
+    if (inventoryWasteLastFocused && document.contains(inventoryWasteLastFocused) && formModal.classList.contains("is-open")) {
+      inventoryWasteLastFocused.focus({ preventScroll: true });
+    }
+    inventoryWasteLastFocused = null;
+  }
+
+  function newInventoryAdjustmentKey() {
+    return newInventoryReceiptKey();
+  }
+
+  function adjustmentActualInput() {
+    return inventoryAdjustmentForm ? inventoryAdjustmentForm.elements.actualOnHand : null;
+  }
+
+  function adjustmentReasonInput() {
+    return inventoryAdjustmentForm ? inventoryAdjustmentForm.elements.reason : null;
+  }
+
+  function renderInventoryAdjustmentPreview() {
+    if (!inventoryAdjustmentProduct) return;
+    const product = inventoryAdjustmentProduct;
+    const configured = Boolean(product.inventoryConfigured);
+    const currentOnHand = configured ? Number(product.onHand) : 0;
+    const currentReserved = configured ? Number(product.reserved) : 0;
+    const currentSafetyStock = configured ? Number(product.safetyStock) : 0;
+    const input = adjustmentActualInput();
+    const rawActual = input ? input.value.trim() : "";
+    const actualValue = Number(rawActual);
+    const validFormat = /^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(rawActual);
+    const validActual = configured && validFormat && Number.isFinite(actualValue) && actualValue >= 0;
+    const sameAsCurrent = validActual && Math.abs(actualValue - currentOnHand) < 0.0000001;
+    const belowReserved = validActual && actualValue < currentReserved - 0.0000001;
+    const hasVersion = product.inventoryVersion !== null && product.inventoryVersion !== undefined;
+    const difference = validActual ? actualValue - currentOnHand : null;
+    const newAvailable = validActual ? actualValue - currentReserved - currentSafetyStock : null;
+    const setMetric = (selector, value) => {
+      const el = $(selector);
+      if (el) el.textContent = value === null || value === undefined || !Number.isFinite(Number(value)) ? "—" : quantity(value);
+    };
+    setMetric("[data-adjustment-current-on-hand]", configured ? currentOnHand : null);
+    setMetric("[data-adjustment-new-on-hand]", validActual ? actualValue : null);
+    setMetric("[data-adjustment-reserved]", configured ? currentReserved : null);
+    setMetric("[data-adjustment-safety-stock]", configured ? currentSafetyStock : null);
+    setMetric("[data-adjustment-new-available]", newAvailable);
+    const differenceEl = $("[data-adjustment-difference]");
+    if (differenceEl) differenceEl.textContent = difference === null ? "—" : signedQuantity(difference);
+    const hint = $("[data-inventory-adjustment-hint]");
+    if (hint) {
+      hint.hidden = true;
+      if (!configured) {
+        hint.textContent = t("Остаток не настроен. Сначала оформите поступление.");
+        hint.hidden = false;
+      } else if (belowReserved) {
+        hint.textContent = t("Фактический остаток не может быть меньше резерва") + ": " + quantity(currentReserved);
+        hint.hidden = false;
+      } else if (sameAsCurrent) {
+        hint.textContent = t("Фактический остаток совпадает с текущим");
+        hint.hidden = false;
+      }
+    }
+    const reason = adjustmentReasonInput();
+    const submit = $("[data-submit-inventory-adjustment]");
+    if (submit) {
+      submit.disabled = inventoryAdjustmentSubmitting ||
+        !configured ||
+        !validActual ||
+        sameAsCurrent ||
+        belowReserved ||
+        !hasVersion ||
+        !(reason && reason.value.trim());
+    }
+  }
+
+  function openInventoryAdjustmentModal() {
+    const product = state.editingId ? state.products.find((item) => item.id === state.editingId) : null;
+    if (!product || !state.inventoryAccess || !state.inventoryAdjustAccess || !product.variantId) return;
+    inventoryAdjustmentProduct = product;
+    inventoryAdjustmentKey = "";
+    inventoryAdjustmentSubmitting = false;
+    inventoryAdjustmentLastFocused = document.activeElement;
+    if (inventoryAdjustmentForm) inventoryAdjustmentForm.reset();
+    if (inventoryAdjustmentError) {
+      inventoryAdjustmentError.hidden = true;
+      inventoryAdjustmentError.textContent = "";
+    }
+    if (inventoryAdjustmentModal) {
+      inventoryAdjustmentModal.classList.add("is-open");
+      inventoryAdjustmentModal.setAttribute("aria-hidden", "false");
+    }
+    document.body.classList.add("has-dialog");
+    renderInventoryAdjustmentPreview();
+    setTimeout(() => {
+      if (!inventoryAdjustmentModal || !inventoryAdjustmentModal.classList.contains("is-open")) return;
+      if (inventoryAdjustmentModal.contains(document.activeElement)) return;
+      const input = adjustmentActualInput();
+      if (input) input.focus();
+    }, 80);
+  }
+
+  function closeInventoryAdjustmentModal(force = false) {
+    if (!inventoryAdjustmentModal || !inventoryAdjustmentModal.classList.contains("is-open")) return;
+    if (inventoryAdjustmentSubmitting && !force) return;
+    inventoryAdjustmentModal.classList.remove("is-open");
+    inventoryAdjustmentModal.setAttribute("aria-hidden", "true");
+    inventoryAdjustmentSubmitting = false;
+    inventoryAdjustmentKey = "";
+    inventoryAdjustmentProduct = null;
+    if (inventoryAdjustmentError) {
+      inventoryAdjustmentError.hidden = true;
+      inventoryAdjustmentError.textContent = "";
+    }
+    if (!formModal.classList.contains("is-open") &&
+        !(inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) &&
+        !(inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) &&
+        !(bulkStatusModal && bulkStatusModal.classList.contains("is-open")) &&
+        !(bulkPriceModal && bulkPriceModal.classList.contains("is-open"))) {
+      document.body.classList.remove("has-dialog");
+    }
+    if (inventoryAdjustmentLastFocused && document.contains(inventoryAdjustmentLastFocused) && formModal.classList.contains("is-open")) {
+      inventoryAdjustmentLastFocused.focus({ preventScroll: true });
+    }
+    inventoryAdjustmentLastFocused = null;
+  }
+
+  function updateProductInventory(product, inventory) {
+    if (!product || !inventory) return product;
+    const updated = {
+      ...product,
+      variantId: inventory.variantId || product.variantId,
+      onHand: inventory.onHand,
+      reserved: inventory.reserved,
+      safetyStock: inventory.safetyStock,
+      available: inventory.available,
+      inventoryConfigured: inventory.inventoryConfigured,
+      inventoryVersion: inventory.inventoryVersion
+    };
+    state.products = state.products.map((item) => item.id === product.id ? updated : item);
+    return updated;
   }
 
   function render() {
@@ -220,6 +809,7 @@
     if (!products.length) {
       list.innerHTML = "";
       empty.hidden = false;
+      updateBulkUI();
       return;
     }
 
@@ -230,14 +820,37 @@
         ? '<span class="' + (greenBadge ? "is-green" : "") + '">' + esc(I18n.productBadge(product)) + "</span>"
         : "";
       const oldPrice = product.oldPrice ? "<s>" + money(product.oldPrice) + "</s>" : "";
+      const status = ["active", "draft", "archived"].includes(product.status) ? product.status : "active";
+      const selected = state.selectedIds.has(product.id);
+      const select = '<label class="admin-product-select-cell" title="' + esc(t("Выбрать товар")) + '">' +
+        '<input class="admin-product-select" type="checkbox" data-select-product="' + esc(product.id) + '"' + (selected ? " checked" : "") + ' aria-label="' + esc(t("Выбрать товар") + ": " + product.name) + '">' +
+      "</label>";
+      const restore = status === "archived"
+        ? '<span class="admin-restore">' +
+            '<span class="admin-restore-label">' + esc(t("Восстановить")) + ":</span>" +
+            '<button class="admin-restore-button" type="button" data-restore="' + esc(product.id) + '" data-restore-status="active" aria-label="' + esc(t("Восстановить") + " " + t("Активен") + ": " + product.name) + '">' + esc(t("Активен")) + "</button>" +
+            '<button class="admin-restore-button" type="button" data-restore="' + esc(product.id) + '" data-restore-status="draft" aria-label="' + esc(t("Восстановить") + " " + t("Черновик") + ": " + product.name) + '">' + esc(t("Черновик")) + "</button>" +
+          "</span>"
+        : "";
+      const archiveButton = status !== "archived"
+        ? '<button class="admin-icon-button is-danger" type="button" data-delete="' + esc(product.id) + '" aria-label="' + esc(t("Архивировать товар") + " " + product.name) + '" title="' + esc(t("Архивировать товар")) + '">' +
+            '<svg class="icon"><use href="#i-archive"/></svg>' +
+          "</button>"
+        : "";
       return (
-        '<div class="admin-product">' +
+        '<div class="admin-product' + (selected ? " is-selected" : "") + '" data-admin-product="' + esc(product.id) + '" data-product-status="' + status + '">' +
+          select +
           '<div class="admin-product-img">' +
             (product.image ? '<img src="' + esc(product.image) + '" alt="' + esc(product.name) + '">' : "") +
           "</div>" +
           '<div class="admin-product-main">' +
             "<strong>" + esc(product.name) + "</strong>" +
             "<span>" + esc(I18n.categoryName(product.category)) + (product.color ? " · " + esc(I18n.productUnit ? I18n.productUnit(product) : product.color) : "") + "</span>" +
+            '<span class="admin-product-status-row">' +
+              '<span class="admin-product-status" data-status="' + status + '" data-product-status="' + status + '">' + esc(statusLabel(status)) + "</span>" +
+              restore +
+            "</span>" +
+            inventorySummaryLine(product) +
           "</div>" +
           '<div class="admin-product-price">' + money(product.price) + oldPrice + "</div>" +
           '<div class="admin-product-badge">' + badge + "</div>" +
@@ -245,13 +858,12 @@
             '<button class="admin-icon-button" type="button" data-edit="' + esc(product.id) + '" aria-label="' + esc(t("Редактировать")) + ' ' + esc(product.name) + '">' +
               '<svg class="icon"><use href="#i-edit"/></svg>' +
             "</button>" +
-            '<button class="admin-icon-button is-danger" type="button" data-delete="' + esc(product.id) + '" aria-label="' + esc(t("Удалить товар")) + ' ' + esc(product.name) + '">' +
-              '<svg class="icon"><use href="#i-trash"/></svg>' +
-            "</button>" +
+            archiveButton +
           "</div>" +
         "</div>"
       );
     }).join("");
+    updateBulkUI();
   }
 
   /* ---------- Фильтры ---------- */
@@ -263,14 +875,47 @@
     });
   }
 
+  const adminStatusFilter = $("[data-admin-status-filter]");
+  if (adminStatusFilter) {
+    adminStatusFilter.addEventListener("change", () => {
+      state.statusFilter = adminStatusFilter.value;
+      renderProducts();
+    });
+  }
+
   let searchTimer;
   $("[data-admin-search]").addEventListener("input", (event) => {
+    state.query = event.target.value;
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      state.query = event.target.value;
-      renderProducts();
-    }, 120);
+    searchTimer = setTimeout(renderProducts, 120);
   });
+
+  $("[data-admin-products]").addEventListener("change", (event) => {
+    const checkbox = event.target.closest("[data-select-product]");
+    if (!checkbox) return;
+    if (checkbox.checked) state.selectedIds.add(checkbox.dataset.selectProduct);
+    else state.selectedIds.delete(checkbox.dataset.selectProduct);
+    updateBulkUI();
+  });
+
+  if (bulkSelectVisible) {
+    bulkSelectVisible.addEventListener("click", () => {
+      visibleProducts().forEach((product) => state.selectedIds.add(product.id));
+      syncSelectionUI();
+    });
+  }
+  if (bulkClearSelection) {
+    bulkClearSelection.addEventListener("click", () => {
+      state.selectedIds.clear();
+      syncSelectionUI();
+    });
+  }
+  if (bulkPriceButton) {
+    bulkPriceButton.addEventListener("click", () => openBulkPriceModal());
+  }
+  if (bulkStatusButton) {
+    bulkStatusButton.addEventListener("click", () => openBulkStatusModal());
+  }
 
   /* ---------- Форма ---------- */
   function setPreview(src) {
@@ -289,6 +934,7 @@
   }
 
   function openForm(product = null) {
+    const historyRequest = ++inventoryHistoryRequest;
     productForm.reset();
     state.editingId = product ? product.id : null;
     state.uploading = false;
@@ -297,16 +943,19 @@
     $("[data-form-error]").hidden = true;
     $("[data-upload-status]").textContent = "";
     $("[data-upload-status]").style.color = "";
+    const categoryValue = product ? (product.categoryCode || product.category || "") : "";
+    populateProductCategoryOptions(categoryValue);
 
     if (product) {
       productForm.elements.name.value = product.name || "";
-      const categoryValue = product.categoryCode || product.category || "";
-      productForm.elements.category.value = state.categories.some((category) =>
-        category.isActive && category.code === categoryValue) ? categoryValue : "";
+      productForm.elements.category.value = categoryValue;
       productForm.elements.unit.value = product.color || "";
       productForm.elements.price.value = product.price || "";
       productForm.elements.oldPrice.value = product.oldPrice || "";
       productForm.elements.badge.value = product.badge || "";
+      productForm.elements.status.value = ["active", "draft", "archived"].includes(product.status)
+        ? product.status
+        : "active";
       productForm.elements.description.value = product.description || "";
       productForm.elements.details.value = (product.details || []).join("\n");
       productForm.elements.image.value = product.image || "";
@@ -320,23 +969,28 @@
         ? String(product.homeOrder)
         : "";
     } else {
-      const firstCategory = state.categories.find((category) => category.isActive);
-      productForm.elements.category.value = firstCategory ? firstCategory.code : "";
       productForm.elements.image.value = "";
       setPreview("");
+      productForm.elements.status.value = "active";
       $$('[data-home-sections] input[name="homeSections"]').forEach((input) => { input.checked = false; });
       productForm.elements.homeOrder.value = "";
     }
 
+    const inventoryVisible = renderInventorySection(product);
     lastFocused = document.activeElement;
     formModal.classList.add("is-open");
     formModal.setAttribute("aria-hidden", "false");
     document.body.classList.add("has-dialog");
+    if (inventoryVisible) loadInventoryHistory(product, historyRequest);
     setTimeout(() => $("#productName").focus(), 80);
   }
 
   function closeForm() {
+    if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) closeInventoryAdjustmentModal(true);
+    if (inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) closeInventoryWasteModal(true);
+    if (inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) closeInventoryReceiptModal(true);
     if (!formModal.classList.contains("is-open")) return;
+    inventoryHistoryRequest += 1;
     formModal.classList.remove("is-open");
     formModal.setAttribute("aria-hidden", "true");
     document.body.classList.remove("has-dialog");
@@ -348,8 +1002,294 @@
   $$("[data-add-product]").forEach((button) => button.addEventListener("click", () => openForm()));
   $$("[data-close-form]").forEach((el) => el.addEventListener("click", closeForm));
 
+  const inventoryReceiptButton = $("[data-inventory-receipt]");
+  if (inventoryReceiptButton) {
+    inventoryReceiptButton.addEventListener("click", openInventoryReceiptModal);
+  }
+  $$("[data-close-inventory-receipt]").forEach((el) => {
+    el.addEventListener("click", () => closeInventoryReceiptModal());
+  });
+  if (inventoryReceiptForm) {
+    inventoryReceiptForm.addEventListener("input", () => {
+      inventoryReceiptKey = "";
+      if (inventoryReceiptError) {
+        inventoryReceiptError.hidden = true;
+        inventoryReceiptError.textContent = "";
+      }
+      renderInventoryReceiptPreview();
+    });
+    inventoryReceiptForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (inventoryReceiptSubmitting) return;
+      const product = inventoryReceiptProduct;
+      const input = receiptQuantityInput();
+      const rawQuantity = input ? input.value.trim() : "";
+      const quantityValue = Number(rawQuantity);
+      const showReceiptError = (message) => {
+        if (!inventoryReceiptError) return;
+        inventoryReceiptError.textContent = t(message);
+        inventoryReceiptError.hidden = false;
+      };
+      if (!product) return;
+      if (!rawQuantity || !Number.isFinite(quantityValue) || quantityValue <= 0) {
+        showReceiptError("Укажите положительное количество");
+        return;
+      }
+      if (!inventoryReceiptKey) inventoryReceiptKey = newInventoryReceiptKey();
+      const reason = inventoryReceiptForm.elements.reason ? inventoryReceiptForm.elements.reason.value.trim() : "";
+      const expectedVersion = product.inventoryVersion === null || product.inventoryVersion === undefined
+        ? null
+        : product.inventoryVersion;
+      inventoryReceiptSubmitting = true;
+      const submit = $("[data-submit-inventory-receipt]");
+      if (submit) submit.disabled = true;
+      if (inventoryReceiptError) {
+        inventoryReceiptError.hidden = true;
+        inventoryReceiptError.textContent = "";
+      }
+      try {
+        const data = await api("/api/admin/products/" + encodeURIComponent(product.id) + "/inventory/operations", {
+          method: "POST",
+          headers: { "Idempotency-Key": inventoryReceiptKey },
+          body: JSON.stringify({
+            operation: "receipt",
+            quantity: rawQuantity,
+            reason,
+            expectedVersion
+          })
+        });
+        inventoryReceiptKey = "";
+        const updated = updateProductInventory(product, data.inventory);
+        closeInventoryReceiptModal(true);
+        render();
+        if (state.editingId === updated.id) {
+          renderInventorySection(updated);
+          const historyRequest = ++inventoryHistoryRequest;
+          loadInventoryHistory(updated, historyRequest);
+        }
+        showToast(data.replayed
+          ? t("Поступление уже обработано")
+          : t("Поступление оформлено") + ": +" + quantity(quantityValue));
+      } catch (error) {
+        showReceiptError(error.message || "Не удалось выполнить поступление");
+        if (error.status === 409) inventoryReceiptKey = "";
+      } finally {
+        inventoryReceiptSubmitting = false;
+        if (inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) {
+          renderInventoryReceiptPreview();
+        }
+      }
+    });
+  }
+
+  const inventoryWasteButton = $("[data-inventory-waste]");
+  if (inventoryWasteButton) {
+    inventoryWasteButton.addEventListener("click", openInventoryWasteModal);
+  }
+  $$("[data-close-inventory-waste]").forEach((el) => {
+    el.addEventListener("click", () => closeInventoryWasteModal());
+  });
+  if (inventoryWasteForm) {
+    inventoryWasteForm.addEventListener("input", () => {
+      inventoryWasteKey = "";
+      if (inventoryWasteError) {
+        inventoryWasteError.hidden = true;
+        inventoryWasteError.textContent = "";
+      }
+      renderInventoryWastePreview();
+    });
+    inventoryWasteForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (inventoryWasteSubmitting) return;
+      const product = inventoryWasteProduct;
+      const input = wasteQuantityInput();
+      const reasonInput = wasteReasonInput();
+      const rawQuantity = input ? input.value.trim() : "";
+      const quantityValue = Number(rawQuantity);
+      const reason = reasonInput ? reasonInput.value.trim() : "";
+      const showWasteError = (message) => {
+        if (!inventoryWasteError) return;
+        inventoryWasteError.textContent = t(message);
+        inventoryWasteError.hidden = false;
+      };
+      if (!product) return;
+      if (!product.inventoryConfigured) {
+        showWasteError("Остаток не настроен");
+        return;
+      }
+      if (!rawQuantity || !Number.isFinite(quantityValue) || quantityValue <= 0) {
+        showWasteError("Укажите положительное количество");
+        return;
+      }
+      const maxWaste = Math.max(0, Number(product.onHand) - Number(product.reserved));
+      if (quantityValue > maxWaste + 0.0000001) {
+        showWasteError("Недостаточно остатка для списания");
+        return;
+      }
+      if (!reason) {
+        showWasteError("Укажите причину списания");
+        return;
+      }
+      if (!inventoryWasteKey) inventoryWasteKey = newInventoryWasteKey();
+      const expectedVersion = product.inventoryVersion === null || product.inventoryVersion === undefined
+        ? null
+        : product.inventoryVersion;
+      inventoryWasteSubmitting = true;
+      const submit = $("[data-submit-inventory-waste]");
+      if (submit) submit.disabled = true;
+      if (inventoryWasteError) {
+        inventoryWasteError.hidden = true;
+        inventoryWasteError.textContent = "";
+      }
+      try {
+        const data = await api("/api/admin/products/" + encodeURIComponent(product.id) + "/inventory/operations", {
+          method: "POST",
+          headers: { "Idempotency-Key": inventoryWasteKey },
+          body: JSON.stringify({
+            operation: "waste",
+            quantity: rawQuantity,
+            reason,
+            expectedVersion
+          })
+        });
+        inventoryWasteKey = "";
+        const updated = updateProductInventory(product, data.inventory);
+        closeInventoryWasteModal(true);
+        render();
+        if (state.editingId === updated.id) {
+          renderInventorySection(updated);
+          const historyRequest = ++inventoryHistoryRequest;
+          loadInventoryHistory(updated, historyRequest);
+        }
+        showToast(data.replayed
+          ? t("Списание уже обработано")
+          : t("Списание оформлено") + ": −" + quantity(quantityValue));
+      } catch (error) {
+        showWasteError(error.message || "Не удалось выполнить списание");
+        if (error.status === 409) inventoryWasteKey = "";
+      } finally {
+        inventoryWasteSubmitting = false;
+        if (inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) {
+          renderInventoryWastePreview();
+        }
+      }
+    });
+  }
+
+  const inventoryAdjustmentButton = $("[data-inventory-adjustment]");
+  if (inventoryAdjustmentButton) {
+    inventoryAdjustmentButton.addEventListener("click", openInventoryAdjustmentModal);
+  }
+  $$("[data-close-inventory-adjustment]").forEach((el) => {
+    el.addEventListener("click", () => closeInventoryAdjustmentModal());
+  });
+  if (inventoryAdjustmentForm) {
+    inventoryAdjustmentForm.addEventListener("input", () => {
+      inventoryAdjustmentKey = "";
+      if (inventoryAdjustmentError) {
+        inventoryAdjustmentError.hidden = true;
+        inventoryAdjustmentError.textContent = "";
+      }
+      renderInventoryAdjustmentPreview();
+    });
+    inventoryAdjustmentForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (inventoryAdjustmentSubmitting) return;
+      const product = inventoryAdjustmentProduct;
+      const input = adjustmentActualInput();
+      const reasonInput = adjustmentReasonInput();
+      const rawActual = input ? input.value.trim() : "";
+      const actualValue = Number(rawActual);
+      const reason = reasonInput ? reasonInput.value.trim() : "";
+      const validFormat = /^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(rawActual);
+      const showAdjustmentError = (message) => {
+        if (!inventoryAdjustmentError) return;
+        inventoryAdjustmentError.textContent = t(message);
+        inventoryAdjustmentError.hidden = false;
+      };
+      if (!product) return;
+      if (!product.inventoryConfigured) {
+        showAdjustmentError("Остаток не настроен");
+        return;
+      }
+      if (!rawActual || !validFormat || !Number.isFinite(actualValue) || actualValue < 0) {
+        showAdjustmentError("Укажите фактический остаток");
+        return;
+      }
+      const currentOnHand = Number(product.onHand);
+      const currentReserved = Number(product.reserved);
+      if (actualValue < currentReserved - 0.0000001) {
+        showAdjustmentError("Фактический остаток не может быть меньше резерва");
+        return;
+      }
+      if (Math.abs(actualValue - currentOnHand) < 0.0000001) {
+        showAdjustmentError("Фактический остаток совпадает с текущим");
+        return;
+      }
+      if (!reason) {
+        showAdjustmentError("Укажите причину корректировки");
+        return;
+      }
+      const expectedVersion = product.inventoryVersion;
+      if (expectedVersion === null || expectedVersion === undefined) {
+        showAdjustmentError("Укажите версию остатка");
+        return;
+      }
+      if (!inventoryAdjustmentKey) inventoryAdjustmentKey = newInventoryAdjustmentKey();
+      inventoryAdjustmentSubmitting = true;
+      const submit = $("[data-submit-inventory-adjustment]");
+      if (submit) submit.disabled = true;
+      if (inventoryAdjustmentError) {
+        inventoryAdjustmentError.hidden = true;
+        inventoryAdjustmentError.textContent = "";
+      }
+      try {
+        const data = await api("/api/admin/products/" + encodeURIComponent(product.id) + "/inventory/operations", {
+          method: "POST",
+          headers: { "Idempotency-Key": inventoryAdjustmentKey },
+          body: JSON.stringify({
+            operation: "adjustment",
+            actualOnHand: rawActual,
+            reason,
+            expectedVersion
+          })
+        });
+        inventoryAdjustmentKey = "";
+        const updated = updateProductInventory(product, data.inventory);
+        closeInventoryAdjustmentModal(true);
+        render();
+        if (state.editingId === updated.id) {
+          renderInventorySection(updated);
+          const historyRequest = ++inventoryHistoryRequest;
+          loadInventoryHistory(updated, historyRequest);
+        }
+        const deltaValue = Number(data.movement && data.movement.onHandDelta);
+        const deltaLabel = Number.isFinite(deltaValue)
+          ? signedQuantity(deltaValue)
+          : signedQuantity(actualValue - currentOnHand);
+        showToast(data.replayed
+          ? t("Корректировка уже обработана")
+          : t("Корректировка оформлена") + ": " + deltaLabel);
+      } catch (error) {
+        showAdjustmentError(error.message || "Не удалось выполнить корректировку");
+        if (error.status === 409) inventoryAdjustmentKey = "";
+      } finally {
+        inventoryAdjustmentSubmitting = false;
+        if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) {
+          renderInventoryAdjustmentPreview();
+        }
+      }
+    });
+  }
+
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") closeForm();
+    if (event.key !== "Escape") return;
+    if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) closeInventoryAdjustmentModal();
+    else if (inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) closeInventoryWasteModal();
+    else if (inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) closeInventoryReceiptModal();
+    else if (bulkStatusModal && bulkStatusModal.classList.contains("is-open")) closeBulkStatusModal();
+    else if (bulkPriceModal && bulkPriceModal.classList.contains("is-open")) closeBulkPriceModal();
+    else closeForm();
   });
 
   $("[data-image-path]").addEventListener("input", (event) => {
@@ -451,6 +1391,7 @@
       description: form.description.value.trim(),
       details: form.details.value.split("\n").map((line) => line.trim()).filter(Boolean),
       image: form.image.value.trim(),
+      status: form.status.value,
       homeSections: $$('[data-home-sections] input[name="homeSections"]:checked').map((input) => input.value),
       homeOrder: form.homeOrder.value === "" ? null : form.homeOrder.value
     };
@@ -483,6 +1424,8 @@
         body: JSON.stringify(payload)
       });
       state.products = Array.isArray(data.products) ? data.products : state.products;
+      if (typeof data.inventoryAccess === "boolean") state.inventoryAccess = data.inventoryAccess;
+      if (typeof data.inventoryAdjustAccess === "boolean") state.inventoryAdjustAccess = data.inventoryAdjustAccess;
       const wasEditing = Boolean(state.editingId);
       closeForm();
       render();
@@ -496,7 +1439,839 @@
     }
   });
 
-  /* ---------- Редактирование / удаление ---------- */
+  function productUpdatePayload(product, overrides = {}) {
+    const payload = {
+      name: product.name,
+      category: product.categoryCode || product.category || "",
+      unit: product.color || "",
+      price: product.price,
+      oldPrice: product.oldPrice == null ? "" : product.oldPrice,
+      badge: product.badge || "",
+      description: product.description || "",
+      details: Array.isArray(product.details) ? product.details : [],
+      image: product.image || "",
+      status: product.status || "active",
+      ...overrides
+    };
+    if (Array.isArray(product.homeSections)) payload.homeSections = product.homeSections;
+    if (product.homeOrder !== null && product.homeOrder !== undefined) payload.homeOrder = product.homeOrder;
+    return payload;
+  }
+
+  async function restoreProduct(product, status, button) {
+    if (!product || product.status !== "archived" || !["active", "draft"].includes(status)) return;
+    if (button) {
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+    }
+    try {
+      const data = await api("/api/admin/products/" + encodeURIComponent(product.id), {
+        method: "PUT",
+        body: JSON.stringify(productUpdatePayload(product, { status }))
+      });
+      state.products = Array.isArray(data.products) ? data.products : state.products;
+      render();
+      showToast(t("Товар восстановлен") + ": " + statusLabel(status));
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      if (button && button.isConnected) {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
+    }
+  }
+
+  /* ---------- Массовое изменение цен ---------- */
+  function selectedProductList() {
+    return state.products.filter((product) => state.selectedIds.has(product.id));
+  }
+
+  function bulkPriceSettings() {
+    const form = bulkPriceForm.elements;
+    return {
+      mode: form.mode.value,
+      direction: form.direction.value,
+      amount: form.amount.value
+    };
+  }
+
+  function signedMoney(value) {
+    const amount = Number(value);
+    if (!Number.isFinite(amount)) return "—";
+    const sign = amount > 0 ? "+" : (amount < 0 ? "−" : "");
+    return sign + money(Math.abs(amount));
+  }
+
+  function updateBulkAmountLabel(mode) {
+    if (bulkPriceAmountLabel) {
+      bulkPriceAmountLabel.textContent = t(mode === "percent" ? "На процент, %" : "На сумму, ₸");
+    }
+  }
+
+  function sameProductVersion(expected, actual) {
+    if (!expected || !actual) return false;
+    const expectedTime = new Date(expected).getTime();
+    const actualTime = new Date(actual).getTime();
+    if (Number.isFinite(expectedTime) && Number.isFinite(actualTime)) return expectedTime === actualTime;
+    return String(expected) === String(actual);
+  }
+
+  function snapshotBulkPreviewVersions() {
+    bulkPreviewVersions = new Map(selectedProductList().map((product) => [product.id, product.updatedAt]));
+  }
+
+  function applyBulkPreviewVersions(plan, versions = bulkPreviewVersions) {
+    const valid = [];
+    const skipped = [];
+    const conflicts = [];
+    const classify = (entry, kind) => {
+      const expected = versions.get(entry.product.id);
+      const actual = entry.product.updatedAt;
+      if (!expected || !sameProductVersion(expected, actual)) {
+        conflicts.push({
+          ...entry,
+          reason: "version_conflict",
+          expectedUpdatedAt: expected || null,
+          actualUpdatedAt: actual || null
+        });
+      } else if (kind === "valid") {
+        valid.push({ ...entry, expectedUpdatedAt: expected });
+      } else {
+        skipped.push(entry);
+      }
+    };
+    plan.valid.forEach((entry) => classify(entry, "valid"));
+    plan.skipped.forEach((entry) => classify(entry, "skipped"));
+    return { ...plan, valid, skipped, conflicts };
+  }
+
+  function bulkVersionConflictMessage() {
+    return t("Товар был изменён после открытия предпросмотра. Обновите предпросмотр.");
+  }
+
+  function bulkPreviewMarkup(plan) {
+    const validById = new Map(plan.valid.map((entry) => [entry.product.id, entry]));
+    const skippedById = new Map(plan.skipped.map((entry) => [entry.product.id, entry]));
+    const conflictById = new Map(plan.conflicts.map((entry) => [entry.product.id, entry]));
+    const rows = selectedProductList().map((product) => {
+      const valid = validById.get(product.id);
+      const skipped = skippedById.get(product.id);
+      const conflict = conflictById.get(product.id);
+      const entry = valid || skipped || conflict;
+      if (!entry) return "";
+      const currentValue = Number(entry.currentPrice);
+      const currentLabel = Number.isFinite(currentValue) ? money(currentValue) : "—";
+      const nextLabel = Number.isFinite(Number(entry.newPrice)) ? money(entry.newPrice) : "—";
+      const deltaLabel = valid
+        ? signedMoney(valid.delta)
+        : (Number.isFinite(Number(entry.newPrice)) && Number.isFinite(currentValue)
+          ? signedMoney(Number(entry.newPrice) - currentValue)
+          : "—");
+      let warning = "";
+      if (conflict) {
+        warning = esc(bulkVersionConflictMessage());
+      } else if (skipped) {
+        if (skipped.reason === "old_price_conflict") {
+          warning = esc(t("Конфликт старой цены")) + ": " +
+            esc(t("Старая цена")) + " " + esc(money(skipped.oldPrice)) + " < " +
+            esc(t("Новая цена")) + " " + esc(money(skipped.newPrice)) + ". " +
+            esc(t("Товар не будет изменён."));
+        } else {
+          warning = esc(t("Новая цена должна быть больше нуля."));
+        }
+      }
+      const rowClass = conflict ? " is-conflict" : (skipped ? " is-skipped" : "");
+      return '<div class="admin-bulk-preview-row' + rowClass + '" data-bulk-preview-id="' + esc(product.id) + '">' +
+        '<div class="admin-bulk-preview-name"><strong>' + esc(product.name) + "</strong></div>" +
+        '<div class="admin-bulk-preview-values">' +
+          "<span><em>" + esc(t("Текущая цена")) + "</em><b>" + esc(currentLabel) + "</b></span>" +
+          "<span><em>" + esc(t("Новая цена")) + "</em><b>" + esc(nextLabel) + "</b></span>" +
+          "<span><em>" + esc(t("Изменение")) + "</em><b>" + esc(deltaLabel) + "</b></span>" +
+        "</div>" +
+        (warning ? '<p class="admin-bulk-preview-warning">' + warning + "</p>" : "") +
+      "</div>";
+    }).join("");
+    return '<div class="admin-bulk-preview-summary">' +
+      "<span>" + esc(selectedCountLabel(plan.total)) + "</span>" +
+      "<span>" + esc(t("К обновлению")) + ": " + plan.valid.length + "</span>" +
+      (plan.conflicts.length ? '<span class="is-conflict">' + esc(t("Конфликтов")) + ": " + plan.conflicts.length + "</span>" : "") +
+      (plan.skipped.length ? '<span class="is-skipped">' + esc(t("Пропущено")) + ": " + plan.skipped.length + "</span>" : "") +
+    "</div>" + rows;
+  }
+
+  function refreshBulkPricePreview(showEmptyError = true) {
+    if (!bulkPriceForm || !bulkPricePreview) return null;
+    const settings = bulkPriceSettings();
+    updateBulkAmountLabel(settings.mode);
+    const calculator = window.NissoBulkPrice;
+    if (!calculator || typeof calculator.evaluateProducts !== "function") {
+      bulkPricePreview.innerHTML = "";
+      if (bulkPriceApply) bulkPriceApply.disabled = true;
+      if (bulkPriceError) {
+        bulkPriceError.textContent = t("Не удалось обновить цены");
+        bulkPriceError.hidden = false;
+      }
+      bulkCurrentPlan = null;
+      if (bulkConflictNote) bulkConflictNote.hidden = true;
+      return null;
+    }
+    const rawPlan = calculator.evaluateProducts(selectedProductList(), settings);
+    const plan = rawPlan.settingsError ? { ...rawPlan, conflicts: [] } : applyBulkPreviewVersions(rawPlan);
+    bulkCurrentPlan = plan;
+    bulkPricePreview.innerHTML = plan.settingsError ? "" : bulkPreviewMarkup(plan);
+    if (bulkConflictNote) bulkConflictNote.hidden = plan.settingsError || !plan.conflicts.length;
+    const amount = Number(settings.amount);
+    const amountValid = Number.isFinite(amount) && amount > 0;
+    let message = "";
+    if (!amountValid) {
+      if (showEmptyError) {
+        message = settings.mode === "percent" ? t("Укажите процент больше нуля") : t("Укажите сумму больше нуля");
+      }
+    } else if (!plan.valid.length) {
+      message = t("Нет товаров для обновления");
+    }
+    if (bulkPriceApply) bulkPriceApply.disabled = !plan.valid.length || plan.settingsError;
+    if (bulkPriceError) {
+      bulkPriceError.textContent = message;
+      bulkPriceError.hidden = !message;
+    }
+    return plan;
+  }
+
+  function resetBulkPriceModal() {
+    if (bulkPriceForm) {
+      bulkPriceForm.reset();
+      bulkPriceForm.hidden = false;
+      $$("input, select, button", bulkPriceForm).forEach((control) => { control.disabled = false; });
+    }
+    if (bulkPriceResult) bulkPriceResult.hidden = true;
+    if (bulkResultSummary) bulkResultSummary.textContent = "";
+    if (bulkResultList) bulkResultList.innerHTML = "";
+    if (bulkPricePreview) bulkPricePreview.innerHTML = "";
+    if (bulkPriceError) {
+      bulkPriceError.textContent = "";
+      bulkPriceError.hidden = true;
+    }
+    if (bulkConflictNote) bulkConflictNote.hidden = true;
+    if (bulkResultRefresh) bulkResultRefresh.hidden = true;
+    if (bulkPriceApply) bulkPriceApply.disabled = true;
+    bulkCurrentPlan = null;
+    bulkApplying = false;
+    updateBulkAmountLabel("fixed");
+  }
+
+  async function openBulkPriceModal() {
+    if (!bulkPriceModal || bulkLoading || bulkApplying || !state.selectedIds.size) return;
+    bulkLoading = true;
+    if (bulkPriceButton) bulkPriceButton.disabled = true;
+    try {
+      const data = await api("/api/admin/products");
+      state.products = Array.isArray(data.products) ? data.products : state.products;
+      pruneSelection();
+      render();
+      if (!state.selectedIds.size) {
+        showToast(t("Выбранные товары не найдены"));
+        return;
+      }
+      snapshotBulkPreviewVersions();
+      bulkLastFocused = bulkPriceButton || document.activeElement;
+      resetBulkPriceModal();
+      bulkPriceModal.classList.add("is-open");
+      bulkPriceModal.setAttribute("aria-hidden", "false");
+      document.body.classList.add("has-dialog");
+      refreshBulkPricePreview(false);
+      setTimeout(() => {
+        const amount = $("#bulkPriceAmount");
+        if (amount) amount.focus();
+      }, 80);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      bulkLoading = false;
+      updateBulkUI();
+    }
+  }
+
+  async function refreshBulkPreviewFromServer() {
+    if (!bulkPriceModal || bulkLoading || bulkApplying || bulkChecking) return;
+    bulkLoading = true;
+    try {
+      const data = await api("/api/admin/products");
+      state.products = Array.isArray(data.products) ? data.products : state.products;
+      pruneSelection();
+      render();
+      if (!state.selectedIds.size) {
+        showToast(t("Выбранные товары не найдены"));
+        return;
+      }
+      snapshotBulkPreviewVersions();
+      if (bulkPriceForm) {
+        bulkPriceForm.hidden = false;
+        $$("input, select, button", bulkPriceForm).forEach((control) => { control.disabled = false; });
+      }
+      if (bulkPriceResult) bulkPriceResult.hidden = true;
+      if (bulkResultSummary) bulkResultSummary.textContent = "";
+      if (bulkResultList) bulkResultList.innerHTML = "";
+      if (bulkResultRefresh) bulkResultRefresh.hidden = true;
+      refreshBulkPricePreview(false);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      bulkLoading = false;
+      updateBulkUI();
+    }
+  }
+
+  function closeBulkPriceModal(force = false) {
+    if (!bulkPriceModal || !bulkPriceModal.classList.contains("is-open")) return;
+    if ((bulkApplying || bulkChecking || bulkLoading) && !force) return;
+    bulkPriceModal.classList.remove("is-open");
+    bulkPriceModal.setAttribute("aria-hidden", "true");
+    if (!formModal.classList.contains("is-open")) {
+      const statusOpen = bulkStatusModal && bulkStatusModal.classList.contains("is-open");
+      if (!statusOpen) document.body.classList.remove("has-dialog");
+    }
+    bulkCurrentPlan = null;
+    if (!force && bulkLastFocused && document.contains(bulkLastFocused)) {
+      bulkLastFocused.focus({ preventScroll: true });
+    }
+  }
+
+  function bulkResultDetail(result) {
+    if (result.status === "error") return result.message || t("Ошибка");
+    if (result.status === "conflict") {
+      return result.message || t("Товар был изменён. Обновите предпросмотр и повторите попытку.");
+    }
+    if (result.status === "skipped") {
+      if (result.reason === "old_price_conflict") {
+        return t("Конфликт старой цены") + ": " + money(result.oldPrice) + " < " + money(result.newPrice);
+      }
+      return t("Новая цена должна быть больше нуля.");
+    }
+    return money(result.currentPrice) + " → " + money(result.newPrice);
+  }
+
+  function showBulkPriceResult(results) {
+    const success = results.filter((result) => result.status === "success").length;
+    const errors = results.filter((result) => result.status === "error").length;
+    const conflicts = results.filter((result) => result.status === "conflict").length;
+    const skipped = results.filter((result) => result.status === "skipped").length;
+    if (bulkResultSummary) {
+      bulkResultSummary.textContent = t("Успешно") + ": " + success + " · " +
+        t("Ошибок") + ": " + errors +
+        (conflicts ? " · " + t("Конфликтов") + ": " + conflicts : "") +
+        (skipped ? " · " + t("Пропущено") + ": " + skipped : "");
+    }
+    if (bulkResultList) {
+      bulkResultList.innerHTML = results.map((result) => {
+        const statusLabelText = result.status === "success"
+          ? t("Успешно")
+          : (result.status === "error"
+            ? t("Ошибка")
+            : (result.status === "conflict" ? t("Конфликт") : t("Пропущено")));
+        return '<div class="admin-bulk-result-row is-' + result.status + '" data-bulk-result-id="' + esc(result.productId) + '">' +
+          "<div><strong>" + esc(result.name) + "</strong><span>" + esc(bulkResultDetail(result)) + "</span></div>" +
+          "<b>" + esc(statusLabelText) + "</b>" +
+        "</div>";
+      }).join("");
+    }
+    if (bulkResultRefresh) bulkResultRefresh.hidden = conflicts === 0;
+    if (bulkPriceForm) bulkPriceForm.hidden = true;
+    if (bulkPriceResult) bulkPriceResult.hidden = false;
+  }
+
+  async function applyBulkPrice(plan) {
+    if (bulkApplying) return;
+    bulkApplying = true;
+    $$("input, select, button", bulkPriceForm).forEach((control) => { control.disabled = true; });
+    if (bulkPriceApply) bulkPriceApply.disabled = true;
+    const validById = new Map(plan.valid.map((entry) => [entry.product.id, entry]));
+    const skippedById = new Map(plan.skipped.map((entry) => [entry.product.id, entry]));
+    const conflictById = new Map((plan.conflicts || []).map((entry) => [entry.product.id, entry]));
+    const results = [];
+    try {
+      for (const product of selectedProductList()) {
+        const valid = validById.get(product.id);
+        const skipped = skippedById.get(product.id);
+        const conflict = conflictById.get(product.id);
+        if (conflict) {
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: "conflict",
+            reason: "version_conflict",
+            message: bulkVersionConflictMessage(),
+            currentPrice: conflict.currentPrice,
+            newPrice: conflict.newPrice
+          });
+          continue;
+        }
+        if (skipped) {
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: "skipped",
+            reason: skipped.reason,
+            currentPrice: skipped.currentPrice,
+            newPrice: skipped.newPrice,
+            oldPrice: skipped.oldPrice
+          });
+          continue;
+        }
+        if (!valid) continue;
+        try {
+          const data = await api("/api/admin/products/" + encodeURIComponent(product.id), {
+            method: "PUT",
+            body: JSON.stringify(productUpdatePayload(product, {
+              price: valid.newPrice,
+              expectedUpdatedAt: valid.expectedUpdatedAt
+            }))
+          });
+          if (Array.isArray(data.products)) state.products = data.products;
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: "success",
+            currentPrice: valid.currentPrice,
+            newPrice: valid.newPrice
+          });
+        } catch (error) {
+          const isConflict = error.status === 409 || error.code === "PRODUCT_VERSION_CONFLICT";
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: isConflict ? "conflict" : "error",
+            reason: isConflict ? "version_conflict" : undefined,
+            message: error.message,
+            currentPrice: valid.currentPrice,
+            newPrice: valid.newPrice
+          });
+        }
+      }
+    } finally {
+      state.selectedIds = new Set(results.filter((result) => result.status !== "success").map((result) => result.productId));
+      bulkApplying = false;
+      render();
+      showBulkPriceResult(results);
+    }
+  }
+
+  if (bulkPriceForm) {
+    bulkPriceForm.addEventListener("input", () => refreshBulkPricePreview());
+    bulkPriceForm.addEventListener("change", () => refreshBulkPricePreview());
+    bulkPriceForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (bulkApplying || bulkChecking) return;
+      bulkChecking = true;
+      if (bulkPriceApply) bulkPriceApply.disabled = true;
+      try {
+        const data = await api("/api/admin/products");
+        state.products = Array.isArray(data.products) ? data.products : state.products;
+        pruneSelection();
+        render();
+        if (!state.selectedIds.size) {
+          showToast(t("Выбранные товары не найдены"));
+          return;
+        }
+        const plan = refreshBulkPricePreview();
+        if (!plan || plan.settingsError) return;
+        const conflicts = plan.conflicts || [];
+        if (!plan.valid.length) {
+          if (conflicts.length) await applyBulkPrice(plan);
+          return;
+        }
+        const message = t("Обновить цены") + ": " + plan.valid.length + " " + productWord(plan.valid.length) +
+          (conflicts.length ? " · " + t("Конфликтов") + ": " + conflicts.length : "") +
+          (plan.skipped.length ? " · " + t("Пропущено") + ": " + plan.skipped.length : "") + "?";
+        if (!window.confirm(message)) return;
+        await applyBulkPrice(plan);
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        bulkChecking = false;
+        if (bulkPriceForm && !bulkPriceForm.hidden) refreshBulkPricePreview();
+        updateBulkUI();
+      }
+    });
+  }
+  if (bulkFormRefresh) {
+    bulkFormRefresh.addEventListener("click", () => refreshBulkPreviewFromServer());
+  }
+  if (bulkResultRefresh) {
+    bulkResultRefresh.addEventListener("click", () => refreshBulkPreviewFromServer());
+  }
+  $$("[data-close-bulk-price]").forEach((element) => {
+    element.addEventListener("click", () => closeBulkPriceModal());
+  });
+
+  /* ---------- Массовое управление статусами ---------- */
+  function bulkStatusActionLabel(action) {
+    const keys = {
+      activate: "Активировать",
+      draft: "Перевести в черновик",
+      archive: "Архивировать",
+      "restore-active": "Восстановить в активные",
+      "restore-draft": "Восстановить в черновики"
+    };
+    return keys[action] ? t(keys[action]) : "";
+  }
+
+  function bulkStatusActionValue() {
+    return bulkStatusForm && bulkStatusForm.elements.action ? bulkStatusForm.elements.action.value : "";
+  }
+
+  function snapshotBulkStatusVersions() {
+    bulkStatusPreviewVersions = new Map(selectedProductList().map((product) => [product.id, product.updatedAt]));
+  }
+
+  function bulkStatusSkipMessage(entry) {
+    if (!entry) return "";
+    if (entry.reason === "version_conflict") return bulkVersionConflictMessage();
+    if (entry.reason === "already_target") return t("Уже в этом статусе");
+    if (entry.reason === "requires_restore") {
+      return t("Архивный товар: используйте восстановление в активные или черновик.");
+    }
+    if (entry.reason === "not_archived") return t("Только для архивных товаров");
+    return t("Недопустимый переход");
+  }
+
+  function bulkStatusPreviewMarkup(plan) {
+    const validById = new Map(plan.valid.map((entry) => [entry.product.id, entry]));
+    const skippedById = new Map(plan.skipped.map((entry) => [entry.product.id, entry]));
+    const conflictById = new Map(plan.conflicts.map((entry) => [entry.product.id, entry]));
+    const rows = selectedProductList().map((product) => {
+      const valid = validById.get(product.id);
+      const skipped = skippedById.get(product.id);
+      const conflict = conflictById.get(product.id);
+      const entry = valid || skipped || conflict;
+      if (!entry) return "";
+      const resultLabel = valid ? t("К изменению") : (conflict ? t("Конфликт") : t("Пропущено"));
+      const nextLabel = (valid || conflict) ? statusLabel(entry.newStatus) : "—";
+      const warning = conflict ? bulkVersionConflictMessage() : (skipped ? bulkStatusSkipMessage(skipped) : "");
+      const rowClass = conflict ? " is-conflict" : (skipped ? " is-skipped" : "");
+      return '<div class="admin-bulk-preview-row' + rowClass + '" data-bulk-status-preview-id="' + esc(product.id) + '">' +
+        '<div class="admin-bulk-preview-name"><strong>' + esc(product.name) + "</strong></div>" +
+        '<div class="admin-bulk-preview-values">' +
+          "<span><em>" + esc(t("Статус")) + "</em><b>" + esc(statusLabel(entry.currentStatus)) + "</b></span>" +
+          "<span><em>" + esc(t("Новый статус")) + "</em><b>" + esc(nextLabel) + "</b></span>" +
+          "<span><em>" + esc(t("Результат")) + "</em><b>" + esc(resultLabel) + "</b></span>" +
+        "</div>" +
+        (warning ? '<p class="admin-bulk-preview-warning">' + esc(warning) + "</p>" : "") +
+      "</div>";
+    }).join("");
+    return '<div class="admin-bulk-preview-summary">' +
+      "<span>" + esc(selectedCountLabel(plan.total)) + "</span>" +
+      "<span>" + esc(t("К изменению")) + ": " + plan.valid.length + "</span>" +
+      '<span class="is-skipped">' + esc(t("Пропущено")) + ": " + plan.skipped.length + "</span>" +
+      '<span class="is-conflict">' + esc(t("Конфликтов")) + ": " + plan.conflicts.length + "</span>" +
+    "</div>" + rows;
+  }
+
+  function refreshBulkStatusPreview(showActionError = true) {
+    if (!bulkStatusForm || !bulkStatusPreview) return null;
+    const action = bulkStatusActionValue();
+    const calculator = window.NissoBulkStatus;
+    if (!calculator || typeof calculator.evaluateProducts !== "function") {
+      bulkStatusPreview.innerHTML = "";
+      if (bulkStatusApply) bulkStatusApply.disabled = true;
+      if (bulkStatusConflictNote) bulkStatusConflictNote.hidden = true;
+      if (bulkStatusError) {
+        bulkStatusError.textContent = t("Не удалось изменить статусы");
+        bulkStatusError.hidden = false;
+      }
+      bulkStatusCurrentPlan = null;
+      return null;
+    }
+    if (!action) {
+      bulkStatusPreview.innerHTML = "";
+      if (bulkStatusApply) bulkStatusApply.disabled = true;
+      if (bulkStatusConflictNote) bulkStatusConflictNote.hidden = true;
+      bulkStatusCurrentPlan = null;
+      if (bulkStatusError) {
+        bulkStatusError.textContent = showActionError ? t("Выберите действие") : "";
+        bulkStatusError.hidden = !showActionError;
+      }
+      return null;
+    }
+    const plan = applyBulkPreviewVersions(
+      calculator.evaluateProducts(selectedProductList(), action),
+      bulkStatusPreviewVersions
+    );
+    bulkStatusCurrentPlan = plan;
+    bulkStatusPreview.innerHTML = bulkStatusPreviewMarkup(plan);
+    if (bulkStatusConflictNote) bulkStatusConflictNote.hidden = !plan.conflicts.length;
+    if (bulkStatusApply) bulkStatusApply.disabled = !plan.valid.length || plan.settingsError;
+    if (bulkStatusError) {
+      const message = plan.valid.length ? "" : t("Нет товаров для изменения");
+      bulkStatusError.textContent = message;
+      bulkStatusError.hidden = !message;
+    }
+    return plan;
+  }
+
+  function resetBulkStatusModal() {
+    if (bulkStatusForm) {
+      bulkStatusForm.reset();
+      bulkStatusForm.hidden = false;
+      $$("input, select, button", bulkStatusForm).forEach((control) => { control.disabled = false; });
+    }
+    if (bulkStatusResult) bulkStatusResult.hidden = true;
+    if (bulkStatusResultSummary) bulkStatusResultSummary.textContent = "";
+    if (bulkStatusResultList) bulkStatusResultList.innerHTML = "";
+    if (bulkStatusPreview) bulkStatusPreview.innerHTML = "";
+    if (bulkStatusError) {
+      bulkStatusError.textContent = "";
+      bulkStatusError.hidden = true;
+    }
+    if (bulkStatusConflictNote) bulkStatusConflictNote.hidden = true;
+    if (bulkStatusResultRefresh) bulkStatusResultRefresh.hidden = true;
+    if (bulkStatusApply) bulkStatusApply.disabled = true;
+    bulkStatusCurrentPlan = null;
+    bulkStatusApplying = false;
+  }
+
+  async function openBulkStatusModal() {
+    if (!bulkStatusModal || bulkStatusLoading || bulkStatusApplying || bulkStatusChecking || !state.selectedIds.size) return;
+    bulkStatusLoading = true;
+    if (bulkStatusButton) bulkStatusButton.disabled = true;
+    try {
+      const data = await api("/api/admin/products");
+      state.products = Array.isArray(data.products) ? data.products : state.products;
+      pruneSelection();
+      render();
+      if (!state.selectedIds.size) {
+        showToast(t("Выбранные товары не найдены"));
+        return;
+      }
+      snapshotBulkStatusVersions();
+      bulkStatusLastFocused = bulkStatusButton || document.activeElement;
+      resetBulkStatusModal();
+      bulkStatusModal.classList.add("is-open");
+      bulkStatusModal.setAttribute("aria-hidden", "false");
+      document.body.classList.add("has-dialog");
+      refreshBulkStatusPreview(false);
+      setTimeout(() => {
+        const action = $("#bulkStatusAction");
+        if (action) action.focus();
+      }, 80);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      bulkStatusLoading = false;
+      updateBulkUI();
+    }
+  }
+
+  async function refreshBulkStatusPreviewFromServer() {
+    if (!bulkStatusModal || bulkStatusLoading || bulkStatusApplying || bulkStatusChecking) return;
+    bulkStatusLoading = true;
+    try {
+      const data = await api("/api/admin/products");
+      state.products = Array.isArray(data.products) ? data.products : state.products;
+      pruneSelection();
+      render();
+      if (!state.selectedIds.size) {
+        showToast(t("Выбранные товары не найдены"));
+        return;
+      }
+      snapshotBulkStatusVersions();
+      if (bulkStatusForm) {
+        bulkStatusForm.hidden = false;
+        $$("input, select, button", bulkStatusForm).forEach((control) => { control.disabled = false; });
+      }
+      if (bulkStatusResult) bulkStatusResult.hidden = true;
+      if (bulkStatusResultSummary) bulkStatusResultSummary.textContent = "";
+      if (bulkStatusResultList) bulkStatusResultList.innerHTML = "";
+      if (bulkStatusResultRefresh) bulkStatusResultRefresh.hidden = true;
+      refreshBulkStatusPreview(false);
+    } catch (error) {
+      showToast(error.message);
+    } finally {
+      bulkStatusLoading = false;
+      updateBulkUI();
+    }
+  }
+
+  function closeBulkStatusModal(force = false) {
+    if (!bulkStatusModal || !bulkStatusModal.classList.contains("is-open")) return;
+    if ((bulkStatusApplying || bulkStatusChecking || bulkStatusLoading) && !force) return;
+    bulkStatusModal.classList.remove("is-open");
+    bulkStatusModal.setAttribute("aria-hidden", "true");
+    if (!formModal.classList.contains("is-open")) {
+      const priceOpen = bulkPriceModal && bulkPriceModal.classList.contains("is-open");
+      if (!priceOpen) document.body.classList.remove("has-dialog");
+    }
+    bulkStatusCurrentPlan = null;
+    if (!force && bulkStatusLastFocused && document.contains(bulkStatusLastFocused)) {
+      bulkStatusLastFocused.focus({ preventScroll: true });
+    }
+  }
+
+  function bulkStatusResultDetail(result) {
+    if (result.status === "success") {
+      return statusLabel(result.currentStatus) + " → " + statusLabel(result.newStatus);
+    }
+    if (result.status === "conflict") {
+      return result.message || t("Товар был изменён. Обновите предпросмотр и повторите попытку.");
+    }
+    if (result.status === "error") return result.message || t("Ошибка");
+    return bulkStatusSkipMessage(result);
+  }
+
+  function showBulkStatusResult(results) {
+    const success = results.filter((result) => result.status === "success").length;
+    const errors = results.filter((result) => result.status === "error").length;
+    const conflicts = results.filter((result) => result.status === "conflict").length;
+    const skipped = results.filter((result) => result.status === "skipped").length;
+    if (bulkStatusResultSummary) {
+      bulkStatusResultSummary.textContent = t("Успешно") + ": " + success + " · " +
+        t("Ошибок") + ": " + errors + " · " + t("Конфликтов") + ": " + conflicts + " · " +
+        t("Пропущено") + ": " + skipped;
+    }
+    if (bulkStatusResultList) {
+      bulkStatusResultList.innerHTML = results.map((result) => {
+        const statusLabelText = result.status === "success"
+          ? t("Успешно")
+          : (result.status === "error"
+            ? t("Ошибка")
+            : (result.status === "conflict" ? t("Конфликт") : t("Пропущено")));
+        return '<div class="admin-bulk-result-row is-' + result.status + '" data-bulk-status-result-id="' + esc(result.productId) + '">' +
+          "<div><strong>" + esc(result.name) + "</strong><span>" + esc(bulkStatusResultDetail(result)) + "</span></div>" +
+          "<b>" + esc(statusLabelText) + "</b>" +
+        "</div>";
+      }).join("");
+    }
+    if (bulkStatusResultRefresh) bulkStatusResultRefresh.hidden = conflicts === 0;
+    if (bulkStatusForm) bulkStatusForm.hidden = true;
+    if (bulkStatusResult) bulkStatusResult.hidden = false;
+  }
+
+  async function applyBulkStatus(plan) {
+    if (bulkStatusApplying) return;
+    bulkStatusApplying = true;
+    $$("input, select, button", bulkStatusForm).forEach((control) => { control.disabled = true; });
+    if (bulkStatusApply) bulkStatusApply.disabled = true;
+    const validById = new Map(plan.valid.map((entry) => [entry.product.id, entry]));
+    const skippedById = new Map(plan.skipped.map((entry) => [entry.product.id, entry]));
+    const conflictById = new Map((plan.conflicts || []).map((entry) => [entry.product.id, entry]));
+    const results = [];
+    try {
+      for (const product of selectedProductList()) {
+        const valid = validById.get(product.id);
+        const skipped = skippedById.get(product.id);
+        const conflict = conflictById.get(product.id);
+        if (conflict) {
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: "conflict",
+            reason: "version_conflict",
+            message: bulkVersionConflictMessage(),
+            currentStatus: conflict.currentStatus,
+            newStatus: conflict.newStatus
+          });
+          continue;
+        }
+        if (skipped) {
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: "skipped",
+            reason: skipped.reason,
+            currentStatus: skipped.currentStatus,
+            newStatus: skipped.newStatus
+          });
+          continue;
+        }
+        if (!valid) continue;
+        try {
+          const data = await api("/api/admin/products/" + encodeURIComponent(product.id), {
+            method: "PUT",
+            body: JSON.stringify(productUpdatePayload(product, {
+              status: valid.newStatus,
+              expectedUpdatedAt: valid.expectedUpdatedAt
+            }))
+          });
+          if (Array.isArray(data.products)) state.products = data.products;
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: "success",
+            currentStatus: valid.currentStatus,
+            newStatus: valid.newStatus
+          });
+        } catch (error) {
+          const isConflict = error.status === 409 || error.code === "PRODUCT_VERSION_CONFLICT";
+          results.push({
+            productId: product.id,
+            name: product.name,
+            status: isConflict ? "conflict" : "error",
+            reason: isConflict ? "version_conflict" : undefined,
+            message: error.message,
+            currentStatus: valid.currentStatus,
+            newStatus: valid.newStatus
+          });
+        }
+      }
+    } finally {
+      state.selectedIds = new Set(results.filter((result) => result.status !== "success").map((result) => result.productId));
+      bulkStatusApplying = false;
+      render();
+      showBulkStatusResult(results);
+    }
+  }
+
+  if (bulkStatusForm) {
+    bulkStatusForm.addEventListener("change", () => refreshBulkStatusPreview());
+    bulkStatusForm.addEventListener("input", () => refreshBulkStatusPreview());
+    bulkStatusForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (bulkStatusApplying || bulkStatusChecking) return;
+      bulkStatusChecking = true;
+      if (bulkStatusApply) bulkStatusApply.disabled = true;
+      try {
+        const data = await api("/api/admin/products");
+        state.products = Array.isArray(data.products) ? data.products : state.products;
+        pruneSelection();
+        render();
+        if (!state.selectedIds.size) {
+          showToast(t("Выбранные товары не найдены"));
+          return;
+        }
+        const plan = refreshBulkStatusPreview();
+        if (!plan || plan.settingsError) return;
+        const conflicts = plan.conflicts || [];
+        if (!plan.valid.length) {
+          if (conflicts.length) await applyBulkStatus(plan);
+          return;
+        }
+        const actionLabel = bulkStatusActionLabel(plan.action);
+        const message = actionLabel + ": " + plan.valid.length + " " + productWord(plan.valid.length) +
+          (conflicts.length ? " · " + t("Конфликтов") + ": " + conflicts.length : "") +
+          (plan.skipped.length ? " · " + t("Пропущено") + ": " + plan.skipped.length : "") + "?";
+        if (!window.confirm(message)) return;
+        await applyBulkStatus(plan);
+      } catch (error) {
+        showToast(error.message);
+      } finally {
+        bulkStatusChecking = false;
+        if (bulkStatusForm && !bulkStatusForm.hidden) refreshBulkStatusPreview();
+        updateBulkUI();
+      }
+    });
+  }
+  if (bulkStatusFormRefresh) {
+    bulkStatusFormRefresh.addEventListener("click", () => refreshBulkStatusPreviewFromServer());
+  }
+  if (bulkStatusResultRefresh) {
+    bulkStatusResultRefresh.addEventListener("click", () => refreshBulkStatusPreviewFromServer());
+  }
+  $$("[data-close-bulk-status]").forEach((element) => {
+    element.addEventListener("click", () => closeBulkStatusModal());
+  });
+
+  /* ---------- Редактирование / архивирование ---------- */
   $("[data-admin-products]").addEventListener("click", async (event) => {
     const editButton = event.target.closest("[data-edit]");
     if (editButton) {
@@ -505,17 +2280,24 @@
       return;
     }
 
+    const restoreButton = event.target.closest("[data-restore]");
+    if (restoreButton) {
+      const product = state.products.find((item) => item.id === restoreButton.dataset.restore);
+      await restoreProduct(product, restoreButton.dataset.restoreStatus, restoreButton);
+      return;
+    }
+
     const deleteButton = event.target.closest("[data-delete]");
     if (!deleteButton) return;
     const product = state.products.find((item) => item.id === deleteButton.dataset.delete);
     if (!product) return;
-    if (!window.confirm(t("Удалить товар из каталога?"))) return;
+    if (!window.confirm(t("Архивировать товар? Он перестанет быть доступен покупателям."))) return;
 
     try {
       const data = await api("/api/admin/products/" + encodeURIComponent(product.id), { method: "DELETE" });
       state.products = Array.isArray(data.products) ? data.products : state.products.filter((item) => item.id !== product.id);
       render();
-      showToast("Товар удалён");
+      showToast(t("Товар архивирован"));
     } catch (error) {
       showToast(error.message);
     }

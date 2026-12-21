@@ -25,7 +25,7 @@ cd "$ROOT"
 docker build --tag "$IMAGE" --file Dockerfile .
 docker run --rm --entrypoint sh "$IMAGE" -c '
   set -eu
-  for file in server.js customer-auth.js customer-identity.js customer-otp-provider.js phone-utils.js argon-worker.js; do
+  for file in server.js buyer-access-service.js customer-auth.js customer-identity.js customer-otp-provider.js phone-utils.js argon-worker.js product.html favorites.html admin-settings.html js/admin-settings.js js/product-page.js css/product.css; do
     test -f "/app/$file" || { echo "missing /app/$file" >&2; exit 1; }
   done
   echo "docker_runtime_files_ok"
@@ -64,6 +64,16 @@ for _ in $(seq 1 60); do
 done
 if [ "$ready" -ne 1 ]; then
   echo "DOCKER_SMOKE_FAILED: health endpoint did not become ready" >&2
+  docker logs "$NAME" 2>&1 | tail -80 >&2 || true
+  exit 1
+fi
+if ! node -e "fetch(process.argv[1]).then(async (r)=>{const body=await r.text();process.exit(r.ok && body.includes('data-pdp') ? 0 : 1)}).catch(()=>process.exit(1))" "http://127.0.0.1:${HOST_PORT}/product.html?id=missing-smoke-product" >/dev/null 2>&1; then
+  echo "DOCKER_SMOKE_FAILED: product page was not served" >&2
+  docker logs "$NAME" 2>&1 | tail -80 >&2 || true
+  exit 1
+fi
+if ! node -e "fetch(process.argv[1]).then(async (r)=>{const body=await r.text();process.exit(r.ok && body.includes('data-favorites-root') ? 0 : 1)}).catch(()=>process.exit(1))" "http://127.0.0.1:${HOST_PORT}/favorites.html" >/dev/null 2>&1; then
+  echo "DOCKER_SMOKE_FAILED: favorites page was not served" >&2
   docker logs "$NAME" 2>&1 | tail -80 >&2 || true
   exit 1
 fi

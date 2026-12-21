@@ -21,6 +21,7 @@
     <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 16-.8 4.8L8 20 19 9l-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/></symbol>
     <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4.5h6V7M7 7l1 13h8l1-13M10 11v5M14 11v5"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4" width="17" height="4.5" rx="1"/><path d="M5.5 8.5v10.5h13V8.5M9.5 12.5h5"/></symbol>
     <symbol id="i-logout" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h10"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
     <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m3 17 5-5 4 4 3-3 6 6"/></symbol>
@@ -90,26 +91,13 @@
         <span class="admin-current-user" data-current-user></span>
         <div class="admin-header-actions">
           <div class="lang-switch" role="group" aria-label="Язык / Тіл"><button type="button" class="is-active" data-lang="ru">RU</button><button type="button" data-lang="kz">KZ</button></div>
-          <a class="admin-link" href="admin-categories.html">
-            Категории
-          </a>
-          <a class="admin-link" href="admin-orders.html">
-            Заказы
-          </a>
-          <a class="admin-link" href="admin-deliveries.html">
-            Доставки
-          </a>
-          <a class="admin-link" href="admin-customers.html">
-            Покупатели
-          </a>
-          <a class="admin-link" href="index.html" target="_blank" rel="noopener">
-            Открыть магазин
-            <svg class="icon icon-sm"><use href="#i-arrow-up"/></svg>
-          </a>
-          <button class="admin-logout" type="button" data-logout>
-            <svg class="icon icon-sm"><use href="#i-logout"/></svg>
-            Выйти
-          </button>
+          <a class="admin-link is-active" aria-current="page" href="admin.html">Товары</a>
+          <a class="admin-link" href="admin-categories.html">Категории</a>
+          <a class="admin-link" href="admin-orders.html">Заказы</a>
+          <a class="admin-link" href="admin-deliveries.html">Доставки</a>
+          <a class="admin-link" href="admin-customers.html">Покупатели</a>
+          <a class="admin-link" href="index.html" target="_blank" rel="noopener">Открыть магазин</a>
+          <button class="admin-logout" type="button" data-logout>Выйти</button>
         </div>
       </div>
     </header>
@@ -141,13 +129,35 @@
               <option value="all">Все категории</option>
             </select>
           </label>
+          <label class="admin-category-select admin-status-select">
+            <span>Статус</span>
+            <select data-admin-status-filter aria-label="Фильтр по статусу">
+              <option value="all">Все статусы</option>
+              <option value="active">Активен</option>
+              <option value="draft">Черновик</option>
+              <option value="archived">В архиве</option>
+            </select>
+          </label>
           <label class="admin-search">
             <svg class="icon"><use href="#i-search"/></svg>
             <input type="search" placeholder="Найти товар" data-admin-search aria-label="Поиск товара">
           </label>
         </div>
 
+        <div class="admin-bulk-bar" data-admin-bulk-bar>
+          <div class="admin-bulk-info">
+            <strong data-admin-selected-count></strong>
+            <button class="admin-bulk-link" type="button" data-admin-select-visible disabled>Выбрать все найденные</button>
+            <button class="admin-bulk-link" type="button" data-admin-clear-selection disabled>Снять выбор</button>
+          </div>
+          <div class="admin-bulk-actions">
+            <button class="btn btn-dark btn-sm" type="button" data-admin-bulk-status disabled>Изменить статус</button>
+            <button class="btn btn-dark btn-sm" type="button" data-admin-bulk-price disabled>Изменить цены</button>
+          </div>
+        </div>
+
         <div class="admin-list-head" aria-hidden="true">
+          <span></span>
           <span>Фото</span>
           <span>Товар</span>
           <span>Цена</span>
@@ -207,6 +217,15 @@
             <label for="productBadge">Метка</label>
             <input type="text" id="productBadge" name="badge" placeholder="Хит / New / Сезон / Свежее">
           </div>
+          <div class="field field-full">
+            <label for="productStatus">Статус</label>
+            <select id="productStatus" name="status">
+              <option value="active">Активен — доступен покупателям</option>
+              <option value="draft">Черновик — не опубликован</option>
+              <option value="archived">В архиве — архивирован</option>
+            </select>
+            <p class="admin-hint">Архивный товар можно восстановить, выбрав «Активен» или «Черновик».</p>
+          </div>
           <div class="field field-full admin-home-section">
             <label>Главная страница</label>
             <div class="admin-home-options" data-home-sections>
@@ -251,6 +270,31 @@
           </div>
         </div>
 
+        <div class="field field-full admin-inventory-section" data-inventory-section hidden>
+          <div class="admin-inventory-head">
+            <div>
+              <label>Остатки</label>
+              <p class="admin-hint">Поступление, списание и корректировка доступны при наличии права inventory.adjust.</p>
+            </div>
+            <div class="admin-inventory-head-actions">
+              <span class="admin-inventory-state" data-inventory-state></span>
+              <button class="btn btn-dark btn-sm" type="button" data-inventory-receipt hidden>Поступление</button>
+              <button class="btn btn-dark btn-sm" type="button" data-inventory-waste hidden>Списание</button>
+              <button class="btn btn-dark btn-sm" type="button" data-inventory-adjustment hidden>Корректировка</button>
+            </div>
+          </div>
+          <div class="admin-inventory-grid" data-inventory-metrics>
+            <div class="admin-inventory-metric"><span>Доступно</span><b data-inventory-available>—</b></div>
+            <div class="admin-inventory-metric"><span>На складе</span><b data-inventory-on-hand>—</b></div>
+            <div class="admin-inventory-metric"><span>В резерве</span><b data-inventory-reserved>—</b></div>
+            <div class="admin-inventory-metric"><span>Страховой запас</span><b data-inventory-safety-stock>—</b></div>
+          </div>
+          <div class="admin-inventory-history">
+            <h3>История движений</h3>
+            <div class="admin-inventory-history-list" data-inventory-history></div>
+          </div>
+        </div>
+
         <p class="admin-form-error" data-form-error hidden></p>
         <div class="admin-form-actions">
           <button class="btn btn-ghost" type="button" data-close-form>Отмена</button>
@@ -263,6 +307,250 @@
     </div>
   </div>
 
+  <!-- РУЧНОЕ ПОСТУПЛЕНИЕ ТОВАРА -->
+  <div class="admin-modal" data-inventory-receipt-modal aria-hidden="true">
+    <div class="admin-modal-backdrop" data-close-inventory-receipt></div>
+    <div class="admin-form-panel" role="dialog" aria-modal="true" aria-labelledby="inventoryReceiptTitle">
+      <div class="admin-form-head">
+        <div>
+          <p class="eyebrow">Остатки</p>
+          <h2 id="inventoryReceiptTitle">Поступление товара</h2>
+        </div>
+        <button class="admin-close" type="button" data-close-inventory-receipt aria-label="Закрыть">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <form class="admin-form" data-inventory-receipt-form novalidate>
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="inventoryReceiptQuantity">Количество</label>
+            <input type="number" id="inventoryReceiptQuantity" name="quantity" min="0.001" step="0.001" inputmode="decimal" placeholder="Например, 10" required>
+          </div>
+          <div class="field">
+            <label for="inventoryReceiptReason">Причина <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">— необязательно</span></label>
+            <input type="text" id="inventoryReceiptReason" name="reason" maxlength="500" placeholder="Например, поставка">
+          </div>
+        </div>
+        <p class="admin-hint" data-inventory-receipt-hint hidden>Остаток не настроен. Первое поступление создаст запись.</p>
+        <div class="admin-inventory-receipt-preview" data-inventory-receipt-preview>
+          <div class="admin-inventory-receipt-metric"><span>Текущий остаток</span><b data-receipt-current-on-hand>—</b></div>
+          <div class="admin-inventory-receipt-metric"><span>Новый остаток</span><b data-receipt-new-on-hand>—</b></div>
+          <div class="admin-inventory-receipt-metric"><span>Текущий доступный</span><b data-receipt-current-available>—</b></div>
+          <div class="admin-inventory-receipt-metric"><span>Новый доступный</span><b data-receipt-new-available>—</b></div>
+        </div>
+        <p class="admin-form-error" data-inventory-receipt-error hidden></p>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-close-inventory-receipt>Отмена</button>
+          <button class="btn btn-dark" type="submit" data-submit-inventory-receipt disabled>Подтвердить поступление</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- РУЧНОЕ СПИСАНИЕ ТОВАРА -->
+  <div class="admin-modal" data-inventory-waste-modal aria-hidden="true">
+    <div class="admin-modal-backdrop" data-close-inventory-waste></div>
+    <div class="admin-form-panel" role="dialog" aria-modal="true" aria-labelledby="inventoryWasteTitle">
+      <div class="admin-form-head">
+        <div>
+          <p class="eyebrow">Остатки</p>
+          <h2 id="inventoryWasteTitle">Списание товара</h2>
+        </div>
+        <button class="admin-close" type="button" data-close-inventory-waste aria-label="Закрыть">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <form class="admin-form" data-inventory-waste-form novalidate>
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="inventoryWasteQuantity">Количество</label>
+            <input type="number" id="inventoryWasteQuantity" name="quantity" min="0.001" step="0.001" inputmode="decimal" placeholder="Например, 2" required>
+          </div>
+          <div class="field">
+            <label for="inventoryWasteReason">Причина <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">— обязательно</span></label>
+            <input type="text" id="inventoryWasteReason" name="reason" maxlength="500" placeholder="Например, порча" required>
+          </div>
+        </div>
+        <p class="admin-hint" data-inventory-waste-hint hidden></p>
+        <div class="admin-inventory-waste-preview" data-inventory-waste-preview>
+          <div class="admin-inventory-waste-metric"><span>Текущий остаток</span><b data-waste-current-on-hand>—</b></div>
+          <div class="admin-inventory-waste-metric"><span>Количество списания</span><b data-waste-quantity>—</b></div>
+          <div class="admin-inventory-waste-metric"><span>Новый остаток</span><b data-waste-new-on-hand>—</b></div>
+          <div class="admin-inventory-waste-metric"><span>В резерве</span><b data-waste-reserved>—</b></div>
+          <div class="admin-inventory-waste-metric"><span>Текущий доступный</span><b data-waste-current-available>—</b></div>
+          <div class="admin-inventory-waste-metric"><span>Новый доступный</span><b data-waste-new-available>—</b></div>
+        </div>
+        <p class="admin-form-error" data-inventory-waste-error hidden></p>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-close-inventory-waste>Отмена</button>
+          <button class="btn btn-dark" type="submit" data-submit-inventory-waste disabled>Подтвердить списание</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- РУЧНАЯ КОРРЕКТИРОВКА ОСТАТКА -->
+  <div class="admin-modal" data-inventory-adjustment-modal aria-hidden="true">
+    <div class="admin-modal-backdrop" data-close-inventory-adjustment></div>
+    <div class="admin-form-panel" role="dialog" aria-modal="true" aria-labelledby="inventoryAdjustmentTitle">
+      <div class="admin-form-head">
+        <div>
+          <p class="eyebrow">Остатки</p>
+          <h2 id="inventoryAdjustmentTitle">Корректировка остатка</h2>
+        </div>
+        <button class="admin-close" type="button" data-close-inventory-adjustment aria-label="Закрыть">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <form class="admin-form" data-inventory-adjustment-form novalidate>
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="inventoryAdjustmentActual">Фактический остаток</label>
+            <input type="number" id="inventoryAdjustmentActual" name="actualOnHand" min="0" step="0.001" inputmode="decimal" placeholder="Например, 8" required>
+          </div>
+          <div class="field">
+            <label for="inventoryAdjustmentReason">Причина <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">— обязательно</span></label>
+            <input type="text" id="inventoryAdjustmentReason" name="reason" maxlength="500" placeholder="Например, инвентаризация" required>
+          </div>
+        </div>
+        <p class="admin-hint" data-inventory-adjustment-hint hidden></p>
+        <div class="admin-inventory-adjustment-preview" data-inventory-adjustment-preview>
+          <div class="admin-inventory-adjustment-metric"><span>Текущий остаток</span><b data-adjustment-current-on-hand>—</b></div>
+          <div class="admin-inventory-adjustment-metric"><span>Разница</span><b data-adjustment-difference>—</b></div>
+          <div class="admin-inventory-adjustment-metric"><span>Новый остаток</span><b data-adjustment-new-on-hand>—</b></div>
+          <div class="admin-inventory-adjustment-metric"><span>В резерве</span><b data-adjustment-reserved>—</b></div>
+          <div class="admin-inventory-adjustment-metric"><span>Страховой запас</span><b data-adjustment-safety-stock>—</b></div>
+          <div class="admin-inventory-adjustment-metric"><span>Новый доступный</span><b data-adjustment-new-available>—</b></div>
+        </div>
+        <p class="admin-form-error" data-inventory-adjustment-error hidden></p>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-close-inventory-adjustment>Отмена</button>
+          <button class="btn btn-dark" type="submit" data-submit-inventory-adjustment disabled>Подтвердить корректировку</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- МАССОВОЕ УПРАВЛЕНИЕ СТАТУСАМИ -->
+  <div class="admin-modal" data-bulk-status-modal aria-hidden="true">
+    <div class="admin-modal-backdrop" data-close-bulk-status></div>
+    <div class="admin-form-panel admin-bulk-panel" role="dialog" aria-modal="true" aria-labelledby="bulkStatusTitle">
+      <div class="admin-form-head">
+        <div>
+          <p class="eyebrow">Массовое управление статусами</p>
+          <h2 id="bulkStatusTitle">Изменить статус</h2>
+        </div>
+        <button class="admin-close" type="button" data-close-bulk-status aria-label="Закрыть">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <form class="admin-form" data-bulk-status-form novalidate>
+        <div class="field">
+          <label for="bulkStatusAction">Действие</label>
+          <select id="bulkStatusAction" name="action">
+            <option value="">Выберите действие</option>
+            <option value="activate">Активировать</option>
+            <option value="draft">Перевести в черновик</option>
+            <option value="archive">Архивировать</option>
+            <option value="restore-active">Восстановить в активные</option>
+            <option value="restore-draft">Восстановить в черновики</option>
+          </select>
+          <p class="admin-hint">Активировать можно только черновики. Архивные товары восстанавливаются отдельными действиями.</p>
+        </div>
+
+        <div class="admin-bulk-preview" data-bulk-status-preview></div>
+        <div class="admin-bulk-conflict-note" data-bulk-status-conflict-note hidden>
+          <p>Некоторые товары изменились после открытия предпросмотра. Они не будут обновлены. Обновите предпросмотр, чтобы увидеть актуальные данные.</p>
+          <button class="admin-bulk-link" type="button" data-bulk-status-refresh-preview>Обновить предпросмотр</button>
+        </div>
+        <p class="admin-form-error" data-bulk-status-error hidden></p>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-close-bulk-status>Отмена</button>
+          <button class="btn btn-dark" type="submit" data-apply-bulk-status disabled>Применить</button>
+        </div>
+      </form>
+
+      <div class="admin-bulk-result" data-bulk-status-result hidden>
+        <div class="admin-bulk-result-head">
+          <h3>Результат</h3>
+          <span data-bulk-status-result-summary></span>
+        </div>
+        <div class="admin-bulk-result-list" data-bulk-status-result-list></div>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-bulk-status-result-refresh hidden>Обновить предпросмотр</button>
+          <button class="btn btn-dark" type="button" data-close-bulk-status>Закрыть</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- МАССОВОЕ ИЗМЕНЕНИЕ ЦЕН -->
+  <div class="admin-modal" data-bulk-price-modal aria-hidden="true">
+    <div class="admin-modal-backdrop" data-close-bulk-price></div>
+    <div class="admin-form-panel admin-bulk-panel" role="dialog" aria-modal="true" aria-labelledby="bulkPriceTitle">
+      <div class="admin-form-head">
+        <div>
+          <p class="eyebrow">Массовое изменение цен</p>
+          <h2 id="bulkPriceTitle">Изменить цены</h2>
+        </div>
+        <button class="admin-close" type="button" data-close-bulk-price aria-label="Закрыть">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+
+      <form class="admin-form" data-bulk-price-form novalidate>
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="bulkPriceMode">Тип изменения</label>
+            <select id="bulkPriceMode" name="mode">
+              <option value="fixed">Фиксированная сумма</option>
+              <option value="percent">Процент</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="bulkPriceDirection">Направление</label>
+            <select id="bulkPriceDirection" name="direction">
+              <option value="increase">Увеличить</option>
+              <option value="decrease">Уменьшить</option>
+            </select>
+          </div>
+          <div class="field field-full">
+            <label for="bulkPriceAmount" data-bulk-price-amount-label>На сумму, ₸</label>
+            <input type="number" id="bulkPriceAmount" name="amount" min="0" step="0.01" inputmode="decimal" placeholder="Например, 100" required>
+            <p class="admin-hint">Цены округляются до целого тенге. Старая цена не изменяется. Если она ниже новой цены, товар будет пропущен.</p>
+          </div>
+        </div>
+
+        <div class="admin-bulk-preview" data-bulk-price-preview></div>
+        <div class="admin-bulk-conflict-note" data-bulk-conflict-note hidden>
+          <p>Некоторые товары изменились после открытия предпросмотра. Они не будут обновлены. Обновите предпросмотр, чтобы увидеть актуальные цены.</p>
+          <button class="admin-bulk-link" type="button" data-bulk-refresh-preview>Обновить предпросмотр</button>
+        </div>
+        <p class="admin-form-error" data-bulk-price-error hidden></p>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-close-bulk-price>Отмена</button>
+          <button class="btn btn-dark" type="submit" data-apply-bulk-price disabled>Применить</button>
+        </div>
+      </form>
+
+      <div class="admin-bulk-result" data-bulk-price-result hidden>
+        <div class="admin-bulk-result-head">
+          <h3>Результат</h3>
+          <span data-bulk-result-summary></span>
+        </div>
+        <div class="admin-bulk-result-list" data-bulk-result-list></div>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-bulk-result-refresh hidden>Обновить предпросмотр</button>
+          <button class="btn btn-dark" type="button" data-close-bulk-price>Закрыть</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" data-toast role="status" aria-live="polite">
     <span class="toast-icon"><svg class="icon"><use href="#i-check"/></svg></span>
     <span data-toast-text></span>
@@ -271,6 +559,9 @@
   <script src="js/config.js"></script>
   <script src="js/product-translations.js"></script>
   <script src="js/i18n.js"></script>
+  <script src="js/admin-nav.js" defer></script>
+  <script src="js/admin-bulk-price.js"></script>
+  <script src="js/admin-bulk-status.js"></script>
   <script src="js/admin.js"></script>
 </body>
 </html>

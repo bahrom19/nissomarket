@@ -16,7 +16,8 @@ ALTER ROLE nissomarket_catalog_login PASSWORD '$CATALOG_DB_PASSWORD';
 GRANT nissomarket_catalog TO nissomarket_catalog_login WITH INHERIT FALSE, SET TRUE;
 GRANT USAGE ON SCHEMA public TO nissomarket_catalog;
 GRANT SELECT ON public.categories, public.category_translations, public.stores,
-  public.products, public.product_translations, public.product_images TO nissomarket_catalog;
+  public.products, public.product_translations, public.product_images,
+  public.store_inventory, public.inventory_movements TO nissomarket_catalog;
 GRANT INSERT, UPDATE, DELETE ON public.products, public.product_translations,
   public.product_images TO nissomarket_catalog;
 GRANT SELECT ON public.products, public.product_translations, public.product_images TO nissomarket_catalog;

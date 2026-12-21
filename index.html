@@ -32,6 +32,8 @@
     <symbol id="i-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h16M14 6l6 6-6 6"/></symbol>
     <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></symbol>
     <symbol id="i-bag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 8.5h13l1 11h-15l1-11Z"/><path d="M9 9V6a3 3 0 0 1 6 0v3"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20.5s-7.5-4.4-7.5-10.1A4.4 4.4 0 0 1 12 7.2a4.4 4.4 0 0 1 7.5 3.2c0 5.7-7.5 10.1-7.5 10.1Z"/></symbol>
+    <symbol id="i-heart-filled" viewBox="0 0 24 24"><path fill="currentColor" d="M12 21s-7.8-4.7-7.8-10.6A4.8 4.8 0 0 1 12 7.7a4.8 4.8 0 0 1 7.8 2.7C19.8 16.3 12 21 12 21Z"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M5 12h14"/></symbol>
@@ -73,6 +75,7 @@
       <nav class="main-nav" aria-label="Основная навигация">
         <a href="index.html">Главная</a>
         <a href="catalog.html">Каталог</a>
+        <a href="favorites.html">Избранное</a>
         <a href="orders.html">Заказы</a>
         <a href="profile.html">История на устройстве</a>
         <a href="#delivery">Доставка</a>
@@ -137,6 +140,25 @@
             <div class="search-suggestions" data-search-suggestions hidden></div>
           </div>
           <p class="mk-search-hint">Доставка 1–2 часа · без предоплаты</p>
+          <div class="mk-featured-product">
+            <div class="hero-product-card">
+              <div class="hero-product-media">
+                <img src="assets/img/tomatoes.jpg" alt="" width="90" height="110" data-hero-image>
+                <button class="favorite-toggle favorite-toggle--hero" type="button" data-hero-favorite data-favorite-toggle="" data-favorite-name="" aria-label="Добавить в избранное" aria-pressed="false">
+                  <svg class="icon favorite-icon favorite-icon--outline"><use href="#i-heart"/></svg>
+                  <svg class="icon favorite-icon favorite-icon--filled"><use href="#i-heart-filled"/></svg>
+                </button>
+              </div>
+              <div class="hero-product-info">
+                <span>Бестселлер</span>
+                <strong data-hero-name>Томаты «Черри»</strong>
+                <em data-hero-price>1 290 ₸</em>
+              </div>
+              <a class="icon-button" href="product.html?id=tomatoes-cherry" data-hero-link aria-label="Посмотреть томаты Черри">
+                <svg class="icon"><use href="#i-arrow-up"/></svg>
+              </a>
+            </div>
+          </div>
         </section>
 
         <section class="mk-deals" aria-labelledby="mkDealsTitle">
@@ -250,17 +272,6 @@
             <b>01</b>
           </div>
 
-          <div class="hero-product-card">
-            <img src="assets/img/tomatoes.jpg" alt="" width="90" height="110" data-hero-image>
-            <div class="hero-product-info">
-              <span>Бестселлер</span>
-              <strong data-hero-name>Томаты «Черри»</strong>
-              <em data-hero-price>1 290 ₸</em>
-            </div>
-            <button class="icon-button" type="button" data-quick-view="tomatoes-cherry" data-hero-link aria-label="Посмотреть томаты Черри">
-              <svg class="icon"><use href="#i-arrow-up"/></svg>
-            </button>
-          </div>
 
           <div class="rotating-badge" aria-hidden="true">
             <svg viewBox="0 0 120 120">
@@ -497,17 +508,18 @@
       <h3>Пока пусто</h3>
       <p>Добавьте пару продуктов — и оформим заказ за минуту.</p>
       <div class="cart-empty-actions">
-        <button class="btn btn-dark" type="button" data-empty-catalog>В каталог</button>
+        <a class="btn btn-dark" href="catalog.html" data-empty-catalog>В каталог</a>
         <button class="cart-undo" type="button" data-cart-undo hidden>Вернуть товары</button>
       </div>
     </div>
 
     <div class="cart-foot" data-cart-foot>
+      <div class="cart-summary-row cart-summary-count"><span>Количество</span><b data-cart-items-count>0</b></div>
       <div class="cart-summary-row"><span>Товары</span><b data-cart-subtotal>0 ₸</b></div>
       <div class="cart-summary-row"><span>Доставка</span><b data-cart-delivery>—</b></div>
       <div class="cart-total"><span>Итого</span><b data-cart-total>0 ₸</b></div>
       <button class="btn btn-dark btn-full" type="button" data-checkout>
-        Оформить заказ
+        Перейти к оформлению
         <span class="btn-icon"><svg class="icon"><use href="#i-arrow"/></svg></span>
       </button>
       <p class="cart-note">Наличные, удалённая оплата или QR</p>
@@ -589,7 +601,7 @@
       <div class="checkout-grid">
         <div class="checkout-form-col">
           <p class="eyebrow">Оформление</p>
-          <h2 id="checkoutTitle">Куда доставить?</h2>
+          <h2 id="checkoutTitle">Как получить заказ?</h2>
           <p class="checkout-subtitle">Заполните контакты — заказ откроется в WhatsApp, останется нажать «Отправить».</p>
 
           <form id="checkoutForm" novalidate>
@@ -623,6 +635,7 @@
             <div class="field" data-saved-address-field hidden>
               <label for="savedAddress">Сохранённый адрес</label>
               <select id="savedAddress" data-saved-address></select>
+              <div class="checkout-address-preview" data-saved-address-preview aria-live="polite" hidden></div>
             </div>
 
             <div class="field" data-city-field>
@@ -668,6 +681,8 @@
               <textarea id="customerComment" name="comment" rows="3" placeholder="Например: позвоните за час до доставки"></textarea>
             </div>
 
+            <p class="checkout-error" data-checkout-error role="alert" hidden></p>
+
             <button class="btn btn-whatsapp btn-full btn-lg" type="submit" data-submit-order>
               <svg class="icon"><use href="#i-whatsapp"/></svg>
               <span data-submit-label>Отправить заказ в WhatsApp</span>
@@ -683,6 +698,11 @@
             <span data-summary-count>0 товаров</span>
           </div>
           <div class="summary-items" data-checkout-items></div>
+          <div class="summary-fulfillment" data-summary-fulfillment>
+            <div class="summary-fulfillment-row"><span>Способ получения</span><b data-summary-method>Доставка</b></div>
+            <div class="summary-fulfillment-row" data-summary-address-row hidden><span>Адрес</span><b data-summary-address></b></div>
+            <div class="summary-fulfillment-row" data-summary-window-row hidden><span>Дата и интервал</span><b data-summary-window></b></div>
+          </div>
           <div class="summary-totals">
             <div><span>Товары</span><b data-summary-subtotal>0 ₸</b></div>
             <div><span>Доставка</span><b data-summary-delivery>—</b></div>
@@ -712,11 +732,15 @@
       <h2 id="successTitle">Остался один шаг</h2>
       <p class="success-text" data-i18n-html="successText">Мы подготовили сообщение с заказом. В открывшемся WhatsApp нажмите <strong>«Отправить»</strong> — и заказ сразу попадёт к нам. Если чат не открылся, используйте кнопку ниже.</p>
       <div class="success-order">
-        <span>Номер заказа</span>
-        <b data-success-id>—</b>
-        <span data-success-total></span>
-        <span data-success-state>Подготовлен</span>
+        <div class="success-order-item"><span>Номер заказа</span><b data-success-id>—</b></div>
+        <div class="success-order-item"><span>Итого</span><b data-success-total>—</b></div>
+        <div class="success-order-item"><span>Способ получения</span><b data-success-method>—</b></div>
+        <div class="success-order-state"><span data-success-state>Подготовлен</span></div>
       </div>
+      <a class="success-view-link" data-success-order-link href="orders.html">
+        Посмотреть заказ
+        <svg class="icon"><use href="#i-arrow"/></svg>
+      </a>
       <a class="btn btn-whatsapp btn-full btn-lg" data-success-wa href="#" target="_blank" rel="noopener">
         <svg class="icon"><use href="#i-whatsapp"/></svg>
         Открыть WhatsApp с заказом
@@ -725,7 +749,7 @@
         <svg class="icon"><use href="#i-check"/></svg>
         Я отправил заказ в WhatsApp
       </button>
-      <p class="success-note">Корзина сохранится, пока вы не отметите отправку. Магазин ещё не подтвердил получение заказа. Если WhatsApp не открылся, используйте кнопку выше.</p>
+      <p class="success-note">Заказ уже создан. Если WhatsApp не открылся, используйте кнопку выше или откройте заказ в «Моих заказах».</p>
       <button class="btn btn-ghost btn-full" type="button" data-copy-order>
         <svg class="icon"><use href="#i-copy"/></svg>
         Скопировать текст заказа
@@ -753,6 +777,7 @@
       <a href="orders.html"><span>05</span> Мои заказы</a>
       <a href="login.html" data-close-menu data-buyer-nav aria-busy="true"><span>06</span> <span class="buyer-nav-label" data-buyer-nav-label>Войти</span></a>
       <a href="profile.html" data-close-menu><span>07</span> История на устройстве</a>
+      <a href="favorites.html" data-close-menu><span>08</span> Избранное</a>
     </nav>
     <div class="mobile-menu-foot">
       <div class="lang-switch lang-switch-menu" role="group" aria-label="Язык / Тіл">
@@ -798,6 +823,8 @@
   <script src="js/product-translations.js"></script>
   <script src="js/i18n.js"></script>
   <script src="js/products.js"></script>
+  <script src="js/favorites-store.js"></script>
+  <script src="js/favorites-ui.js"></script>
   <script src="js/order-store.js"></script>
   <script src="js/server-cart.js"></script>
   <script src="js/search.js"></script>

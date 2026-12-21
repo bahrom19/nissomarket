@@ -218,7 +218,7 @@ const TEST_DATA_TABLES = [
   "product_images", "product_translations", "product_variants", "products",
   "promotion_redemptions", "promotions", "public_rate_limits", "refund_items",
   "refund_status_history", "refunds", "sessions", "stock_reservations",
-  "store_inventory", "user_store_roles", "users"
+  "stocktake_items", "stocktakes", "store_inventory", "user_store_roles", "users"
 ];
 
 async function resetTestFixtures(client) {

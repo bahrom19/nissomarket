@@ -32,23 +32,58 @@ async function waitForExit(child, timeoutMs = 5000) {
   ]);
 }
 
-async function startApp({ secureCookies = false, customerAuthMode = "test", customerOtpMode = "test", nodeEnv = "test", publicOrigin } = {}) {
+async function startApp({
+  secureCookies = false,
+  customerAuthMode = "test",
+  customerOtpMode = "test",
+  nodeEnv = "test",
+  publicOrigin,
+  buyerAccessMode = "authenticated",
+  customerRateLimitSecret
+} = {}) {
   assertTestEnvironment();
   const dbEnv = appDatabaseEnv();
   const admin = await openAdminClient();
   const keyId = "test-key-" + crypto.randomBytes(8).toString("hex");
   const hmacSecret = crypto.randomBytes(32).toString("base64url");
   const customerOtpSecret = crypto.randomBytes(32).toString("base64url");
-  const customerRateSecret = crypto.randomBytes(32).toString("base64url");
+  const customerRateSecret = customerRateLimitSecret === undefined
+    ? crypto.randomBytes(32).toString("base64url")
+    : customerRateLimitSecret;
   let tempDir;
   let child;
-  let stopped = false;
+  let originalBuyerAccessMode = null;
+  let buyerAccessModeChanged = false;
+  let buyerAccessModeRestored = false;
+  let stopPromise = null;
+
+  async function restoreBuyerAccessMode(client) {
+    if (buyerAccessModeRestored || !buyerAccessModeChanged) return;
+    await client.query(
+      "UPDATE public.stores SET buyer_access_mode=$1 WHERE id=$2",
+      [originalBuyerAccessMode, STORE_ID]
+    );
+    buyerAccessModeRestored = true;
+  }
 
   try {
+    const modeRow = await admin.query(
+      "SELECT buyer_access_mode FROM public.stores WHERE id=$1",
+      [STORE_ID]
+    );
+    if (!modeRow.rowCount) throw new Error("TEST_STORE_NOT_FOUND");
+    originalBuyerAccessMode = modeRow.rows[0].buyer_access_mode;
     await admin.query(
       "INSERT INTO public.auth_keys(key_id, secret, valid_from, valid_until, is_active) VALUES ($1,$2,now(),NULL,true)",
       [keyId, hmacSecret]
     );
+    if (originalBuyerAccessMode !== buyerAccessMode) {
+      await admin.query(
+        "UPDATE public.stores SET buyer_access_mode=$1 WHERE id=$2",
+        [buyerAccessMode, STORE_ID]
+      );
+      buyerAccessModeChanged = true;
+    }
 
     const port = await freePort();
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "nissomarket-22b3-test-"));
@@ -67,7 +102,6 @@ async function startApp({ secureCookies = false, customerAuthMode = "test", cust
       CUSTOMER_AUTH_MODE: customerAuthMode,
       CUSTOMER_AUTH_OTP_MODE: customerOtpMode,
       CUSTOMER_OTP_HMAC_SECRET: customerOtpSecret,
-      CUSTOMER_RATE_LIMIT_HMAC_SECRET: customerRateSecret,
       CUSTOMER_OTP_COOLDOWN_SECONDS: "0",
       CUSTOMER_OTP_PHONE_LIMIT: "1000",
       CUSTOMER_OTP_IP_LIMIT: "1000",
@@ -106,6 +140,7 @@ async function startApp({ secureCookies = false, customerAuthMode = "test", cust
       DATA_DIR: dataDir,
       LOG_LEVEL: "error"
     };
+    if (customerRateSecret) env.CUSTOMER_RATE_LIMIT_HMAC_SECRET = customerRateSecret;
     const testPublicOrigin = publicOrigin === undefined ? `http://127.0.0.1:${port}` : publicOrigin;
     if (testPublicOrigin !== null) env.PUBLIC_ORIGIN = testPublicOrigin;
 
@@ -132,22 +167,32 @@ async function startApp({ secureCookies = false, customerAuthMode = "test", cust
     }
     if (!ready) throw new Error(`test app did not become ready: ${output.slice(-1000)}`);
 
-    stopped = false;
     const stop = async () => {
-      if (stopped) return;
-      stopped = true;
-      try { child.kill("SIGTERM"); } catch { /* ignore */ }
-      await waitForExit(child, 5000);
-      if (child.exitCode === null) {
-        try { child.kill("SIGKILL"); } catch { /* ignore */ }
-        await waitForExit(child, 2000);
-      }
-      try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
-      try {
-        const cleanup = await openAdminClient();
-        try { await cleanup.query("DELETE FROM public.auth_keys WHERE key_id=$1", [keyId]); }
-        finally { await cleanup.end(); }
-      } catch { /* test DB cleanup is best-effort after a test server stop */ }
+      if (stopPromise) return stopPromise;
+      stopPromise = (async () => {
+        try { child.kill("SIGTERM"); } catch { /* ignore */ }
+        await waitForExit(child, 5000);
+        if (child.exitCode === null) {
+          try { child.kill("SIGKILL"); } catch { /* ignore */ }
+          await waitForExit(child, 2000);
+        }
+        try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
+        let cleanupError = null;
+        let cleanup = null;
+        try {
+          cleanup = await openAdminClient();
+          await restoreBuyerAccessMode(cleanup);
+        } catch (error) {
+          cleanupError = error;
+        } finally {
+          if (cleanup) {
+            try { await cleanup.query("DELETE FROM public.auth_keys WHERE key_id=$1", [keyId]); } catch { /* ignore */ }
+            await cleanup.end().catch(() => {});
+          }
+        }
+        if (cleanupError) throw cleanupError;
+      })();
+      return stopPromise;
     };
 
     return {
@@ -167,7 +212,17 @@ async function startApp({ secureCookies = false, customerAuthMode = "test", cust
     if (tempDir) {
       try { fs.rmSync(tempDir, { recursive: true, force: true }); } catch { /* ignore */ }
     }
+    let restoreError = null;
+    try { await restoreBuyerAccessMode(admin); } catch (modeError) { restoreError = modeError; }
     try { await admin.query("DELETE FROM public.auth_keys WHERE key_id=$1", [keyId]); } catch { /* ignore */ }
+    if (restoreError) {
+      throw new Error(
+        "test app startup failed" +
+        (error && error.message ? ` (${error.message})` : "") +
+        "; buyer_access_mode restore failed" +
+        (restoreError.message ? ` (${restoreError.message})` : "")
+      );
+    }
     throw error;
   } finally {
     try { await admin.end(); } catch { /* ignore */ }

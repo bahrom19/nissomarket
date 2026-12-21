@@ -2,22 +2,29 @@
 "use strict";
 
 const CACHE_PREFIX = "nissomarket-static-";
-const CACHE_VERSION = "v29";
+const CACHE_VERSION = "v39";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const OFFLINE_URL = "/offline.html";
 
-/* Only immutable/public shell files. HTML pages with dynamic content are not precached. */
+/* Only public shell files. Private account/auth pages are not precached. */
 const PRECACHE = [
   "/offline.html",
+  "/favorites.html",
   "/css/styles.css",
   "/css/pwa.css",
   "/css/catalog.css",
+  "/css/favorites.css",
+  "/css/product.css",
   "/css/install.css",
   "/js/config.js",
   "/js/product-translations.js",
   "/js/i18n.js",
   "/js/products.js",
+  "/js/favorites-store.js",
+  "/js/favorites-ui.js",
+  "/js/favorites-page.js",
   "/js/app.js",
+  "/js/product-page.js",
   "/js/search.js",
   "/js/order-store.js",
   "/js/catalog.js",
@@ -43,15 +50,22 @@ const PRECACHE = [
 
 const STATIC_PATHS = new Set([
   "/offline.html",
+  "/favorites.html",
   "/css/styles.css",
   "/css/pwa.css",
   "/css/catalog.css",
+  "/css/favorites.css",
+  "/css/product.css",
   "/css/install.css",
   "/js/config.js",
   "/js/product-translations.js",
   "/js/i18n.js",
   "/js/products.js",
+  "/js/favorites-store.js",
+  "/js/favorites-ui.js",
+  "/js/favorites-page.js",
   "/js/app.js",
+  "/js/product-page.js",
   "/js/search.js",
   "/js/order-store.js",
   "/js/catalog.js",
@@ -98,10 +112,14 @@ async function networkFirstNavigation(request) {
   try {
     const response = await fetch(request);
     if (response.ok) return response;
-    if (response.status >= 500) return offlineResponse();
+    if (response.status >= 500) {
+      const cached = await caches.match(request, { ignoreSearch: true });
+      return cached || offlineResponse();
+    }
     return response;
   } catch {
-    return offlineResponse();
+    const cached = await caches.match(request, { ignoreSearch: true });
+    return cached || offlineResponse();
   }
 }
 

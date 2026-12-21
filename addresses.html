@@ -32,6 +32,7 @@
       <nav class="main-nav" aria-label="Навигация">
         <a href="index.html">Главная</a>
         <a href="catalog.html">Каталог</a>
+        <a href="favorites.html">Избранное</a>
         <a href="account.html#orders">Заказы</a>
       </nav>
       <div class="header-actions">
@@ -79,22 +80,30 @@
               <div class="buyer-field">
                 <label for="addressLabel">Название <span>необязательно</span></label>
                 <input id="addressLabel" name="label" type="text" maxlength="80" placeholder="Дом, работа">
+                <div class="address-label-presets" role="group" aria-label="Тип адреса" data-address-label-presets>
+                  <button class="address-label-preset" type="button" data-address-label-preset="Дом" aria-pressed="false">Дом</button>
+                  <button class="address-label-preset" type="button" data-address-label-preset="Работа" aria-pressed="false">Работа</button>
+                  <button class="address-label-preset" type="button" data-address-label-preset="Другой" aria-pressed="false">Другой</button>
+                </div>
               </div>
               <div class="buyer-field">
                 <label for="addressCity">Город</label>
-                <input id="addressCity" name="city" type="text" maxlength="120" required placeholder="Сатпаев">
+                <input id="addressCity" name="city" type="text" maxlength="120" required placeholder="Сатпаев" autocomplete="address-level2">
+                <p class="buyer-field-error" data-address-error-for="city" hidden>Укажите город</p>
               </div>
               <div class="buyer-field">
                 <label for="addressStreet">Улица</label>
-                <input id="addressStreet" name="street" type="text" maxlength="200" required placeholder="Мангилик Ел">
+                <input id="addressStreet" name="street" type="text" maxlength="200" required placeholder="Мангилик Ел" autocomplete="address-line1">
+                <p class="buyer-field-error" data-address-error-for="street" hidden>Укажите улицу</p>
               </div>
               <div class="form-row">
                 <div class="buyer-field">
                   <label for="addressHouse">Дом</label>
-                  <input id="addressHouse" name="house" type="text" maxlength="40" required placeholder="17">
+                  <input id="addressHouse" name="house" type="text" maxlength="40" required placeholder="17" autocomplete="address-line2">
+                  <p class="buyer-field-error" data-address-error-for="house" hidden>Укажите дом</p>
                 </div>
                 <div class="buyer-field">
-                  <label for="addressApartment">Квартира</label>
+                  <label for="addressApartment">Квартира/офис</label>
                   <input id="addressApartment" name="apartment" type="text" maxlength="40" placeholder="42">
                 </div>
               </div>

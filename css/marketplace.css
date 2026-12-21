@@ -874,7 +874,20 @@ body { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
 }
 
 .mk-search-section {
+  position: relative;
   margin: 0 0 18px;
+}
+.mk-featured-product {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: min(302px, 100%);
+}
+.mk-featured-product .hero-product-card {
+  position: static;
+  left: auto;
+  bottom: auto;
+  width: 100%;
 }
 .mk-search-combobox { width: min(620px, 100%); }
 .mk-search-combobox .mk-search { width: 100%; }
@@ -896,6 +909,15 @@ body { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
 }
 
 /* Categories: one compact swipeable row on phones, grid on desktop. */
+@media (max-width: 980px) {
+  .mk-featured-product {
+    position: static;
+    width: 100%;
+    max-width: 360px;
+    margin-top: 14px;
+  }
+}
+
 @media (max-width: 860px) {
   .mk-home { padding-top: 12px; }
   .mk-search-section { margin-bottom: 16px; }

@@ -217,12 +217,15 @@
     await syncLocalToServer();
     const localOrder = payload.order;
     const customer = localOrder.customer || {};
+    const isPickup = customer.method === "pickup";
     const body = {
       customer: { name: customer.name, phone: customer.phone, city: customer.city, address: customer.address, method: customer.method, payment: customer.payment, comment: customer.comment },
       paymentMethod: paymentMethodCode(customer.payment),
-      deliveryDate: localOrder.deliveryDate || "",
-      deliveryWindowStart: localOrder.deliveryWindowStart || "",
-      deliveryWindowEnd: localOrder.deliveryWindowEnd || "",
+      ...(isPickup ? {} : {
+        deliveryDate: localOrder.deliveryDate || "",
+        deliveryWindowStart: localOrder.deliveryWindowStart || "",
+        deliveryWindowEnd: localOrder.deliveryWindowEnd || ""
+      }),
       expectedTotalMinor: Math.round(Number(localOrder.total) * 100)
     };
     const key = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : String(Date.now()) + Math.random();

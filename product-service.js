@@ -47,6 +47,25 @@ async function ping(timeoutMs = 2500) {
   await getPool().query({ text: "SELECT 1", query_timeout: Math.max(1, Number(timeoutMs) || 2500) });
 }
 
+function expectedUpdatedAtTime(value) {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") {
+    throw Object.assign(new Error("Некорректная версия товара"), { status: 400, code: "INVALID_PRODUCT_VERSION" });
+  }
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) {
+    throw Object.assign(new Error("Некорректная версия товара"), { status: 400, code: "INVALID_PRODUCT_VERSION" });
+  }
+  return parsed;
+}
+
+function productVersionConflict() {
+  return Object.assign(
+    new Error("Товар был изменён другим пользователем. Обновите данные и повторите попытку."),
+    { status: 409, code: "PRODUCT_VERSION_CONFLICT" }
+  );
+}
+
 function moneyToMinor(value) {
   const number = Number(value);
   if (!Number.isFinite(number) || number < 0) throw Object.assign(new Error("Некорректная цена"), { status: 400 });
@@ -60,6 +79,48 @@ function text(value, max) {
 }
 
 const HOME_SECTIONS = ["superprice", "popular", "new", "recommended"];
+
+const CYRILLIC_TO_LATIN = {
+  "а": "a", "ә": "a", "б": "b", "в": "v", "г": "g", "ғ": "g", "д": "d",
+  "е": "e", "ё": "e", "ж": "zh", "з": "z", "и": "i", "й": "y", "к": "k",
+  "қ": "q", "л": "l", "м": "m", "н": "n", "ң": "n", "о": "o", "ө": "o",
+  "п": "p", "р": "r", "с": "s", "т": "t", "у": "u", "ұ": "u", "ү": "u",
+  "ф": "f", "х": "kh", "һ": "h", "ц": "ts", "ч": "ch", "ш": "sh",
+  "щ": "shch", "ъ": "", "ы": "y", "і": "i", "ь": "", "э": "e",
+  "ю": "yu", "я": "ya"
+};
+
+function transliterateCyrillic(value) {
+  return String(value == null ? "" : value)
+    .toLowerCase()
+    .split("")
+    .map((char) => Object.prototype.hasOwnProperty.call(CYRILLIC_TO_LATIN, char) ? CYRILLIC_TO_LATIN[char] : char)
+    .join("");
+}
+
+function slugifyProductId(value, maxLength = 120) {
+  const limit = Math.max(1, Math.min(120, Number(maxLength) || 120));
+  const latin = transliterateCyrillic(value).normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  const slug = latin.replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return (slug.slice(0, limit).replace(/-+$/g, "") || "product").slice(0, limit);
+}
+
+async function availableLegacyId(client, storeId, base) {
+  let suffix = 1;
+  while (suffix <= 100000) {
+    const suffixText = suffix === 1 ? "" : "-" + suffix;
+    const room = Math.max(1, 120 - suffixText.length);
+    const stem = base.slice(0, room).replace(/-+$/g, "") || "product";
+    const candidate = stem + suffixText;
+    const existing = await client.query(
+      "SELECT 1 FROM public.products WHERE store_id=$1 AND legacy_id=$2 LIMIT 1",
+      [storeId, candidate]
+    );
+    if (!existing.rowCount) return candidate;
+    suffix += 1;
+  }
+  throw Object.assign(new Error("Не удалось сгенерировать ID товара"), { status: 500 });
+}
 
 function metadataObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) ? value : {};
@@ -95,6 +156,7 @@ function publicProduct(row) {
     description: row.description_ru || "",
     descriptionKz: row.description_kk || "",
     details: Array.isArray(row.details) ? row.details : [],
+    detailsKz: Array.isArray(row.details_kk) ? row.details_kk : [],
     sizes: [],
     homeSections: home.homeSections,
     homeOrder: home.homeOrder
@@ -129,7 +191,7 @@ const SELECT_COLUMNS = `
   p.id, p.legacy_id, p.status, p.package_label, p.base_price_minor,
   p.compare_at_price_minor, p.badge_code, p.metadata, p.updated_at,
   pt.name AS name_ru, pt.description AS description_ru, pt.details,
-  ptk.name AS name_kk, ptk.description AS description_kk,
+  ptk.name AS name_kk, ptk.description AS description_kk, ptk.details AS details_kk,
   ct.name AS category_ru, c.code AS category_code,
   pi.storage_key AS image_path
 `;
@@ -345,17 +407,18 @@ async function updateCategory(storeId, id, body = {}) {
   }
 }
 
-async function categoryFor(storeId, category) {
+async function categoryFor(storeId, category, options = {}) {
   const value = text(category, 120);
   if (!value) throw Object.assign(new Error("Укажите категорию"), { status: 400 });
+  const allowInactive = Boolean(options && options.allowInactive);
   const result = await getPool().query(
     `SELECT c.id, ct.name
        FROM public.categories c
        JOIN public.category_translations ct
          ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
-      WHERE c.store_id=$1 AND c.is_active AND (c.code=$2 OR ct.name=$2)
+      WHERE c.store_id=$1 AND ($3::boolean OR c.is_active) AND (c.code=$2 OR ct.name=$2)
       LIMIT 1`,
-    [storeId, value]
+    [storeId, value, allowInactive]
   );
   if (!result.rows[0]) throw Object.assign(new Error("Категория не найдена"), { status: 400 });
   return result.rows[0];
@@ -449,7 +512,7 @@ function normalizeInput(body) {
   const badge = text(body.badge, 40);
   const color = text(body.color || body.unit || body.packageLabel, 80);
   const image = imagePath(body.image);
-  const status = ["active", "draft", "archived"].includes(body.status) ? body.status : "active";
+  const status = ["active", "draft", "archived"].includes(body.status) ? body.status : null;
   const homeSections = Object.prototype.hasOwnProperty.call(body, "homeSections")
     ? normalizeHomeSections(body.homeSections) : undefined;
   const homeOrder = Object.prototype.hasOwnProperty.call(body, "homeOrder")
@@ -470,16 +533,33 @@ function normalizeInput(body) {
 
 async function upsert(storeId, body, legacyIdOverride) {
   const data = normalizeInput(body);
+  const expectedVersion = expectedUpdatedAtTime(body && body.expectedUpdatedAt);
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
-    const category = await categoryFor(storeId, data.category);
-    const legacyId = text(legacyIdOverride || body.id || body.legacyId || data.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, ""), 120);
+    const explicitId = text(legacyIdOverride || body.id || body.legacyId || "", 120);
+    const autoGenerated = !explicitId;
+    let legacyId = explicitId;
+    if (autoGenerated) {
+      const base = slugifyProductId(data.name);
+      await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", ["nissomarket:product-id:" + storeId + ":" + base]);
+      legacyId = await availableLegacyId(client, storeId, base);
+    }
     if (!legacyId) throw Object.assign(new Error("Укажите ID товара"), { status: 400 });
-    const existing = await client.query(
-      "SELECT id, metadata FROM public.products WHERE store_id=$1 AND legacy_id=$2 FOR UPDATE",
-      [storeId, legacyId]
-    );
+    const existing = autoGenerated
+      ? { rows: [] }
+      : await client.query(
+        "SELECT id, metadata, status, updated_at FROM public.products WHERE store_id=$1 AND legacy_id=$2 FOR UPDATE",
+        [storeId, legacyId]
+      );
+    if (expectedVersion !== null) {
+      if (!existing.rows[0]) throw productVersionConflict();
+      if (new Date(existing.rows[0].updated_at).getTime() !== expectedVersion) {
+        throw productVersionConflict();
+      }
+    }
+    const category = await categoryFor(storeId, data.category, { allowInactive: Boolean(existing.rows[0]) });
+    const status = data.status || (existing.rows[0] ? existing.rows[0].status : "active");
     const metadata = metadataObject(existing.rows[0] ? existing.rows[0].metadata : null);
     if (data.homeSections !== undefined) {
       if (data.homeSections === null) delete metadata.homeSections;
@@ -496,7 +576,7 @@ async function upsert(storeId, body, legacyIdOverride) {
         `UPDATE public.products SET category_id=$3, status=$4, package_label=$5,
           base_price_minor=$6, compare_at_price_minor=$7, badge_code=$8, metadata=$9, updated_at=now()
          WHERE id=$1 AND store_id=$2`,
-        [productId, storeId, category.id, data.status, data.color, data.priceMinor, data.oldPriceMinor, data.badge, JSON.stringify(metadata)]
+        [productId, storeId, category.id, status, data.color, data.priceMinor, data.oldPriceMinor, data.badge, JSON.stringify(metadata)]
       );
     } else {
       const inserted = await client.query(
@@ -504,7 +584,7 @@ async function upsert(storeId, body, legacyIdOverride) {
           base_price_minor, compare_at_price_minor, currency, badge_code, metadata)
          VALUES ($1,$2,$3,$4,'piece',$5,$6,$7,'KZT',$8,$9::jsonb)
          RETURNING id`,
-        [storeId, category.id, legacyId, data.status, data.color, data.priceMinor, data.oldPriceMinor, data.badge, JSON.stringify(metadata)]
+        [storeId, category.id, legacyId, status, data.color, data.priceMinor, data.oldPriceMinor, data.badge, JSON.stringify(metadata)]
       );
       productId = inserted.rows[0].id;
     }
@@ -564,5 +644,5 @@ async function close() { if (pool) await pool.end(); }
 module.exports = {
   ping, poolStats, listPublic, listAdmin, listPublicCategories, listAdminCategories,
   createCategory, updateCategory, upsert, archive, close, imagePath, imageInfo, normalizeInput,
-  categoryFor, publicProduct, adminProduct, moneyToMinor
+  categoryFor, publicProduct, adminProduct, moneyToMinor, slugifyProductId, transliterateCyrillic
 };

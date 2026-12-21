@@ -85,28 +85,71 @@ async function createOrderFor(account, {
   itemName = product.name,
   orderNumber = null,
   address = "Сатпаев, Синтетическая улица, 1",
-  totalMinor = null
+  totalMinor = null,
+  subtotalMinor = null,
+  deliveryMinor = 0,
+  status = "confirmed",
+  paymentMethod = null,
+  deliveryDate = null,
+  deliveryWindowStart = null,
+  deliveryWindowEnd = null,
+  items = null,
+  allowEmptyItems = false
 } = {}) {
   const orderId = crypto.randomUUID();
   const deliveryAddress = delivery ? JSON.stringify({ address }) : null;
-  const orderTotal = totalMinor == null ? product.priceMinor : totalMinor;
+  const customItems = Array.isArray(items) && (items.length || allowEmptyItems) ? items : null;
+  const normalizedItems = customItems
+    ? customItems.map((item) => ({
+        productId: item.productId,
+        variantId: item.variantId,
+        sku: item.sku,
+        name: item.name || itemName,
+        unitLabel: item.unitLabel || variant.unit_label,
+        quantity: Math.max(1, Number(item.quantity) || 1),
+        unitPriceMinor: Number(item.unitPriceMinor) || 0
+      }))
+    : [{
+        productId: product.id,
+        variantId: variant.id,
+        sku: variant.sku,
+        name: itemName,
+        unitLabel: variant.unit_label,
+        quantity: 1,
+        unitPriceMinor: 0
+      }];
+  const itemCount = normalizedItems.reduce((sum, item) => sum + item.quantity, 0);
+  const itemsSubtotal = normalizedItems.reduce((sum, item) => sum + item.unitPriceMinor * item.quantity, 0);
+  const subtotalValue = subtotalMinor == null
+    ? (totalMinor == null ? (customItems ? itemsSubtotal : product.priceMinor) : Number(totalMinor))
+    : Number(subtotalMinor);
+  const deliveryValue = Number(deliveryMinor) || 0;
+  const totalValue = totalMinor == null ? subtotalValue + deliveryValue : Number(totalMinor);
   await admin.query(
     `INSERT INTO public.orders
        (id, store_id, order_number, customer_id, status, payment_status, fulfillment_type, locale, currency,
         subtotal_minor, discount_minor, delivery_minor, total_minor, item_count, customer_name, customer_phone,
-        delivery_address, comment, idempotency_key, placed_at)
-     VALUES ($1,$2,$3,$4,'confirmed','paid',$5,'ru','KZT',$6,0,0,$6,1,$7,$8,
-             $9::jsonb,$10,$11, now() - make_interval(secs => $12))`,
-    [orderId, fx.STORE_ID, orderNumber || "FE-" + crypto.randomUUID(), account.id, delivery ? "delivery" : "pickup",
-      orderTotal, customerName, account.phone, deliveryAddress, comment, "frontend-" + crypto.randomUUID(), secondsAgo]
+        delivery_address, comment, idempotency_key, placed_at, payment_method, delivery_date,
+        delivery_window_start, delivery_window_end)
+     VALUES ($1,$2,$3,$4,$5,'paid',$6,'ru','KZT',$7,0,$8,$9,$20,$10,$11,
+             $12::jsonb,$13,$14, now() - make_interval(secs => $15), $16, $17, $18, $19)`,
+    [orderId, fx.STORE_ID, orderNumber || "FE-" + crypto.randomUUID(), account.id, status,
+      delivery ? "delivery" : "pickup", subtotalValue, deliveryValue, totalValue,
+      customerName, account.phone, deliveryAddress, comment, "frontend-" + crypto.randomUUID(),
+      secondsAgo, paymentMethod, deliveryDate, deliveryWindowStart, deliveryWindowEnd, itemCount]
   );
-  await admin.query(
-    `INSERT INTO public.order_items
-       (store_id, order_id, line_no, product_id, variant_id, sku, name_ru, unit_label, quantity,
-        unit_price_minor, line_subtotal_minor, line_discount_minor, line_total_minor)
-     VALUES ($1,$2,1,$3,$4,$5,$6,$7,1,$8,$8,0,$8)`,
-    [fx.STORE_ID, orderId, product.id, variant.id, variant.sku, itemName, variant.unit_label, orderTotal]
-  );
+  for (const [index, item] of normalizedItems.entries()) {
+    const unitPrice = customItems ? item.unitPriceMinor : subtotalValue;
+    const lineTotal = unitPrice * item.quantity;
+    await admin.query(
+      `INSERT INTO public.order_items
+         (store_id, order_id, line_no, product_id, variant_id, sku, name_ru, unit_label, quantity,
+          unit_price_minor, line_subtotal_minor, line_discount_minor, line_total_minor)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$11)`,
+      [fx.STORE_ID, orderId, index + 1, item.productId, item.variantId, item.sku, item.name, item.unitLabel,
+        item.quantity, unitPrice, lineTotal]
+    );
+  }
   if (claim) {
     await admin.query(
       "INSERT INTO public.customer_order_claims(order_id, customer_id, claim_method) VALUES ($1,$2,'session')",
@@ -114,6 +157,60 @@ async function createOrderFor(account, {
     );
   }
   return orderId;
+}
+
+async function createHistoryProduct(name, priceMinor = 4900) {
+  const category = await fx.createCategory(admin, "history-" + crypto.randomUUID());
+  const item = await fx.createProduct(admin, { categoryId: category.id, name, priceMinor });
+  const variantResult = await admin.query(
+    "SELECT id, sku, unit_label FROM public.product_variants WHERE product_id=$1 AND is_default",
+    [item.id]
+  );
+  return { ...item, variant: variantResult.rows[0] };
+}
+
+function historyOrderItem(item, quantity = 1) {
+  return {
+    productId: item.id,
+    variantId: item.variant.id,
+    sku: item.variant.sku,
+    name: item.name,
+    unitLabel: item.variant.unit_label,
+    quantity,
+    unitPriceMinor: item.priceMinor
+  };
+}
+
+async function readBrowserCart(page) {
+  return page.evaluate(() => {
+    const cart = JSON.parse(localStorage.getItem("nissomarket_cart_v1") || "[]");
+    return cart.filter((line) => line && line.id && Number(line.qty) > 0)
+      .map((line) => [line.id, Number(line.qty)]).sort();
+  });
+}
+
+async function readServerCart(page) {
+  return page.evaluate(async () => {
+    const token = localStorage.getItem("nissomarket_cart_token_v1");
+    if (!token) return [];
+    const response = await fetch("/api/cart", { headers: { "X-Cart-Token": token } });
+    if (!response.ok) return [];
+    const data = await response.json();
+    return ((data.cart && data.cart.items) || []).map((item) => [item.productId, Number(item.quantity)]).sort();
+  });
+}
+
+async function seedStorefrontCart(page, itemId, qty = 1) {
+  await page.goto(app.base + "/index.html");
+  await page.waitForFunction((id) => {
+    return Boolean(window.NissoStore && window.NissoStore.getProducts().some((item) => item.id === id));
+  }, itemId);
+  await page.evaluate((item) => window.NissoStore.addToCart(item.id, null, item.qty), { id: itemId, qty });
+}
+
+async function orderCountFor(account) {
+  const result = await admin.query("SELECT count(*)::int AS count FROM public.orders WHERE customer_id=$1", [account.id]);
+  return result.rows[0].count;
 }
 
 async function newPage(options = {}) {
@@ -341,6 +438,8 @@ test("account order history paginates and order details stay owner-only", { time
     assert.match(detailText, /Синтетический товар кабинета/);
     assert.match(detailText, /Сатпаев, Синтетическая улица, 1/);
     assert.equal(detailText.includes("Order Recipient"), true);
+    assert.match(detailText, /Способ оплаты/i);
+    assert.match(detailText, /Не указан/i);
     assert.equal(detailText.includes(owner.phone), false);
     assert.equal(detailText.includes(foreign.phone), false);
 
@@ -840,12 +939,19 @@ test("service worker removes a pre-seeded private v25 cache and keeps offline fa
       }
       return { names, paths };
     });
-    assert.ok(cacheState.names.includes("nissomarket-static-v29"));
+    assert.ok(cacheState.names.includes("nissomarket-static-v39"));
     assert.equal(cacheState.names.includes("nissomarket-static-v25"), false);
+    assert.ok(cacheState.paths.includes("/js/favorites-store.js"));
+    assert.ok(cacheState.paths.includes("/js/favorites-ui.js"));
+    assert.ok(cacheState.paths.includes("/favorites.html"));
+    assert.ok(cacheState.paths.includes("/css/favorites.css"));
+    assert.ok(cacheState.paths.includes("/js/favorites-page.js"));
     assert.deepEqual(cacheState.paths.filter((path) => path.startsWith("/api/") ||
       ["/login.html", "/register.html", "/recovery.html", "/account.html", "/order.html", "/profile.html", "/orders.html"].includes(path)), []);
 
     await context.setOffline(true);
+    await page.goto(app.base + "/favorites.html", { waitUntil: "domcontentloaded" });
+    assert.equal((await page.locator("#favoritesTitle").innerText()).trim(), "Избранное");
     await page.goto(app.base + "/catalog.html", { waitUntil: "domcontentloaded" });
     assert.match(await page.locator("body").innerText(), /Нет подключения/);
     assert.equal(errors.length, 0, errors.join("; "));
@@ -1935,6 +2041,17 @@ test("authenticated checkout creates an account-claimed order visible in account
       });
       return result.address;
     });
+    const secondAddress = await page.evaluate(async () => {
+      const result = await window.NissoBuyer.api.createAddress({
+        label: "Офис",
+        city: "Сатпаев",
+        street: "Желтоксан",
+        house: "7",
+        apartment: "12",
+        isDefault: false
+      });
+      return result.address;
+    });
     await page.goto(app.base + "/index.html");
     await page.waitForFunction((id) => {
       return Boolean(window.NissoStore && window.NissoStore.getProducts().some((product) => product.id === id));
@@ -1958,6 +2075,12 @@ test("authenticated checkout creates an account-claimed order visible in account
     assert.equal(await page.locator("#customerAddress").isEditable(), false);
     assert.equal(await page.inputValue("#customerCity"), savedAddress.city);
     assert.equal(await page.locator("#customerCity").isEditable(), false);
+    assert.equal(await page.locator("[data-summary-method]").innerText(), "Доставка");
+    assert.match(await page.locator("[data-summary-address]").innerText(), /Мангилик Ел/);
+    await addressSelect.selectOption(secondAddress.id);
+    assert.equal(await page.inputValue("#customerAddress"), secondAddress.formattedAddress);
+    assert.equal(await page.locator("#customerAddress").isEditable(), false);
+    assert.match(await page.locator("[data-summary-address]").innerText(), /Желтоксан/);
     await addressSelect.selectOption("");
     assert.equal(await page.inputValue("#customerAddress"), "");
     assert.equal(await page.locator("#customerAddress").isEditable(), true);
@@ -1977,6 +2100,7 @@ test("authenticated checkout creates an account-claimed order visible in account
     const deliveryWindowStart = await deliverySlot.inputValue();
     const deliveryWindowEnd = await deliverySlot.locator("option:checked").getAttribute("data-end");
     assert.equal(await page.locator("[data-delivery-date-field]").isVisible(), true);
+    assert.match(await page.locator("[data-summary-window]").innerText(), /01\.01\.2099/);
     await page.fill("#customerComment", "authenticated UI checkout");
     await page.evaluate(() => { window.open = () => null; });
     const orderResponse = page.waitForResponse((response) => {
@@ -1997,6 +2121,8 @@ test("authenticated checkout creates an account-claimed order visible in account
     assert.match(orderNumber, /^NS-\d{8}-\d{6}$/);
     await page.locator("[data-success-modal].is-open").waitFor({ state: "visible" });
     assert.equal((await page.locator("[data-success-id]").innerText()).trim(), orderNumber);
+    assert.equal(await page.locator("[data-success-method]").innerText(), "Доставка");
+    assert.equal(await page.locator("[data-success-order-link]").getAttribute("href"), "order.html?id=" + orderBody.order.id);
     assert.equal((await page.locator("[data-success-wa]").getAttribute("href")).includes(encodeURIComponent(orderNumber)), true);
     const message = await page.locator("[data-copy-order]").getAttribute("data-order-message");
     assert.equal(message.includes("№ " + orderNumber), true);
@@ -2287,6 +2413,8 @@ test("guest pickup history shows order metadata and opens token-protected detail
     assert.equal(body.order.fulfillmentType, "pickup");
     assert.equal(body.order.deliveryDate, null);
     await page.locator("[data-success-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-success-method]").innerText(), "Самовывоз");
+    assert.equal(await page.locator("[data-success-order-link]").getAttribute("href"), "order.html?id=" + body.order.id);
 
     const local = await page.evaluate((orderId) => {
       return window.NissoOrderStore.readOrders().find((order) => order.serverId === orderId);
@@ -2338,6 +2466,25 @@ test("guest pickup history shows order metadata and opens token-protected detail
     assert.ok(detailText.includes(body.order.number));
     assert.match(detailText, /Самовывоз/);
     assert.ok(detailText.includes("Guest Pickup History"));
+    assert.equal(await page.locator("[data-order-status]").first().innerText(), "Ожидает");
+    assert.match(detailText, /Заказ получен и ожидает подтверждения магазином\./);
+    assert.match(detailText, /Способ оплаты/i);
+    assert.match(detailText, /Наличные/);
+    assert.match(detailText, /Статус оплаты/i);
+    assert.match(detailText, /Не оплачен/);
+    assert.match(detailText, /Пункт самовывоза/i);
+    assert.match(detailText, /Сатпаев, ул\. Мангилик Ел, 17 — Nissomarket/);
+    assert.match(detailText, /Нет фото/i);
+    assert.match(detailText, /Количество:\s*1/);
+    assert.match(detailText, /Фасовка:\s*1 кг/);
+    assert.match(detailText, /Цена за единицу:/);
+    assert.match(detailText, /Стоимость/i);
+    const expectedPrice = new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(product.priceMinor / 100) + " ₸";
+    assert.ok(detailText.includes(expectedPrice));
+    assert.ok(detailText.includes("Бесплатно"));
+    assert.equal(await page.locator("[data-order-item]").count(), 1);
+    assert.equal(await page.locator(".buyer-order-item-media.is-image-missing").count(), 1);
+    assert.equal(await page.locator(".buyer-order-item-media .card-photo-fallback").isVisible(), true);
     assert.equal(await page.locator(".buyer-back").getAttribute("href"), "orders.html");
     assert.equal(errors.length, 0, errors.join("; "));
   } finally {
@@ -2413,6 +2560,1190 @@ test("authorized pickup history shows number, date, method and total", { timeout
     const detailText = (await page.locator("[data-order-detail]").innerText()).replace(/\u00a0/g, " ");
     assert.ok(detailText.includes(orderNumber));
     assert.match(detailText, /Самовывоз/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("order details show delivery schedule, payment, item breakdown and image fallback", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  const subtotalMinor = Number(product.priceMinor);
+  const deliveryMinor = 99000;
+  const totalMinor = subtotalMinor + deliveryMinor;
+  const orderId = await createOrderFor(account, {
+    subtotalMinor,
+    deliveryMinor,
+    paymentMethod: "cash",
+    deliveryDate: "2099-01-01",
+    deliveryWindowStart: "2099-01-01T04:00:00.000Z",
+    deliveryWindowEnd: "2099-01-01T06:00:00.000Z"
+  });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    await page.goto(app.base + "/order.html?id=" + orderId);
+    const detail = page.locator("[data-order-detail]");
+    await detail.waitFor({ state: "visible" });
+    const badge = page.locator("[data-order-status]").first();
+    assert.equal(await badge.innerText(), "Подтверждён");
+    assert.equal(await badge.getAttribute("data-tone"), "progress");
+    assert.equal(await page.locator("[data-order-status-description]").innerText(), "Магазин подтвердил заказ и передал его в обработку.");
+
+    const text = (await detail.innerText()).replace(/\u00a0/g, " ");
+    assert.match(text, /Оформлен:/);
+    assert.match(text, /Способ получения/i);
+    assert.match(text, /Доставка/);
+    assert.match(text, /Способ оплаты/i);
+    assert.match(text, /Наличные/);
+    assert.match(text, /Статус оплаты/i);
+    assert.match(text, /Оплачен/);
+    assert.match(text, /Получатель/i);
+    assert.match(text, /Order Recipient/);
+    assert.match(text, /Дата и интервал/i);
+    assert.match(text, /01\.01\.2099, 09:00–11:00/);
+    assert.match(text, /Адрес доставки/i);
+    assert.match(text, /Сатпаев, Синтетическая улица, 1/);
+    assert.match(text, /Синтетический товар кабинета/);
+    assert.match(text, /Количество:\s*1/);
+    assert.match(text, /Фасовка:\s*1 кг/);
+    const expectedSubtotal = (new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(subtotalMinor / 100) + " ₸").replace(/\u00a0/g, " ");
+    const expectedTotal = (new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 0 }).format(totalMinor / 100) + " ₸").replace(/\u00a0/g, " ");
+    assert.ok(text.includes(expectedSubtotal));
+    assert.ok(text.includes("990 ₸"));
+    assert.ok(text.includes(expectedTotal));
+
+    const item = page.locator("[data-order-item]").first();
+    assert.equal(await item.locator(".buyer-order-item-media.is-image-missing").count(), 1);
+    assert.equal(await item.locator(".buyer-order-item-media .card-photo-fallback").isVisible(), true);
+    assert.match(await item.locator(".buyer-order-item-media .card-photo-fallback").innerText(), /Нет фото/i);
+    assert.match((await item.locator(".buyer-order-item-unit-price").innerText()).replace(/\u00a0/g, " "), /Цена за единицу:/);
+    assert.ok((await item.locator(".buyer-order-item-unit-price").innerText()).replace(/\u00a0/g, " ").includes(expectedSubtotal));
+    assert.match((await item.locator(".buyer-order-item-price").innerText()).replace(/\u00a0/g, " "), /Стоимость/i);
+    assert.ok((await item.locator(".buyer-order-item-price").innerText()).replace(/\u00a0/g, " ").includes(expectedSubtotal));
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("all main order statuses have clear labels, descriptions and visual tones", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const statuses = [
+    ["pending", "Ожидает", "warning", "Заказ получен и ожидает подтверждения магазином."],
+    ["confirmed", "Подтверждён", "progress", "Магазин подтвердил заказ и передал его в обработку."],
+    ["preparing", "Готовится", "progress", "Магазин собирает ваш заказ."],
+    ["ready", "Готов", "progress", "Заказ готов к получению или отправке."],
+    ["out_for_delivery", "В доставке", "progress", "Заказ передан курьеру и уже в пути."],
+    ["completed", "Завершён", "success", "Заказ выполнен. Спасибо, что выбрали Nissomarket!"],
+    ["cancelled", "Отменён", "danger", "Заказ отменён. Если это ошибка, свяжитесь с магазином."],
+    ["expired", "Истёк", "danger", "Срок действия заказа истёк. Свяжитесь с магазином для уточнения."]
+  ];
+  const orders = [];
+  for (const [code] of statuses) {
+    orders.push(await createOrderFor(account, { status: code }));
+  }
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    for (let index = 0; index < statuses.length; index += 1) {
+      const [code, label, tone, description] = statuses[index];
+      await page.goto(app.base + "/order.html?id=" + orders[index]);
+      await page.locator("[data-order-detail]").waitFor({ state: "visible" });
+      const badge = page.locator("[data-order-status]").first();
+      assert.equal(await badge.innerText(), label, code);
+      assert.equal(await badge.getAttribute("data-tone"), tone, code);
+      assert.equal(await page.locator("[data-order-status-description]").innerText(), description, code);
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("order details expose KZ status, payment, pickup and item labels", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  const orderId = await createOrderFor(account, { delivery: false });
+  await admin.query(
+    "UPDATE public.orders SET status='confirmed', payment_method='cash', payment_status='paid' WHERE id=$1",
+    [orderId]
+  );
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    await page.goto(app.base + "/order.html?id=" + orderId + "&lang=kz");
+    const detail = page.locator("[data-order-detail]");
+    await detail.waitFor({ state: "visible" });
+    const badge = page.locator("[data-order-status]").first();
+    assert.equal(await badge.innerText(), "Расталды");
+    assert.equal(await badge.getAttribute("data-tone"), "progress");
+    assert.equal(await page.locator("[data-order-status-description]").innerText(), "Дүкен тапсырысты растап, өңдеуге жіберді.");
+
+    const text = (await detail.innerText()).replace(/\u00a0/g, " ");
+    assert.match(text, /Рәсімделді/);
+    assert.match(text, /Алу тәсілі/i);
+    assert.match(text, /Өзі алып кету/);
+    assert.match(text, /Төлем тәсілі/i);
+    assert.match(text, /Қолма-қол/);
+    assert.match(text, /Төлем күйі/i);
+    assert.match(text, /Төленді/);
+    assert.match(text, /Алушы/i);
+    assert.match(text, /Өзі алып кету пункті/i);
+    assert.match(text, /Сатпаев, Мәңгілік Ел көшесі, 17 — Nissomarket/);
+    assert.match(text, /Саны:\s*1/);
+    assert.match(text, /Қаптама:\s*1 кг/);
+    assert.match(text, /Бірлік бағасы:/);
+    assert.match(text, /Құны/i);
+    assert.match(text, /Фото жоқ/i);
+    assert.match(text, /Тауарлар/);
+    assert.match(text, /Жеткізу/);
+    assert.match(text, /Барлығы/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("order details handle loading, API failure and guest access states without disclosure", { timeout: 90000 }, async () => {
+  const account = await createBuyerAccount();
+  const orderNumber = "FE-ORDER-ACCESS";
+  const orderId = await createOrderFor(account, { orderNumber });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  let delayed = false;
+  try {
+    await loginUi(page, account);
+    await page.route("**/api/customer-account/orders/*", async (route) => {
+      if (!delayed) {
+        delayed = true;
+        await new Promise((resolve) => setTimeout(resolve, 450));
+      }
+      await route.continue();
+    });
+    await page.goto(app.base + "/order.html?id=" + orderId);
+    await page.locator("[data-order-loading]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-order-loading]").innerText(), /Загрузка заказа/);
+    await page.locator("[data-order-detail]").waitFor({ state: "visible" });
+    await page.unroute("**/api/customer-account/orders/*");
+
+    await page.route("**/api/customer-account/orders/*", (route) => route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Сервис временно недоступен" })
+    }));
+    await page.goto(app.base + "/order.html?id=" + orderId);
+    const errorBox = page.locator("[data-order-error]");
+    await errorBox.waitFor({ state: "visible" });
+    assert.match(await errorBox.innerText(), /Сервис временно недоступен\./);
+    assert.equal(await page.locator("[data-order-detail]").isHidden(), true);
+    assert.equal((await page.locator("body").innerText()).includes(orderNumber), false);
+    await page.unroute("**/api/customer-account/orders/*");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+
+  const guest = await browser.newContext();
+  const guestPage = await guest.newPage();
+  const guestErrors = [];
+  guestPage.on("pageerror", (error) => guestErrors.push(String(error)));
+  try {
+    await guestPage.goto(app.base + "/order.html?id=" + orderId);
+    const errorBox = guestPage.locator("[data-order-error]");
+    await errorBox.waitFor({ state: "visible" });
+    const text = await errorBox.innerText();
+    assert.match(text, /Заказ недоступен/);
+    assert.equal(await guestPage.locator("[data-order-detail]").isHidden(), true);
+    assert.equal(await guestPage.locator("[data-order-detail]").innerText(), "");
+    assert.equal((await guestPage.locator("body").innerText()).includes(orderNumber), false);
+    assert.equal(await errorBox.locator("a").getAttribute("href"), "login.html");
+    assert.match(guestPage.url(), /order\.html\?id=/);
+    assert.equal(guestErrors.length, 0, guestErrors.join("; "));
+  } finally {
+    await guest.close();
+  }
+});
+
+test("buyer dashboard shows greeting, active order, three recent orders and quick actions", { timeout: 90000 }, async () => {
+  const account = await createBuyerAccount();
+  const completedId = await createOrderFor(account, { status: "completed", orderNumber: "DASH-COMPLETED", totalMinor: 150000, secondsAgo: 0 });
+  const activeId = await createOrderFor(account, { status: "confirmed", orderNumber: "DASH-ACTIVE", totalMinor: 120000, secondsAgo: 10 });
+  const olderId = await createOrderFor(account, { status: "pending", orderNumber: "DASH-OLDER", totalMinor: 110000, secondsAgo: 20 });
+  const cancelledId = await createOrderFor(account, { status: "cancelled", orderNumber: "DASH-CANCELLED", totalMinor: 90000, secondsAgo: 30 });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-dashboard-active-order]").waitFor({ state: "visible" });
+    const greeting = await page.locator(".buyer-dashboard-greeting").innerText();
+    assert.match(greeting, /Здравствуйте/);
+    assert.match(greeting, /Frontend Account Name/);
+    assert.equal(await page.locator("[data-dashboard-phone]").innerText(), account.phone);
+    assert.match(await page.locator(".buyer-dashboard-account-verified").innerText(), /Телефон подтверждён/i);
+
+    const activeSection = page.locator("[data-dashboard-active]");
+    const active = page.locator("[data-dashboard-active-order]");
+    assert.equal(await active.getAttribute("data-dashboard-active-order"), activeId);
+    const activeText = (await activeSection.innerText()).replace(/\u00a0/g, " ");
+    assert.match(activeText, /Активный заказ/i);
+    assert.ok(activeText.includes("DASH-ACTIVE"));
+    assert.match(activeText, /Подтверждён/);
+    assert.ok(activeText.includes("1 200 ₸"));
+    assert.ok(activeText.includes("Открыть заказ"));
+    assert.equal(activeText.includes("DASH-COMPLETED"), false);
+    assert.equal(await active.locator("a.btn").getAttribute("href"), `order.html?id=${activeId}`);
+
+    const latest = page.locator("[data-dashboard-order]");
+    await latest.first().waitFor({ state: "visible" });
+    assert.equal(await latest.count(), 3);
+    const latestIds = await latest.evaluateAll((els) => els.map((el) => el.getAttribute("data-dashboard-order")));
+    assert.deepEqual(latestIds, [completedId, activeId, olderId]);
+    const latestText = (await page.locator("[data-dashboard-latest]").innerText()).replace(/\u00a0/g, " ");
+    assert.ok(latestText.includes("DASH-COMPLETED"));
+    assert.ok(latestText.includes("DASH-ACTIVE"));
+    assert.ok(latestText.includes("DASH-OLDER"));
+    assert.equal(latestText.includes("DASH-CANCELLED"), false);
+    assert.match(latestText, /Завершён/);
+    assert.match(latestText, /Подтверждён/);
+    assert.match(latestText, /Ожидает/);
+    assert.ok(latestText.includes("1 500 ₸"));
+    assert.equal(await page.locator("[data-dashboard-all-orders]").getAttribute("href"), "#orders");
+
+    assert.equal(await page.locator('[data-dashboard-action="orders"]').getAttribute("href"), "#orders");
+    assert.equal(await page.locator('[data-dashboard-action="addresses"]').getAttribute("href"), "addresses.html");
+    assert.equal(await page.locator('[data-dashboard-action="profile"]').getAttribute("href"), "#profile");
+    assert.equal(await page.locator('[data-dashboard-action="catalog"]').getAttribute("href"), "catalog.html");
+    assert.equal(await page.locator("#profile").count(), 1);
+    assert.equal(await page.locator("[data-dashboard-recent]").isVisible(), true);
+
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `dashboard overflow at ${width}px`);
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer dashboard empty state and KZ labels are clear", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-dashboard-no-active]").waitFor({ state: "visible" });
+    const activeText = await page.locator("[data-dashboard-no-active]").innerText();
+    assert.match(activeText, /Сейчас нет активных заказов/);
+    assert.equal(await page.locator("[data-dashboard-no-active] a").getAttribute("href"), "catalog.html");
+    assert.equal(await page.locator("[data-dashboard-recent]").isHidden(), true);
+    assert.equal(await page.locator("[data-orders-empty]").isVisible(), true);
+
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "kz");
+    assert.match(await page.locator(".buyer-dashboard-greeting").innerText(), /Сәлеметсіз бе/);
+    assert.match(await page.locator(".buyer-dashboard-account-verified").innerText(), /Телефон расталды/i);
+    assert.match(await page.locator("[data-dashboard-no-active]").innerText(), /Қазір белсенді тапсырыстар жоқ/);
+    assert.match(await page.locator('[data-dashboard-action="orders"]').innerText(), /Менің тапсырыстарым/);
+    assert.match(await page.locator('[data-dashboard-action="addresses"]').innerText(), /Менің мекенжайларым/);
+    assert.match(await page.locator('[data-dashboard-action="profile"]').innerText(), /Профильді өңдеу/);
+    assert.match(await page.locator('[data-dashboard-action="catalog"]').innerText(), /Каталогқа өту/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer dashboard switches active and recent order content between RU and KZ", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  await createOrderFor(account, { status: "completed", orderNumber: "KZ-DONE", totalMinor: 140000, secondsAgo: 0 });
+  const activeId = await createOrderFor(account, { status: "confirmed", orderNumber: "KZ-ACTIVE", totalMinor: 120000, secondsAgo: 10 });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-dashboard-active-order]").waitFor({ state: "visible" });
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "kz");
+    assert.match(await page.locator("[data-dashboard-active]").innerText(), /Белсенді тапсырыс/i);
+    assert.match(await page.locator("[data-dashboard-active-order]").innerText(), /Расталды/);
+    assert.equal(await page.locator("[data-dashboard-active-order]").getAttribute("data-dashboard-active-order"), activeId);
+    assert.match(await page.locator("[data-dashboard-recent]").innerText(), /Соңғы тапсырыстар/);
+    assert.match(await page.locator("[data-dashboard-recent]").innerText(), /Барлық тапсырыстар/);
+    assert.match(await page.locator("[data-dashboard-latest]").innerText(), /Аяқталды/);
+    assert.match(await page.locator("[data-dashboard-latest]").innerText(), /Расталды/);
+
+    await page.locator('[data-lang="ru"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "ru");
+    assert.match(await page.locator("[data-dashboard-active]").innerText(), /Активный заказ/i);
+    assert.match(await page.locator("[data-dashboard-recent]").innerText(), /Последние заказы/);
+    assert.equal(await page.locator("[data-dashboard-active-order]").getAttribute("data-dashboard-active-order"), activeId);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer dashboard exposes loading and orders API error states", { timeout: 90000 }, async () => {
+  const account = await createBuyerAccount();
+  await createOrderFor(account, { status: "confirmed", orderNumber: "LOADING-ORDER" });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  let delayed = false;
+  try {
+    await loginUi(page, account);
+    await page.route("**/api/customer-account/orders?*", async (route) => {
+      if (!delayed) {
+        delayed = true;
+        await new Promise((resolve) => setTimeout(resolve, 450));
+      }
+      await route.continue();
+    });
+    await page.goto(app.base + "/account.html");
+    await page.locator("[data-dashboard-active] .buyer-loading").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-dashboard-active] .buyer-loading").innerText(), /Загрузка заказов/);
+    await page.locator("[data-dashboard-active-order]").waitFor({ state: "visible" });
+    await page.unroute("**/api/customer-account/orders?*");
+
+    await page.route("**/api/customer-account/orders?*", (route) => route.fulfill({
+      status: 503,
+      contentType: "application/json",
+      body: JSON.stringify({ error: "Сервис временно недоступен" })
+    }));
+    await page.goto(app.base + "/account.html");
+    await page.locator("[data-dashboard-error]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-dashboard-error]").innerText(), /Сервис временно недоступен\./);
+    assert.equal(await page.locator("[data-dashboard-recent]").isHidden(), true);
+    assert.equal(await page.locator("[data-orders-error]").isVisible(), true);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer dashboard quick actions navigate to existing sections and pages", { timeout: 90000 }, async () => {
+  const account = await createBuyerAccount();
+  await createOrderFor(account, { status: "pending", orderNumber: "QUICK-ACTION-ORDER" });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-dashboard-active-order]").waitFor({ state: "visible" });
+    await page.locator('[data-dashboard-action="orders"]').click();
+    await page.waitForURL((url) => url.pathname.endsWith("/account.html") && url.hash === "#orders");
+    await page.locator('[data-dashboard-action="profile"]').click();
+    await page.waitForURL((url) => url.pathname.endsWith("/account.html") && url.hash === "#profile");
+    await page.locator('[data-dashboard-action="addresses"]').click();
+    await page.waitForURL((url) => url.pathname.endsWith("/addresses.html"));
+    await page.goBack();
+    await page.locator("[data-account-content]").waitFor({ state: "visible" });
+    await page.locator('[data-dashboard-action="catalog"]').click();
+    await page.waitForURL((url) => url.pathname.endsWith("/catalog.html"));
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer dashboard treats completed orders as recent but not active", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  await createOrderFor(account, { status: "completed", orderNumber: "DASH-ONLY-COMPLETED", totalMinor: 130000, secondsAgo: 0 });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-dashboard-no-active]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-dashboard-no-active]").innerText(), /Сейчас нет активных заказов/);
+    assert.equal(await page.locator("[data-dashboard-recent]").isVisible(), true);
+    assert.equal(await page.locator("[data-dashboard-order]").count(), 1);
+    const latestText = (await page.locator("[data-dashboard-latest]").innerText()).replace(/\u00a0/g, " ");
+    assert.ok(latestText.includes("DASH-ONLY-COMPLETED"));
+    assert.match(latestText, /Завершён/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer history filters and search cover all orders without reloading", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const statuses = [
+    ["FILTER-ACTIVE-1", "confirmed", 0],
+    ["FILTER-DONE-1", "completed", 10],
+    ["FILTER-CANCELLED-1", "cancelled", 20],
+    ["FILTER-PENDING-1", "pending", 30],
+    ["FILTER-EXPIRED-1", "expired", 40],
+    ["FILTER-DONE-OLD", "completed", 50],
+    ["FILTER-ACTIVE-OLD", "preparing", 60],
+    ["FILTER-CANCELLED-OLD", "cancelled", 70]
+  ];
+  for (const [orderNumber, status, secondsAgo] of statuses) {
+    await createOrderFor(account, { orderNumber, status, secondsAgo, delivery: orderNumber === "FILTER-ACTIVE-1" });
+  }
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-orders-list] .buyer-order-card").first().waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-orders-list] .buyer-order-card").count(), 5);
+
+    const newestCard = page.locator(".buyer-order-card").filter({ hasText: "FILTER-ACTIVE-1" }).first();
+    const newestText = (await newestCard.innerText()).replace(/\u00a0/g, " ");
+    assert.match(newestText, /Дата создания/);
+    assert.match(newestText, /Доставка/);
+    assert.match(newestText, /Товаров: 1/);
+    assert.match(newestText, /Подтверждён/);
+    assert.equal(await page.locator("[data-repeat-order]").count(), 5);
+    assert.equal(await page.locator("[data-order-details]").count(), 5);
+    assert.match(await page.locator("[data-order-details]").first().innerText(), /Подробнее/i);
+    assert.match(await page.locator("[data-order-details]").first().getAttribute("href"), /^order\.html\?id=/);
+
+    let navigations = 0;
+    page.on("framenavigated", (frame) => {
+      if (frame === page.mainFrame()) navigations += 1;
+    });
+
+    await page.locator('[data-order-filter="active"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 3);
+    let listText = await page.locator("[data-orders-list]").innerText();
+    assert.ok(listText.includes("FILTER-ACTIVE-1"));
+    assert.ok(listText.includes("FILTER-PENDING-1"));
+    assert.ok(listText.includes("FILTER-ACTIVE-OLD"));
+    assert.equal(listText.includes("FILTER-DONE-1"), false);
+    assert.equal(listText.includes("FILTER-CANCELLED-1"), false);
+    assert.equal(await page.locator('[data-order-filter="active"]').getAttribute("aria-pressed"), "true");
+
+    await page.locator('[data-order-filter="completed"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 2);
+    listText = await page.locator("[data-orders-list]").innerText();
+    assert.ok(listText.includes("FILTER-DONE-1"));
+    assert.ok(listText.includes("FILTER-DONE-OLD"), "completed filter must include orders beyond the first loaded page");
+    assert.equal(listText.includes("FILTER-ACTIVE-1"), false);
+
+    await page.locator('[data-order-filter="cancelled"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 3);
+    listText = await page.locator("[data-orders-list]").innerText();
+    assert.ok(listText.includes("FILTER-CANCELLED-1"));
+    assert.ok(listText.includes("FILTER-CANCELLED-OLD"));
+    assert.ok(listText.includes("FILTER-EXPIRED-1"), "expired orders belong to the cancelled filter");
+    assert.equal(listText.includes("FILTER-ACTIVE-OLD"), false);
+
+    await page.locator('[data-order-filter="all"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 5);
+    assert.equal(await page.locator("[data-orders-next]").isEnabled(), true);
+    await page.locator("[data-orders-next]").click();
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 3);
+    assert.equal(await page.locator("[data-orders-prev]").isEnabled(), true);
+
+    await page.fill("[data-orders-search]", "filter-cancelled-old");
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 1);
+    assert.ok((await page.locator("[data-orders-list]").innerText()).includes("FILTER-CANCELLED-OLD"));
+
+    await page.fill("[data-orders-search]", "NO-SUCH-ORDER");
+    await page.locator("[data-orders-no-results]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-orders-no-results]").innerText(), /Заказы не найдены/);
+    assert.match(await page.locator("[data-orders-no-results]").innerText(), /Попробуйте изменить запрос или фильтр/);
+    assert.equal(await page.locator("[data-orders-empty]").isHidden(), true);
+
+    await page.locator('[data-order-filter="completed"]').click();
+    await page.fill("[data-orders-search]", "OLD");
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 1);
+    assert.ok((await page.locator("[data-orders-list]").innerText()).includes("FILTER-DONE-OLD"));
+
+    assert.equal(navigations, 0, "filtering and searching must not reload the page");
+    await page.locator("[data-order-details]").first().click();
+    await page.waitForURL(/order\.html\?id=/);
+    await page.locator("[data-order-detail]").waitFor({ state: "visible" });
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer history filter and search labels switch to KZ", { timeout: 90000 }, async () => {
+  const account = await createBuyerAccount();
+  await createOrderFor(account, { orderNumber: "KZ-HISTORY-CONFIRMED", status: "confirmed", secondsAgo: 0 });
+  await createOrderFor(account, { orderNumber: "KZ-HISTORY-DONE", status: "completed", secondsAgo: 10 });
+  await createOrderFor(account, { orderNumber: "KZ-HISTORY-CANCELLED", status: "cancelled", secondsAgo: 20 });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-orders-list] .buyer-order-card").first().waitFor({ state: "visible" });
+    await page.fill("[data-orders-search]", "NOPE");
+    await page.locator("[data-orders-no-results]").waitFor({ state: "visible" });
+
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "kz");
+    assert.equal((await page.locator('[data-order-filter="all"]').innerText()).trim(), "Барлық тапсырыстар");
+    assert.equal((await page.locator('[data-order-filter="active"]').innerText()).trim(), "Белсенді");
+    assert.equal((await page.locator('[data-order-filter="completed"]').innerText()).trim(), "Аяқталған");
+    assert.equal((await page.locator('[data-order-filter="cancelled"]').innerText()).trim(), "Бас тартылған");
+    assert.equal(await page.locator("[data-orders-search]").getAttribute("placeholder"), "Тапсырыс нөмірі бойынша іздеу");
+    assert.match(await page.locator("[data-orders-no-results]").innerText(), /Тапсырыстар табылмады/);
+    assert.match(await page.locator("[data-orders-no-results]").innerText(), /Сұранысты немесе сүзгіні өзгертіп көріңіз/);
+    assert.equal(await page.locator('[data-orders-no-results]').isVisible(), true);
+
+    await page.fill("[data-orders-search]", "");
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 3);
+    assert.equal(await page.locator('[data-orders-no-results]').isHidden(), true);
+    assert.equal((await page.locator("[data-repeat-order]").first().innerText()).trim(), "Тапсырысты қайталау");
+    assert.match(await page.locator("[data-orders-list]").innerText(), /Толығырақ/i);
+    assert.match(await page.locator("[data-orders-list]").innerText(), /Расталды/);
+    assert.match(await page.locator("[data-orders-list]").innerText(), /Аяқталды/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer history filter loading and API errors are visible", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  for (let index = 0; index < 6; index += 1) {
+    await createOrderFor(account, { status: "confirmed", orderNumber: "HISTORY-STATE-" + index, secondsAgo: index * 60 });
+  }
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.locator("[data-orders-list] .buyer-order-card").first().waitFor({ state: "visible" });
+    await page.route("**/api/customer-account/orders?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("limit") === "100") await new Promise((resolve) => setTimeout(resolve, 450));
+      try { await route.continue(); } catch {}
+    });
+    await page.locator('[data-order-filter="active"]').click();
+    await page.locator("[data-orders-loading]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-orders-loading]").innerText(), /Загрузка заказов/);
+    await page.waitForFunction(() => document.querySelectorAll("[data-orders-list] .buyer-order-card").length === 5);
+    await page.waitForFunction(() => {
+      const loading = document.querySelector("[data-orders-loading]");
+      return Boolean(loading && loading.hidden);
+    });
+    await page.unroute("**/api/customer-account/orders?*");
+
+    await page.reload();
+    await page.locator("[data-account-content]").waitFor({ state: "visible" });
+    await page.locator("[data-orders-list] .buyer-order-card").first().waitFor({ state: "visible" });
+    await page.route("**/api/customer-account/orders?*", async (route) => {
+      const url = new URL(route.request().url());
+      if (url.searchParams.get("limit") === "100") {
+        return route.fulfill({
+          status: 503,
+          contentType: "application/json",
+          body: JSON.stringify({ error: "Сервис временно недоступен" })
+        });
+      }
+      try { await route.continue(); } catch {}
+    });
+    await page.locator('[data-order-filter="completed"]').click();
+    await page.locator("[data-orders-error]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-orders-error]").innerText(), /Сервис временно недоступен/);
+    assert.equal(await page.locator("[data-orders-empty]").isHidden(), true);
+    assert.equal(await page.locator("[data-orders-no-results]").isHidden(), true);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer repeat order adds all available items to the existing synced cart", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const availableA = await createHistoryProduct("Available repeat item A", 5200);
+  const availableB = await createHistoryProduct("Available repeat item B", 7300);
+  const orderId = await createOrderFor(account, {
+    orderNumber: "REPEAT-ALL-AVAILABLE",
+    items: [historyOrderItem(availableA, 2), historyOrderItem(availableB, 1)]
+  });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await seedStorefrontCart(page, availableA.legacyId, 1);
+    await loginUi(page, account);
+    await page.locator(`[data-repeat-order="${orderId}"]`).waitFor({ state: "visible" });
+    const beforeOrders = await orderCountFor(account);
+
+    await page.locator(`[data-repeat-order="${orderId}"]`).click();
+    await page.locator("[data-orders-feedback]").waitFor({ state: "visible" });
+    const feedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(feedback, /Товары добавлены в корзину/);
+    assert.match(feedback, /Добавлено: 3 товара/);
+    assert.ok(feedback.includes(availableA.name));
+    assert.ok(feedback.includes(availableB.name));
+    assert.match(feedback, /× 2/);
+    assert.equal(await page.locator('[data-orders-feedback] [data-repeat-open-cart]').getAttribute("href"), "catalog.html?openCart=1");
+    assert.equal(await page.locator(`[data-repeat-order="${orderId}"]`).isEnabled(), true);
+
+    const expected = [[availableA.legacyId, 3], [availableB.legacyId, 1]].sort();
+    assert.deepEqual(await readBrowserCart(page), expected);
+    assert.deepEqual(await readServerCart(page), expected);
+    assert.equal(await orderCountFor(account), beforeOrders, "repeat order must not create a new order");
+
+    await page.locator('[data-orders-feedback] [data-repeat-open-cart]').click();
+    await page.waitForURL(/catalog\.html/);
+    await page.locator("[data-cart-drawer].is-open").waitFor({ state: "visible" });
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer repeat order adds available items and reports unavailable items in KZ", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const available = await createHistoryProduct("Available partial item", 6100);
+  const unavailable = await createHistoryProduct("Unavailable partial item", 6200);
+  const orderId = await createOrderFor(account, {
+    orderNumber: "REPEAT-PARTIAL",
+    items: [historyOrderItem(available, 2), historyOrderItem(unavailable, 1)]
+  });
+  await admin.query("UPDATE public.products SET status='archived' WHERE id=$1", [unavailable.id]);
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "kz");
+    await page.locator(`[data-repeat-order="${orderId}"]`).waitFor({ state: "visible" });
+    assert.equal((await page.locator(`[data-repeat-order="${orderId}"]`).innerText()).trim(), "Тапсырысты қайталау");
+    const beforeOrders = await orderCountFor(account);
+
+    await page.locator(`[data-repeat-order="${orderId}"]`).click();
+    await page.locator("[data-orders-feedback]").waitFor({ state: "visible" });
+    const feedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(feedback, /Қолжетімді тауарлар себетке қосылды/);
+    assert.match(feedback, /Қосылды: 2 тауар/);
+    assert.match(feedback, /Тапсырыстағы барлық тауарлар қосылған жоқ/);
+    assert.match(feedback, /Қолжетімсіз:/);
+    assert.ok(feedback.includes(unavailable.name));
+    assert.equal(await page.locator('[data-orders-feedback] [data-repeat-open-cart]').count(), 1);
+    const expected = [[available.legacyId, 2]];
+    assert.deepEqual(await readBrowserCart(page), expected);
+    assert.deepEqual(await readServerCart(page), expected);
+    assert.equal(await orderCountFor(account), beforeOrders);
+
+    await page.locator('[data-lang="ru"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "ru");
+    const russianFeedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(russianFeedback, /Доступные товары добавлены в корзину/);
+    assert.match(russianFeedback, /Добавлено: 2 товара/);
+    assert.match(russianFeedback, /Не все товары из заказа добавлены/);
+    assert.ok(russianFeedback.includes(unavailable.name));
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `repeat feedback overflow at ${width}px`);
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer repeat order reports all unavailable items and leaves the cart untouched", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const unavailable = await createHistoryProduct("Unavailable complete item", 8100);
+  const existingCartItem = await createHistoryProduct("Existing cart item", 8200);
+  const orderId = await createOrderFor(account, {
+    orderNumber: "REPEAT-ALL-UNAVAILABLE",
+    items: [historyOrderItem(unavailable, 2)]
+  });
+  await admin.query("UPDATE public.products SET status='archived' WHERE id=$1", [unavailable.id]);
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await seedStorefrontCart(page, existingCartItem.legacyId, 1);
+    await loginUi(page, account);
+    await page.locator(`[data-repeat-order="${orderId}"]`).waitFor({ state: "visible" });
+    const beforeOrders = await orderCountFor(account);
+
+    await page.locator(`[data-repeat-order="${orderId}"]`).click();
+    await page.locator("[data-orders-feedback]").waitFor({ state: "visible" });
+    const feedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(feedback, /Все товары из заказа недоступны/);
+    assert.match(feedback, /Корзина не изменена/);
+    assert.ok(feedback.includes(unavailable.name));
+    assert.equal(await page.locator("[data-orders-feedback] [data-repeat-open-cart]").count(), 0);
+    const expected = [[existingCartItem.legacyId, 1]];
+    assert.deepEqual(await readBrowserCart(page), expected);
+    assert.deepEqual(await readServerCart(page), expected);
+    assert.equal(await orderCountFor(account), beforeOrders);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer repeat order handles an empty order without touching the cart", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const existingCartItem = await createHistoryProduct("Empty repeat existing cart item", 7600);
+  const orderId = await createOrderFor(account, {
+    orderNumber: "REPEAT-EMPTY",
+    items: [],
+    allowEmptyItems: true,
+    subtotalMinor: 0,
+    totalMinor: 0
+  });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await seedStorefrontCart(page, existingCartItem.legacyId, 1);
+    await loginUi(page, account);
+    await page.locator(`[data-repeat-order="${orderId}"]`).waitFor({ state: "visible" });
+    const beforeOrders = await orderCountFor(account);
+    await page.locator(`[data-repeat-order="${orderId}"]`).click();
+    await page.locator("[data-orders-feedback]").waitFor({ state: "visible" });
+    const feedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(feedback, /В заказе нет товаров/);
+    assert.match(feedback, /Корзина не изменена/);
+    assert.equal(await page.locator("[data-orders-feedback] [data-repeat-open-cart]").count(), 0);
+    const expected = [[existingCartItem.legacyId, 1]];
+    assert.deepEqual(await readBrowserCart(page), expected);
+    assert.deepEqual(await readServerCart(page), expected);
+    assert.equal(await orderCountFor(account), beforeOrders);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer repeat order disables the button and ignores a rapid second press", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const available = await createHistoryProduct("Double press available item", 6600);
+  const orderId = await createOrderFor(account, {
+    orderNumber: "REPEAT-DOUBLE-PRESS",
+    items: [historyOrderItem(available, 1)]
+  });
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  let productRequests = 0;
+  try {
+    await loginUi(page, account);
+    await page.locator(`[data-repeat-order="${orderId}"]`).waitFor({ state: "visible" });
+    await page.route("**/api/products", async (route) => {
+      productRequests += 1;
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      await route.continue();
+    });
+    const button = page.locator(`[data-repeat-order="${orderId}"]`);
+    await button.evaluate((element) => {
+      element.click();
+      element.click();
+    });
+    assert.equal(await button.isDisabled(), true);
+    await page.locator("[data-orders-feedback]").waitFor({ state: "visible" });
+    await page.waitForFunction((id) => {
+      const repeat = document.querySelector(`[data-repeat-order="${id}"]`);
+      return Boolean(repeat && !repeat.disabled);
+    }, orderId);
+    assert.equal(productRequests, 1);
+    assert.deepEqual(await readBrowserCart(page), [[available.legacyId, 1]]);
+    assert.deepEqual(await readServerCart(page), [[available.legacyId, 1]]);
+    assert.match(await page.locator("[data-orders-feedback]").innerText(), /Добавлено: 1 товар/);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("guest order history repeats available items and handles an empty order", { timeout: 120000 }, async () => {
+  const existingCartItem = await createHistoryProduct("Guest repeat existing cart item", 7400);
+  const available = await createHistoryProduct("Guest repeat available item", 6400);
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await seedStorefrontCart(page, existingCartItem.legacyId, 1);
+    await page.evaluate(({ availableItem, existingItem }) => {
+      const now = new Date().toISOString();
+      const orders = [
+        {
+          id: "local-repeat-empty",
+          number: "LOCAL-REPEAT-EMPTY",
+          createdAt: now,
+          dateLabel: now,
+          items: [],
+          subtotal: 0,
+          delivery: 0,
+          total: 0,
+          customer: { name: "Guest Repeat", phone: "77000000000", method: "pickup", address: "", payment: "QR" },
+          status: "prepared"
+        },
+        {
+          id: "local-repeat-available",
+          number: "LOCAL-REPEAT-AVAILABLE",
+          createdAt: now,
+          dateLabel: now,
+          items: [{ id: availableItem.legacyId, name: availableItem.name, qty: 2, price: availableItem.priceMinor / 100, unit: "1 кг" }],
+          subtotal: availableItem.priceMinor / 50,
+          delivery: 0,
+          total: availableItem.priceMinor / 50,
+          customer: { name: "Guest Repeat", phone: "77000000000", method: "pickup", address: "", payment: "QR" },
+          status: "prepared"
+        }
+      ];
+      localStorage.setItem("nissomarket_orders_v1", JSON.stringify(orders));
+    }, { availableItem: available, existingItem: existingCartItem });
+    await page.goto(app.base + "/orders.html");
+    const emptyCard = page.locator('[data-order-card="local-repeat-empty"]');
+    await emptyCard.waitFor({ state: "visible" });
+    await emptyCard.locator("[data-repeat-order]").click();
+    await page.locator("[data-orders-feedback]").waitFor({ state: "visible" });
+    let feedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(feedback, /В заказе нет товаров/);
+    assert.match(feedback, /Корзина не изменена/);
+    assert.deepEqual(await readBrowserCart(page), [[existingCartItem.legacyId, 1]]);
+    assert.deepEqual(await readServerCart(page), [[existingCartItem.legacyId, 1]]);
+
+    const availableCard = page.locator('[data-order-card="local-repeat-available"]');
+    await availableCard.locator("[data-repeat-order]").click();
+    await page.waitForFunction(() => {
+      const feedbackElement = document.querySelector("[data-orders-feedback]");
+      return feedbackElement && /Товары добавлены в корзину/.test(feedbackElement.innerText);
+    });
+    feedback = await page.locator("[data-orders-feedback]").innerText();
+    assert.match(feedback, /Добавлено: 2 товара/);
+    assert.match(feedback, /× 2/);
+    assert.equal(await page.locator("[data-orders-feedback] [data-repeat-open-cart]").getAttribute("href"), "catalog.html?openCart=1");
+    const expected = [[existingCartItem.legacyId, 1], [available.legacyId, 2]].sort();
+    assert.deepEqual(await readBrowserCart(page), expected);
+    assert.deepEqual(await readServerCart(page), expected);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer address book shows full cards, label presets, default and confirmation", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1100 } });
+  try {
+    await loginUi(page, account);
+    await page.goto(app.base + "/addresses.html");
+    await page.locator("[data-addresses-content]").waitFor({ state: "visible" });
+
+    await page.locator('[data-address-label-preset="Работа"]').click();
+    assert.equal(await page.inputValue('[name="label"]'), "Работа");
+    assert.equal(await page.locator('[data-address-label-preset="Работа"]').getAttribute("aria-pressed"), "true");
+    await page.fill('[name="city"]', "Сатпаев");
+    await page.fill('[name="street"]', "Мангилик Ел");
+    await page.fill('[name="house"]', "17");
+    await page.fill('[name="apartment"]', "42");
+    await page.fill('[name="entrance"]', "1");
+    await page.fill('[name="floor"]', "5");
+    await page.fill('[name="comment"]', "Позвонить у ворот");
+    await page.check('[name="isDefault"]');
+    await page.click("[data-address-save]");
+    await page.locator(".address-card").first().waitFor({ state: "visible" });
+
+    const workCard = page.locator(".address-card").filter({ hasText: "Работа" }).first();
+    assert.match(await workCard.getAttribute("class"), /is-default/);
+    const workText = await workCard.innerText();
+    assert.match(workText, /Основной/i);
+    assert.ok(workText.includes("Сатпаев, Мангилик Ел, 17"));
+    assert.ok(workText.includes("Квартира/офис"));
+    assert.ok(workText.includes("42"));
+    assert.ok(workText.includes("Подъезд"));
+    assert.ok(workText.includes("Этаж"));
+    assert.match(workText, /Комментарий/i);
+    assert.ok(workText.includes("Позвонить у ворот"));
+
+    await page.locator('[data-address-label-preset="Дом"]').click();
+    await page.fill('[name="city"]', "Сатпаев");
+    await page.fill('[name="street"]', "Абая");
+    await page.fill('[name="house"]', "5");
+    await page.fill('[name="apartment"]', "7");
+    await page.fill('[name="entrance"]', "2");
+    await page.fill('[name="floor"]', "4");
+    await page.click("[data-address-save]");
+    await page.waitForFunction(() => document.querySelectorAll(".address-card").length === 2);
+    let homeCard = page.locator(".address-card").filter({ hasText: "Дом" }).first();
+    assert.equal((await homeCard.getAttribute("class")).includes("is-default"), false);
+    assert.equal(await homeCard.locator(".address-default-badge").count(), 0);
+
+    await homeCard.locator("[data-address-default]").click();
+    await page.waitForFunction(() => {
+      const head = document.querySelector(".address-card.is-default .address-card-head strong");
+      return Boolean(head && head.textContent.trim() === "Дом");
+    });
+
+    homeCard = page.locator(".address-card").filter({ hasText: "Дом" }).first();
+    await homeCard.locator("[data-address-edit]").click();
+    assert.equal(await page.inputValue('[name="label"]'), "Дом");
+    assert.equal(await page.inputValue('[name="city"]'), "Сатпаев");
+    assert.equal(await page.inputValue('[name="street"]'), "Абая");
+    assert.equal(await page.inputValue('[name="house"]'), "5");
+    assert.equal(await page.inputValue('[name="apartment"]'), "7");
+    assert.equal(await page.inputValue('[name="entrance"]'), "2");
+    assert.equal(await page.inputValue('[name="floor"]'), "4");
+    assert.equal(await page.locator('[name="isDefault"]').isChecked(), true);
+    await page.fill('[name="street"]', "Абая, 5А");
+    await page.fill('[name="floor"]', "3");
+    await page.fill('[name="comment"]', "Домофон 45");
+    await page.click("[data-address-save]");
+    await page.waitForFunction(() => {
+      const card = document.querySelector(".address-card.is-default");
+      return Boolean(card && card.textContent.includes("5А") && card.textContent.includes("Домофон 45"));
+    });
+
+    homeCard = page.locator(".address-card").filter({ hasText: "Дом" }).first();
+    page.once("dialog", async (dialog) => {
+      assert.match(dialog.message(), /Удалить адрес\?/);
+      assert.match(dialog.message(), /Дом/);
+      await dialog.dismiss();
+    });
+    await homeCard.locator("[data-address-delete]").click();
+    await page.waitForTimeout(150);
+    assert.equal(await page.locator(".address-card").count(), 2);
+
+    page.once("dialog", (dialog) => dialog.accept());
+    homeCard = page.locator(".address-card").filter({ hasText: "Дом" }).first();
+    await homeCard.locator("[data-address-delete]").click();
+    await page.waitForFunction(() => document.querySelectorAll(".address-card").length === 1);
+    assert.equal(await page.locator(".address-card").count(), 1);
+    assert.ok((await page.locator(".address-card").innerText()).includes("Работа"));
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer address form validates fields and preserves values on API errors", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.goto(app.base + "/addresses.html");
+    await page.locator("[data-addresses-content]").waitFor({ state: "visible" });
+
+    await page.click("[data-address-save]");
+    await page.locator("[data-address-alert]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-address-alert]").innerText(), /Укажите город, улицу и дом/);
+    assert.equal(await page.locator('[data-address-error-for="city"]').isVisible(), true);
+    assert.equal(await page.locator('[data-address-error-for="street"]').isVisible(), true);
+    assert.equal(await page.locator('[data-address-error-for="house"]').isVisible(), true);
+    assert.equal(await page.locator('[name="city"]').getAttribute("aria-invalid"), "true");
+    assert.equal(await page.locator(".address-card").count(), 0);
+
+    await page.fill('[name="city"]', "Сатпаев");
+    await page.fill('[name="street"]', "Мангилик Ел");
+    await page.fill('[name="house"]', "17");
+    await page.fill('[name="comment"]', "Комментарий должен сохраниться");
+    assert.equal(await page.locator('[data-address-error-for="city"]').isHidden(), true);
+    assert.equal(await page.locator('[name="city"]').getAttribute("aria-invalid"), null);
+
+    await page.route("**/api/customer-account/addresses", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      return route.fulfill({
+        status: 400,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Доставка доступна только по городу Сатпаев" })
+      });
+    });
+    await page.click("[data-address-save]");
+    await page.locator("[data-address-alert]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-address-alert]").innerText(), /Доставка доступна только по городу Сатпаев/);
+    assert.equal(await page.inputValue('[name="city"]'), "Сатпаев");
+    assert.equal(await page.inputValue('[name="street"]'), "Мангилик Ел");
+    assert.equal(await page.inputValue('[name="house"]'), "17");
+    assert.equal(await page.inputValue('[name="comment"]'), "Комментарий должен сохраниться");
+    assert.equal(await page.locator(".address-card").count(), 0);
+
+    await page.unroute("**/api/customer-account/addresses");
+    await page.click("[data-address-save]");
+    await page.locator(".address-card").first().waitFor({ state: "visible" });
+    assert.match(await page.locator(".address-card").first().innerText(), /Комментарий должен сохраниться/);
+
+    await page.locator("[data-address-edit]").first().click();
+    await page.fill('[name="street"]', "Новая улица");
+    await page.fill('[name="comment"]', "Изменённый комментарий");
+    await page.route("**/api/customer-account/addresses/*", async (route) => {
+      if (route.request().method() !== "PATCH") return route.continue();
+      return route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "Адрес не найден" })
+      });
+    });
+    await page.click("[data-address-save]");
+    await page.locator("[data-address-alert]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-address-alert]").innerText(), /Адрес не найден/);
+    assert.equal(await page.inputValue('[name="street"]'), "Новая улица");
+    assert.equal(await page.inputValue('[name="comment"]'), "Изменённый комментарий");
+
+    await page.unroute("**/api/customer-account/addresses/*");
+    await page.click("[data-address-save]");
+    await page.waitForFunction(() => {
+      const card = document.querySelector(".address-card");
+      return Boolean(card && card.textContent.includes("Новая улица") && card.textContent.includes("Изменённый комментарий"));
+    });
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer address book translates labels, details and validation to KZ", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 1000 } });
+  try {
+    await loginUi(page, account);
+    await page.goto(app.base + "/addresses.html");
+    await page.locator("[data-addresses-content]").waitFor({ state: "visible" });
+    await page.locator('[data-address-label-preset="Дом"]').click();
+    await page.fill('[name="city"]', "Сатпаев");
+    await page.fill('[name="street"]', "Мангилик Ел");
+    await page.fill('[name="house"]', "17");
+    await page.fill('[name="apartment"]', "42");
+    await page.fill('[name="entrance"]', "1");
+    await page.fill('[name="floor"]', "5");
+    await page.fill('[name="comment"]', "Позвонить у ворот");
+    await page.check('[name="isDefault"]');
+    await page.click("[data-address-save]");
+    await page.locator(".address-card").first().waitFor({ state: "visible" });
+
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "kz");
+    const card = page.locator(".address-card").first();
+    const cardText = await card.innerText();
+    assert.match(cardText, /Үй/);
+    assert.match(cardText, /Негізгі/i);
+    assert.match(cardText, /Пәтер\/кеңсе/);
+    assert.match(cardText, /Кіреберіс/);
+    assert.match(cardText, /Қабат/);
+    assert.match(cardText, /Пікір/i);
+    assert.ok(cardText.includes("Позвонить у ворот"));
+    assert.equal((await page.locator('[data-address-label-preset="Дом"]').innerText()).trim(), "Үй");
+    assert.equal((await page.locator('[data-address-label-preset="Работа"]').innerText()).trim(), "Жұмыс");
+    assert.equal((await page.locator('[data-address-label-preset="Другой"]').innerText()).trim(), "Басқа");
+    assert.match((await page.locator('label[for="addressApartment"]').innerText()).trim(), /^Пәтер\/кеңсе$/i);
+    assert.equal(await page.locator("#addressLabel").getAttribute("placeholder"), "Үй, жұмыс");
+    assert.equal(await page.locator("#addressComment").getAttribute("placeholder"), "Мысалы: қақпада қоңырау шалыңыз");
+
+    await page.click("[data-address-save]");
+    await page.locator("[data-address-alert]").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-address-alert]").innerText(), /Қала, көше және үй нөмірін көрсетіңіз/);
+    assert.match(await page.locator('[data-address-error-for="city"]').innerText(), /Қаланы көрсетіңіз/);
+    assert.match(await page.locator('[data-address-error-for="street"]').innerText(), /Көшені көрсетіңіз/);
+    assert.match(await page.locator('[data-address-error-for="house"]').innerText(), /Үй нөмірін көрсетіңіз/);
+
+    await page.locator('[data-address-label-preset="Работа"]').click();
+    assert.equal(await page.inputValue('[name="label"]'), "Жұмыс");
+    await page.fill('[name="city"]', "Сатпаев");
+    await page.fill('[name="street"]', "Желтоксан");
+    await page.fill('[name="house"]', "7");
+    await page.click("[data-address-save]");
+    await page.waitForFunction(() => document.querySelectorAll(".address-card").length === 2);
+    assert.match(await page.locator(".address-card").filter({ hasText: "Жұмыс" }).first().innerText(), /Жұмыс/);
+
+    await page.locator(".address-card").filter({ hasText: "Үй" }).first().locator("[data-address-edit]").click();
+    assert.equal(await page.inputValue('[name="label"]'), "Үй");
+    await page.locator("[data-address-cancel]").click();
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `address overflow at ${width}px`);
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer checkout highlights default saved address and preserves manual and pickup flows", { timeout: 120000 }, async () => {
+  const account = await createBuyerAccount();
+  const { context, page, errors } = await newPage({ viewport: { width: 1280, height: 900 } });
+  try {
+    await loginUi(page, account);
+    const homes = await page.evaluate(async () => {
+      const result = await window.NissoBuyer.api.createAddress({
+        label: "Дом",
+        city: "Сатпаев",
+        street: "Мангилик Ел",
+        house: "17",
+        apartment: "42",
+        entrance: "1",
+        floor: "5",
+        comment: "Позвонить у ворот",
+        isDefault: true
+      });
+      return result.address;
+    });
+    const work = await page.evaluate(async () => {
+      const result = await window.NissoBuyer.api.createAddress({
+        label: "Работа",
+        city: "Сатпаев",
+        street: "Желтоксан",
+        house: "7",
+        apartment: "12",
+        isDefault: false
+      });
+      return result.address;
+    });
+
+    await page.goto(app.base + "/index.html");
+    await page.waitForFunction((id) => {
+      return Boolean(window.NissoStore && window.NissoStore.getProducts().some((item) => item.id === id));
+    }, product.legacyId);
+    await page.evaluate(async (id) => window.NissoStore.addToCart(id, null, 1), product.legacyId);
+    await page.locator("[data-cart-count]").first().waitFor({ state: "visible" });
+    await page.click("[data-open-cart]");
+    await page.locator("[data-cart-drawer].is-open").waitFor({ state: "visible" });
+    await page.click("[data-checkout]");
+    await page.locator("[data-checkout-modal].is-open").waitFor({ state: "visible" });
+
+    const select = page.locator("[data-saved-address]");
+    const preview = page.locator("[data-saved-address-preview]");
+    await preview.waitFor({ state: "visible" });
+    assert.equal(await select.inputValue(), homes.id);
+    assert.match(await page.locator(`#savedAddress option[value="${homes.id}"]`).textContent(), /Основной/);
+    assert.match(await preview.getAttribute("class"), /is-default/);
+    const homePreviewText = await preview.innerText();
+    assert.match(homePreviewText, /Дом/);
+    assert.match(homePreviewText, /Основной/i);
+    assert.ok(homePreviewText.includes("Позвонить у ворот"));
+    assert.match(await page.locator("[data-summary-address]").innerText(), /Мангилик Ел/);
+
+    await select.selectOption(work.id);
+    assert.equal(await page.locator("#customerAddress").isEditable(), false);
+    assert.equal((await preview.getAttribute("class")).includes("is-default"), false);
+    const workPreviewText = await preview.innerText();
+    assert.match(workPreviewText, /Работа/);
+    assert.ok(workPreviewText.includes("Желтоксан"));
+    assert.equal(workPreviewText.includes("Основной"), false);
+
+    await select.selectOption("");
+    assert.equal(await preview.isHidden(), true);
+    assert.equal(await page.inputValue("#customerAddress"), "");
+    assert.equal(await page.locator("#customerAddress").isEditable(), true);
+    assert.equal(await page.locator("#customerCity").isEditable(), true);
+
+    await select.selectOption(homes.id);
+    await page.evaluate(() => window.NissoI18n.setLang("kz"));
+    await page.waitForFunction(() => new URL(location.href).searchParams.get("lang") === "kz");
+    assert.equal(await select.inputValue(), homes.id);
+    assert.equal(await page.locator(`#savedAddress option[value="${homes.id}"]`).textContent().then((text) => text.includes("Үй") && text.includes("Негізгі")), true);
+    assert.match(await preview.innerText(), /Үй/);
+    assert.match(await preview.innerText(), /Негізгі/i);
+    assert.match(await preview.getAttribute("class"), /is-default/);
+
+    await select.selectOption(work.id);
+    assert.match(await page.locator(`#savedAddress option[value="${work.id}"]`).textContent(), /Жұмыс/);
+    assert.match(await preview.innerText(), /Жұмыс/);
+    assert.equal((await preview.getAttribute("class")).includes("is-default"), false);
+    assert.equal((await preview.innerText()).includes("Негізгі"), false);
+
+    await page.locator('label:has(input[name="method"][value="pickup"])').click();
+    assert.equal(await page.locator("[data-saved-address-field]").isHidden(), true);
+    assert.equal(await page.locator("[data-saved-address-preview]").isHidden(), true);
+    assert.equal(await page.locator("[data-address-field]").isHidden(), true);
+    await page.locator('label:has(input[name="method"][value="delivery"])').click();
+    assert.equal(await page.locator("[data-saved-address-field]").isVisible(), true);
+    assert.equal(await page.locator("[data-saved-address-preview]").isVisible(), true);
+    assert.equal(await page.locator('[data-summary-address-row]').isVisible(), true);
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1), false, `checkout address overflow at ${width}px`);
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});
+
+test("buyer account cabinet links to the favorites page", { timeout: 60000 }, async () => {
+  const account = await createBuyerAccount();
+  const { context, page, errors } = await newPage();
+  try {
+    await loginUi(page, account);
+    const link = page.locator('.buyer-links a[href="favorites.html"]');
+    await link.waitFor({ state: "visible" });
+    assert.equal((await link.innerText()).trim(), "Избранное");
+    assert.equal(await page.locator('.main-nav a[href="favorites.html"]').count(), 1);
+    await link.click();
+    await page.waitForURL(/favorites\.html/);
+    await page.locator("[data-favorites-empty]").waitFor({ state: "visible" });
+    assert.match(await page.locator("#favoritesTitle").innerText(), /Избранное/);
     assert.equal(errors.length, 0, errors.join("; "));
   } finally {
     await context.close();

@@ -9,7 +9,14 @@
   const t = (text) => (I18n && typeof I18n.t === "function" ? I18n.t(text) : String(text));
   const isKz = () => Boolean(I18n && I18n.lang === "kz");
   const currency = (window.STORE_CONFIG && window.STORE_CONFIG.currency) || "₸";
+  const cfg = window.STORE_CONFIG || {};
   const PAGE_SIZE = 5;
+  const ACTIVE_ORDER_STATUSES = new Set(["pending", "confirmed", "preparing", "ready", "out_for_delivery"]);
+  const ORDER_FILTER_STATUSES = {
+    active: ACTIVE_ORDER_STATUSES,
+    completed: new Set(["completed"]),
+    cancelled: new Set(["cancelled", "expired"])
+  };
   const LOGOUT_CHANNEL_NAME = "nissomarket-buyer-auth";
   const LOGOUT_STORAGE_KEY = "nissomarket_buyer_logout_v1";
   const PAGINATION_SETTLE_MS = 500;
@@ -74,11 +81,19 @@
   }
 
   function deliveryWindowLabel(order) {
-    if (!order || !order.deliveryWindowStart) return t("Не указано");
+    if (!order) return t("Не указано");
+    const locale = I18n && typeof I18n.dateLocale === "function" ? I18n.dateLocale() : "ru-RU";
+    if (!order.deliveryWindowStart) {
+      if (!order.deliveryDate) return t("Не указано");
+      const fallbackDate = new Date(String(order.deliveryDate) + "T00:00:00Z");
+      if (Number.isNaN(fallbackDate.getTime())) return t("Не указано");
+      return new Intl.DateTimeFormat(locale, {
+        timeZone: "Asia/Almaty", day: "2-digit", month: "2-digit", year: "numeric"
+      }).format(fallbackDate);
+    }
     const start = new Date(order.deliveryWindowStart);
     const end = new Date(order.deliveryWindowEnd || order.deliveryWindowStart);
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return t("Не указано");
-    const locale = I18n && typeof I18n.dateLocale === "function" ? I18n.dateLocale() : "ru-RU";
     const day = new Intl.DateTimeFormat(locale, {
       timeZone: "Asia/Almaty", day: "2-digit", month: "2-digit", year: "numeric"
     }).format(start);
@@ -101,6 +116,34 @@
     return labels[status] ? t(labels[status]) : String(status || "");
   }
 
+  function paymentMethodLabel(method) {
+    const labels = { cash: "Наличные", remote: "Удалённая оплата", qr: "QR" };
+    if (!method) return "";
+    return labels[method] ? t(labels[method]) : String(method);
+  }
+
+  const ORDER_STATUS_DESCRIPTIONS = {
+    pending: "Заказ получен и ожидает подтверждения магазином.",
+    confirmed: "Магазин подтвердил заказ и передал его в обработку.",
+    preparing: "Магазин собирает ваш заказ.",
+    ready: "Заказ готов к получению или отправке.",
+    out_for_delivery: "Заказ передан курьеру и уже в пути.",
+    completed: "Заказ выполнен. Спасибо, что выбрали Nissomarket!",
+    cancelled: "Заказ отменён. Если это ошибка, свяжитесь с магазином.",
+    expired: "Срок действия заказа истёк. Свяжитесь с магазином для уточнения."
+  };
+
+  function orderStatusDescription(code) {
+    return ORDER_STATUS_DESCRIPTIONS[code] ? t(ORDER_STATUS_DESCRIPTIONS[code]) : "";
+  }
+
+  function orderStatusTone(code) {
+    if (code === "cancelled" || code === "expired") return "danger";
+    if (code === "pending") return "warning";
+    if (code === "completed") return "success";
+    return "progress";
+  }
+
   function fulfillmentLabel(value) {
     return value === "pickup" ? t("Самовывоз") : t("Доставка");
   }
@@ -117,6 +160,21 @@
     }
     if (typeof value === "object" && typeof value.address === "string") return value.address;
     return "";
+  }
+
+  function setupOrderItemImages(root) {
+    if (!root) return;
+    $$(".buyer-order-item-media img", root).forEach((image) => {
+      if (image.dataset.orderFallbackBound === "1") return;
+      image.dataset.orderFallbackBound = "1";
+      const media = image.closest(".buyer-order-item-media");
+      if (!media) return;
+      const markMissing = () => media.classList.add("is-image-missing");
+      const markLoaded = () => media.classList.remove("is-image-missing");
+      image.addEventListener("error", markMissing);
+      image.addEventListener("load", markLoaded);
+      if (image.complete && image.naturalWidth === 0) markMissing();
+    });
   }
 
   function redirectToLogin(query = "") {
@@ -444,12 +502,33 @@
     const ordersEmpty = $("[data-orders-empty]");
     const ordersLoading = $("[data-orders-loading]");
     const ordersError = $("[data-orders-error]");
+    const ordersNoResults = $("[data-orders-no-results]", root);
+    const ordersFeedback = $("[data-orders-feedback]", root);
+    const orderFilters = $$("[data-order-filter]", root);
+    const ordersSearch = $("[data-orders-search]", root);
     const pagination = $("[data-orders-pagination]");
     const prev = $("[data-orders-prev]");
     const next = $("[data-orders-next]");
+    const dashboardActive = $("[data-dashboard-active]", root);
+    const dashboardRecent = $("[data-dashboard-recent]", root);
+    const dashboardLatest = $("[data-dashboard-latest]", root);
+    const dashboardName = $("[data-dashboard-name]", root);
+    const dashboardPhone = $("[data-dashboard-phone]", root);
     const state = {
       profile: null,
       orders: [],
+      latestOrders: [],
+      latestLoaded: false,
+      allOrders: [],
+      allOrdersLoaded: false,
+      allOrdersPromise: null,
+      orderFilter: "all",
+      orderSearch: "",
+      historyMode: "server",
+      clientFiltered: [],
+      clientOffset: 0,
+      clientRequestId: 0,
+      clientBusy: false,
       pagination: null,
       offset: 0,
       busy: false,
@@ -461,12 +540,29 @@
       sessionPhone: ""
     };
     let notifyLogout = () => {};
+    let searchTimer = null;
 
     function clearSensitive() {
       state.profile = null;
       state.orders = [];
+      state.latestOrders = [];
+      state.latestLoaded = false;
+      state.allOrders = [];
+      state.allOrdersLoaded = false;
+      state.allOrdersPromise = null;
+      state.orderFilter = "all";
+      state.orderSearch = "";
+      state.historyMode = "server";
+      state.clientFiltered = [];
+      state.clientOffset = 0;
+      state.clientRequestId += 1;
+      state.clientBusy = false;
       state.pagination = null;
       state.offset = 0;
+      if (searchTimer) {
+        window.clearTimeout(searchTimer);
+        searchTimer = null;
+      }
       state.booted = false;
       state.sessionPhone = "";
       state.ordersBusy = false;
@@ -482,8 +578,20 @@
         ordersList.style.minHeight = "";
       }
       if (ordersEmpty) ordersEmpty.hidden = true;
+      if (ordersNoResults) ordersNoResults.hidden = true;
       if (ordersError) ordersError.hidden = true;
       if (ordersLoading) ordersLoading.hidden = true;
+      if (ordersSearch) ordersSearch.value = "";
+      if (ordersFeedback) {
+        if (window.NissoReorder) window.NissoReorder.clearFeedback(ordersFeedback);
+        else setAlert(ordersFeedback, "", "error");
+      }
+      updateOrderFilterButtons();
+      if (dashboardName) dashboardName.textContent = "";
+      if (dashboardPhone) dashboardPhone.textContent = "";
+      if (dashboardActive) dashboardActive.innerHTML = '<div class="buyer-loading">' + escape(t("Загрузка заказов...")) + '</div>';
+      if (dashboardLatest) dashboardLatest.innerHTML = "";
+      if (dashboardRecent) dashboardRecent.hidden = true;
       if (pagination) pagination.hidden = true;
       if (prev) prev.disabled = true;
       if (next) next.disabled = true;
@@ -526,19 +634,198 @@
 
     function syncPagination() {
       const pag = state.pagination;
+      const busy = state.ordersBusy || state.clientBusy;
       const hasPagination = Boolean(pag && (pag.offset > 0 || pag.hasMore));
       if (pagination) {
         pagination.hidden = !hasPagination;
-        pagination.setAttribute("aria-busy", state.ordersBusy ? "true" : "false");
+        pagination.setAttribute("aria-busy", busy ? "true" : "false");
       }
       if (prev) {
-        prev.disabled = state.ordersBusy || !pag || pag.offset <= 0;
-        prev.setAttribute("aria-busy", state.ordersBusy ? "true" : "false");
+        prev.disabled = busy || !pag || pag.offset <= 0;
+        prev.setAttribute("aria-busy", busy ? "true" : "false");
       }
       if (next) {
-        next.disabled = state.ordersBusy || !pag || !pag.hasMore;
-        next.setAttribute("aria-busy", state.ordersBusy ? "true" : "false");
+        next.disabled = busy || !pag || !pag.hasMore;
+        next.setAttribute("aria-busy", busy ? "true" : "false");
       }
+    }
+
+    function updateOrderFilterButtons() {
+      orderFilters.forEach((button) => {
+        const active = button.dataset.orderFilter === state.orderFilter;
+        button.classList.toggle("is-active", active);
+        button.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+    }
+
+    function orderMatchesFilter(order) {
+      const allowed = ORDER_FILTER_STATUSES[state.orderFilter];
+      return !allowed || allowed.has(order.status);
+    }
+
+    function orderMatchesSearch(order) {
+      const query = state.orderSearch.trim().toLowerCase();
+      return !query || String(order.number || "").toLowerCase().includes(query);
+    }
+
+    function renderClientPage(offset = 0) {
+      const filtered = state.allOrders.filter((order) => orderMatchesFilter(order) && orderMatchesSearch(order));
+      const limit = PAGE_SIZE;
+      const maxOffset = filtered.length ? Math.floor((filtered.length - 1) / limit) * limit : 0;
+      const safeOffset = Math.min(Math.max(0, Number(offset) || 0), maxOffset);
+      state.clientFiltered = filtered;
+      state.clientOffset = safeOffset;
+      state.orders = filtered.slice(safeOffset, safeOffset + limit);
+      state.offset = safeOffset;
+      state.pagination = {
+        limit,
+        offset: safeOffset,
+        hasMore: safeOffset + limit < filtered.length,
+        nextOffset: safeOffset + limit < filtered.length ? safeOffset + limit : null
+      };
+      renderOrders();
+    }
+
+    function ensureAllOrders() {
+      if (state.allOrdersLoaded) return Promise.resolve(state.allOrders);
+      if (state.allOrdersPromise) return state.allOrdersPromise;
+      state.allOrdersPromise = (async () => {
+        const all = [];
+        let offset = 0;
+        const limit = 100;
+        for (let page = 0; page < 1000; page += 1) {
+          const data = await buyer.api.listOrders(limit, offset);
+          const batch = Array.isArray(data.orders) ? data.orders : [];
+          all.push(...batch);
+          const pag = data.pagination || {};
+          if (!pag.hasMore || !batch.length) break;
+          const next = Number.isInteger(pag.nextOffset) ? pag.nextOffset : offset + batch.length;
+          if (!Number.isSafeInteger(next) || next <= offset) break;
+          offset = next;
+        }
+        state.allOrders = all;
+        state.allOrdersLoaded = true;
+        state.latestOrders = all.slice(0, 5);
+        state.latestLoaded = true;
+        renderDashboardOrders();
+        return all;
+      })().finally(() => {
+        state.allOrdersPromise = null;
+      });
+      return state.allOrdersPromise;
+    }
+
+    async function loadClientOrders(offset = 0) {
+      if (state.redirecting) return;
+      const requestId = ++state.clientRequestId;
+      state.historyMode = "client";
+      if (state.allOrdersLoaded) {
+        state.clientBusy = false;
+        if (ordersLoading) ordersLoading.hidden = true;
+        if (ordersError) ordersError.hidden = true;
+        renderClientPage(offset);
+        syncPagination();
+        return;
+      }
+      state.clientBusy = true;
+      if (ordersList) ordersList.setAttribute("aria-busy", "true");
+      if (ordersLoading) ordersLoading.hidden = false;
+      if (ordersError) ordersError.hidden = true;
+      if (ordersEmpty) ordersEmpty.hidden = true;
+      if (ordersNoResults) ordersNoResults.hidden = true;
+      syncPagination();
+      try {
+        await ensureAllOrders();
+        if (requestId !== state.clientRequestId || state.historyMode !== "client" || state.redirecting) return;
+        renderClientPage(offset);
+      } catch (error) {
+        if (requestId !== state.clientRequestId || state.historyMode !== "client") return;
+        if (handleAuthError(error)) return;
+        const message = errorText(error, t("Не удалось загрузить заказы."));
+        if (ordersError) {
+          ordersError.textContent = message;
+          ordersError.hidden = false;
+        }
+        if (ordersEmpty) ordersEmpty.hidden = true;
+        if (ordersNoResults) ordersNoResults.hidden = true;
+      } finally {
+        if (requestId === state.clientRequestId) {
+          state.clientBusy = false;
+          if (ordersList) ordersList.removeAttribute("aria-busy");
+          if (ordersLoading) ordersLoading.hidden = true;
+          syncPagination();
+        }
+      }
+    }
+
+    function applyHistoryView() {
+      if (state.orderFilter === "all" && !state.orderSearch.trim() && !state.allOrdersLoaded) {
+        state.historyMode = "server";
+        state.clientRequestId += 1;
+        state.clientBusy = false;
+        state.clientFiltered = [];
+        state.clientOffset = 0;
+        if (ordersNoResults) ordersNoResults.hidden = true;
+        loadOrders(0);
+        return;
+      }
+      loadClientOrders(0);
+    }
+
+    async function repeatOrder(orderId, button) {
+      if (state.redirecting || !window.NissoReorder) return;
+      await window.NissoReorder.run({
+        button,
+        feedback: ordersFeedback,
+        getItems: async () => {
+          const orderData = await buyer.api.getOrder(orderId);
+          const items = orderData && orderData.order && orderData.order.items;
+          return Array.isArray(items) ? items : [];
+        },
+        onError: (error) => handleAuthError(error)
+      });
+    }
+
+    function dashboardStatusMarkup(order) {
+      const label = I18n && I18n.statusLabel ? I18n.statusLabel(order.status) : order.status;
+      const tone = orderStatusTone(order.status);
+      return '<span class="buyer-order-status" data-tone="' + tone + '">' + escape(label) + "</span>";
+    }
+
+    function renderDashboardOrders() {
+      if (!dashboardActive || !dashboardLatest || (!state.latestLoaded && !state.allOrdersLoaded)) return;
+      const source = state.allOrdersLoaded ? state.allOrders : state.latestOrders;
+      const latest = source.slice(0, 5);
+      const active = source.find((order) => ACTIVE_ORDER_STATUSES.has(order.status));
+      if (active) {
+        dashboardActive.innerHTML =
+          '<p class="buyer-eyebrow">' + escape(t("Активный заказ")) + "</p>" +
+          '<article class="buyer-dashboard-active-card" data-dashboard-active-order="' + escape(active.id) + '">' +
+            '<div class="buyer-dashboard-active-top"><span class="buyer-dashboard-active-number">' + escape(active.number) + "</span>" +
+              dashboardStatusMarkup(active) +
+            "</div>" +
+            '<div class="buyer-dashboard-active-meta"><span>' + escape(t("Дата создания")) + ": " + escape(formatDate(active.placedAt)) + "</span>" +
+              "<span>" + escape(t("Итого")) + ": " + escape(money(active.totalMinor)) + "</span></div>" +
+            '<a class="btn btn-dark btn-sm" href="order.html?id=' + encodeURIComponent(active.id) + '">' + escape(t("Открыть заказ")) + "</a>" +
+          "</article>";
+      } else {
+        dashboardActive.innerHTML =
+          '<p class="buyer-eyebrow">' + escape(t("Активный заказ")) + "</p>" +
+          '<div class="buyer-dashboard-active-empty" data-dashboard-no-active>' +
+            "<p>" + escape(t("Сейчас нет активных заказов.")) + "</p>" +
+            '<a class="btn btn-ghost btn-sm" href="catalog.html">' + escape(t("Перейти в каталог")) + "</a>" +
+          "</div>";
+      }
+      if (dashboardRecent) dashboardRecent.hidden = latest.length === 0;
+      dashboardLatest.innerHTML = latest.slice(0, 3).map((order) =>
+        '<a class="buyer-dashboard-order" href="order.html?id=' + encodeURIComponent(order.id) + '" data-dashboard-order="' + escape(order.id) + '">' +
+          '<div class="buyer-dashboard-order-top"><span class="buyer-dashboard-order-number">' + escape(order.number) + "</span>" +
+            dashboardStatusMarkup(order) +
+          "</div>" +
+          '<div class="buyer-dashboard-order-meta"><span>' + escape(t("Дата создания")) + ": " + escape(formatDate(order.placedAt)) + "</span>" +
+            "<span>" + escape(t("Итого")) + ": " + escape(money(order.totalMinor)) + "</span></div>" +
+        "</a>"
+      ).join("");
     }
 
     function renderOrders() {
@@ -547,19 +834,29 @@
       ordersList.innerHTML = items.map((order) => {
         const number = escape(order.number);
         const status = escape(I18n && I18n.statusLabel ? I18n.statusLabel(order.status) : order.status);
+        const statusTone = orderStatusTone(order.status);
         const placed = escape(formatDate(order.placedAt));
         const method = fulfillmentLabel(order.fulfillmentType);
         const methodDetail = order.fulfillmentType === "delivery" && order.deliveryWindowStart
           ? `${escape(method)}: ${escape(deliveryWindowLabel(order))}`
           : escape(method);
-        return `<a class="buyer-order-card" href="order.html?id=${encodeURIComponent(order.id)}" data-order-card="${escape(order.id)}" data-order-number="${number}" data-order-method="${escape(order.fulfillmentType || "")}">` +
-          `<div class="buyer-order-top"><span class="buyer-order-number">${number}</span><span class="buyer-order-status">${status}</span></div>` +
-          `<div class="buyer-order-meta"><span>${escape(t("Дата создания"))}: ${placed}</span>` +
-          `<span>${methodDetail}</span>` +
-          `<span>${escape(t("Товаров"))}: ${Number(order.itemCount) || 0}</span>` +
-          `<span class="buyer-order-total">${escape(money(order.totalMinor))}</span></div></a>`;
+        return `<div class="buyer-order-card-wrap">` +
+          `<a class="buyer-order-card" href="order.html?id=${encodeURIComponent(order.id)}" data-order-card="${escape(order.id)}" data-order-number="${number}" data-order-method="${escape(order.fulfillmentType || "")}">` +
+            `<div class="buyer-order-top"><span class="buyer-order-number">${number}</span><span class="buyer-order-status" data-tone="${statusTone}">${status}</span></div>` +
+            `<div class="buyer-order-meta"><span>${escape(t("Дата создания"))}: ${placed}</span>` +
+            `<span>${methodDetail}</span>` +
+            `<span>${escape(t("Товаров"))}: ${Number(order.itemCount) || 0}</span>` +
+            `<span class="buyer-order-total">${escape(money(order.totalMinor))}</span></div>` +
+          `</a>` +
+          `<a class="buyer-order-more" href="order.html?id=${encodeURIComponent(order.id)}" data-order-details="${escape(order.id)}">${escape(t("Подробнее"))}</a>` +
+          `<button class="btn btn-ghost btn-sm buyer-order-repeat" type="button" data-repeat-order="${escape(order.id)}">${escape(t("Повторить заказ"))}</button>` +
+        `</div>`;
       }).join("");
-      if (ordersEmpty) ordersEmpty.hidden = items.length > 0;
+      const hasAnyOrders = state.historyMode === "client" ? state.allOrders.length > 0 : items.length > 0;
+      if (ordersEmpty) ordersEmpty.hidden = hasAnyOrders;
+      if (ordersNoResults) {
+        ordersNoResults.hidden = !(state.historyMode === "client" && state.allOrders.length > 0 && items.length === 0);
+      }
       syncPagination();
     }
 
@@ -578,19 +875,33 @@
       }
       if (ordersLoading) ordersLoading.hidden = !isInitial;
       if (ordersError) ordersError.hidden = true;
+      if (ordersNoResults) ordersNoResults.hidden = true;
       syncPagination();
       try {
         const data = await buyer.api.listOrders(PAGE_SIZE, offset);
-        if (state.redirecting) return;
+        if (state.redirecting || state.historyMode !== "server") return;
         state.orders = Array.isArray(data.orders) ? data.orders : [];
         state.pagination = data.pagination || null;
         state.offset = offset;
+        if (offset === 0) {
+          state.latestOrders = state.orders.slice(0, 5);
+          state.latestLoaded = true;
+          renderDashboardOrders();
+        }
         renderOrders();
       } catch (error) {
+        if (state.historyMode !== "server") return;
         if (handleAuthError(error)) return;
+        const message = errorText(error, t("Не удалось загрузить заказы."));
         if (ordersError) {
-          ordersError.textContent = errorText(error, t("Не удалось загрузить заказы."));
+          ordersError.textContent = message;
           ordersError.hidden = false;
+        }
+        if (offset === 0 && !state.latestLoaded) {
+          if (dashboardRecent) dashboardRecent.hidden = true;
+          if (dashboardActive) {
+            dashboardActive.innerHTML = '<div class="buyer-error" data-dashboard-error role="alert">' + escape(message) + "</div>";
+          }
         }
       } finally {
         state.ordersBusy = false;
@@ -606,9 +917,12 @@
 
     function renderProfile() {
       if (!state.profile) return;
+      const displayName = String(state.profile.displayName || "").trim() || t("Покупатель");
       if (profileName) profileName.value = state.profile.displayName || "";
       if (profilePhone) profilePhone.value = state.profile.phone || "";
-      if (avatar) avatar.textContent = String(state.profile.displayName || "N").trim().charAt(0).toUpperCase() || "N";
+      if (avatar) avatar.textContent = displayName.charAt(0).toUpperCase() || "N";
+      if (dashboardName) dashboardName.textContent = displayName;
+      if (dashboardPhone) dashboardPhone.textContent = state.profile.phone || "";
     }
 
     async function boot() {
@@ -676,23 +990,57 @@
     }
 
     function canNavigatePages(event) {
-      return !state.ordersBusy && !state.redirecting && (!event || event.detail <= 1);
+      return !state.ordersBusy && !state.clientBusy && !state.redirecting && (!event || event.detail <= 1);
+    }
+    function goToOrdersPage(offset) {
+      if (state.historyMode === "client") loadClientOrders(offset);
+      else loadOrders(offset);
     }
     if (prev) prev.addEventListener("click", (event) => {
       if (!canNavigatePages(event) || !state.pagination) return;
       const limit = Number(state.pagination.limit) || PAGE_SIZE;
-      loadOrders(Math.max(0, state.pagination.offset - limit));
+      goToOrdersPage(Math.max(0, state.pagination.offset - limit));
     });
     if (next) next.addEventListener("click", (event) => {
       if (!canNavigatePages(event) || !state.pagination || !state.pagination.hasMore) return;
-      loadOrders(Number.isInteger(state.pagination.nextOffset) ? state.pagination.nextOffset : state.pagination.offset + state.orders.length);
+      goToOrdersPage(Number.isInteger(state.pagination.nextOffset) ? state.pagination.nextOffset : state.pagination.offset + state.orders.length);
     });
+    orderFilters.forEach((button) => {
+      button.addEventListener("click", () => {
+        const nextFilter = button.dataset.orderFilter;
+        if (!["all", "active", "completed", "cancelled"].includes(nextFilter) || nextFilter === state.orderFilter) return;
+        state.orderFilter = nextFilter;
+        updateOrderFilterButtons();
+        applyHistoryView();
+      });
+    });
+    if (ordersSearch) {
+      ordersSearch.addEventListener("input", () => {
+        state.orderSearch = ordersSearch.value;
+        if (searchTimer) window.clearTimeout(searchTimer);
+        searchTimer = window.setTimeout(() => {
+          searchTimer = null;
+          applyHistoryView();
+        }, 200);
+      });
+    }
+    if (ordersList) {
+      ordersList.addEventListener("click", async (event) => {
+        const repeat = event.target.closest("[data-repeat-order]");
+        if (!repeat) return;
+        event.preventDefault();
+        await repeatOrder(repeat.dataset.repeatOrder, repeat);
+      });
+    }
     document.addEventListener("nisso:langchange", () => {
       if (state.redirecting) return;
       renderOrders();
       if (state.profile) renderProfile();
+      renderDashboardOrders();
+      updateOrderFilterButtons();
     });
 
+    updateOrderFilterButtons();
     sessionExpiredHandler = expireSession;
     notifyLogout = installSessionSync(() => forceLogout("?loggedOut=1"));
     window.addEventListener("pageshow", revalidateSession);
@@ -725,6 +1073,22 @@
       }
       if (errorBox) errorBox.hidden = true;
       if (loading) loading.hidden = true;
+    }
+
+    function showAccessError() {
+      if (loading) loading.hidden = true;
+      if (detail) {
+        detail.innerHTML = "";
+        detail.hidden = true;
+      }
+      if (!errorBox) return;
+      errorBox.textContent = t("Заказ недоступен. Войдите в аккаунт или откройте заказ с устройства, где он был оформлен.");
+      const login = document.createElement("a");
+      login.href = "login.html";
+      login.className = "buyer-error-link";
+      login.textContent = t("Войти");
+      errorBox.append(" ", login);
+      errorBox.hidden = false;
     }
 
     function forceLogout(query) {
@@ -763,31 +1127,62 @@
       if (!order) return;
       const customer = order.customer || {};
       const items = Array.isArray(order.items) ? order.items : [];
+      const statusTone = orderStatusTone(order.status);
+      const statusDescription = orderStatusDescription(order.status);
+      const isPickup = order.fulfillmentType === "pickup";
       const itemHtml = items.map((item) => {
-        const image = item.image ? `<img src="${escape(item.image)}" alt="" loading="lazy">` : "";
-        return `<div class="buyer-order-item">${image}<div class="buyer-order-item-main"><strong>${escape(item.name)}</strong>` +
-          `<span>${escape(t("Количество"))}: ${Number(item.quantity) || 0}</span>` +
-          `<span>${escape(item.unitLabel || "")}</span></div>` +
-          `<span class="buyer-order-item-price">${escape(money(item.lineTotalMinor))}</span></div>`;
+        const itemTitle = isKz() && I18n && typeof I18n.productName === "function"
+          ? I18n.productName({ id: item.productId, name: item.name })
+          : item.name;
+        const itemUnit = isKz() && I18n && typeof I18n.productUnit === "function"
+          ? I18n.productUnit({ id: item.productId, color: item.unitLabel })
+          : item.unitLabel;
+        const imageMarkup = `<div class="buyer-order-item-media${item.image ? "" : " is-image-missing"}">` +
+          (item.image ? `<img src="${escape(item.image)}" alt="${escape(itemTitle)}" loading="lazy" decoding="async">` : "") +
+          `<span class="card-photo-fallback">${escape(t("Нет фото"))}</span></div>`;
+        const lines = [];
+        lines.push(`<span class="buyer-order-item-quantity">${escape(t("Количество"))}: ${Number(item.quantity) || 0}</span>`);
+        if (itemUnit) lines.push(`<span class="buyer-order-item-unit">${escape(t("Фасовка"))}: ${escape(itemUnit)}</span>`);
+        if (item.unitPriceMinor != null) lines.push(`<span class="buyer-order-item-unit-price">${escape(t("Цена за единицу"))}: ${escape(money(item.unitPriceMinor))}</span>`);
+        return `<div class="buyer-order-item" data-order-item>${imageMarkup}` +
+          `<div class="buyer-order-item-main"><strong>${escape(itemTitle)}</strong>${lines.join("")}</div>` +
+          `<span class="buyer-order-item-price"><small>${escape(t("Стоимость"))}</small><b>${escape(money(item.lineTotalMinor))}</b></span></div>`;
       }).join("");
+
+      const detailBox = (title, value) => value
+        ? `<div class="buyer-detail-box"><h3>${escape(title)}</h3><p>${escape(value)}</p></div>`
+        : "";
+      const detailBoxes = [];
+      detailBoxes.push(detailBox(t("Способ получения"), fulfillmentLabel(order.fulfillmentType)));
+      detailBoxes.push(detailBox(t("Способ оплаты"), paymentMethodLabel(order.paymentMethod) || t("Не указан")));
+      if (order.paymentStatus) detailBoxes.push(detailBox(t("Статус оплаты"), paymentLabel(order.paymentStatus)));
+      if (customer.name) detailBoxes.push(detailBox(t("Получатель"), customer.name));
+
+      const pickupAddress = cfg.pickupAddress || deliveryAddress(customer.address) || "";
+      const address = isPickup ? pickupAddress : deliveryAddress(customer.address);
+      const addressLabel = isPickup ? t("Пункт самовывоза") : t("Адрес доставки");
+      const schedule = deliveryWindowLabel(order);
+      const discount = Number(order.discountMinor) || 0;
+
       detail.innerHTML =
-        `<p class="buyer-eyebrow">${escape(t("Заказ"))} ${escape(order.number)}</p>` +
-        `<h1 class="buyer-title">${escape(order.number)}</h1>` +
-        `<p class="buyer-subtitle">${escape(formatDate(order.placedAt))}</p>` +
-        `<div class="buyer-detail-grid"><div class="buyer-detail-box"><h3>${escape(t("Статус"))}</h3><p>${escape(I18n.statusLabel(order.status))}</p></div>` +
-        `<div class="buyer-detail-box"><h3>${escape(t("Оплата"))}</h3><p>${escape(paymentLabel(order.paymentStatus))}</p></div>` +
-        `<div class="buyer-detail-box"><h3>${escape(t("Получение"))}</h3><p>${escape(fulfillmentLabel(order.fulfillmentType))}</p></div>` +
-        `<div class="buyer-detail-box"><h3>${escape(t("Получатель"))}</h3><p>${escape(customer.name || "")}</p></div></div>` +
-        (order.fulfillmentType === "delivery"
-          ? `<div class="buyer-detail-box" style="margin-top:14px"><h3>${escape(t("Интервал доставки"))}</h3><p>${escape(deliveryWindowLabel(order))}</p></div>`
-          : "") +
-        `<div class="buyer-detail-box" style="margin-top:14px"><h3>${escape(t("Адрес"))}</h3><p>${escape(deliveryAddress(customer.address))}</p></div>` +
-        (customer.comment ? `<div class="buyer-detail-box" style="margin-top:14px"><h3>${escape(t("Комментарий"))}</h3><p>${escape(customer.comment)}</p></div>` : "") +
-        `<div class="buyer-detail-box" style="margin-top:14px"><h3>${escape(t("Товары"))}</h3>${itemHtml}</div>` +
+        `<header class="buyer-order-hero"><div class="buyer-order-hero-main">` +
+          `<p class="buyer-eyebrow">${escape(t("Заказ"))}</p>` +
+          `<h1 class="buyer-title">${escape(order.number)}</h1>` +
+        `</div>` +
+        `<span class="buyer-order-status buyer-order-status--detail" data-order-status="${escape(order.status || "")}" data-tone="${statusTone}">${escape(I18n.statusLabel(order.status))}</span>` +
+        `</header>` +
+        `<p class="buyer-subtitle">${escape(t("Оформлен"))}: ${escape(formatDate(order.placedAt))}</p>` +
+        (statusDescription ? `<p class="buyer-order-status-description" data-order-status-description>${escape(statusDescription)}</p>` : "") +
+        `<div class="buyer-detail-grid">${detailBoxes.join("")}</div>` +
+        (isPickup ? "" : `<div class="buyer-detail-box buyer-order-wide-box"><h3>${escape(t("Дата и интервал"))}</h3><p>${escape(schedule)}</p></div>`) +
+        (address ? `<div class="buyer-detail-box buyer-order-wide-box"><h3>${escape(addressLabel)}</h3><p>${escape(address)}</p></div>` : "") +
+        (customer.comment ? `<div class="buyer-detail-box buyer-order-wide-box"><h3>${escape(t("Комментарий"))}</h3><p>${escape(customer.comment)}</p></div>` : "") +
+        `<div class="buyer-detail-box buyer-order-wide-box"><h3>${escape(t("Товары"))}</h3>${itemHtml}</div>` +
         `<div class="buyer-summary"><div><span>${escape(t("Товары"))}</span><span>${escape(money(order.subtotalMinor))}</span></div>` +
-        `<div><span>${escape(t("Доставка"))}</span><span>${escape(money(order.deliveryMinor))}</span></div>` +
-        `<div><span>${escape(t("Скидка"))}</span><span>${escape(money(order.discountMinor))}</span></div>` +
+        `<div><span>${escape(t("Доставка"))}</span><span>${escape(order.deliveryMinor === 0 ? t("Бесплатно") : money(order.deliveryMinor))}</span></div>` +
+        (discount > 0 ? `<div><span>${escape(t("Скидка"))}</span><span>−${escape(money(discount))}</span></div>` : "") +
         `<div class="is-total"><span>${escape(t("Итого"))}</span><span>${escape(money(order.totalMinor))}</span></div></div>`;
+      setupOrderItemImages(detail);
     }
 
     function localOrderForId() {
@@ -836,7 +1231,8 @@
         if (state.redirecting) return;
         if (!me || !me.authenticated) {
           if (localOrder) return loadLocalOrder(localOrder);
-          return expireSession();
+          showAccessError();
+          return;
         }
         state.sessionPhone = (me.customer && me.customer.phone) || "";
         try {

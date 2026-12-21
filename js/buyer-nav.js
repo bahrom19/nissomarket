@@ -13,6 +13,7 @@
   const t = (text) => (I18n && typeof I18n.t === "function" ? I18n.t(text) : String(text));
   let requestId = 0;
   let lastAuth = null;
+  let lastMode = "guest";
 
   function labelNode(node) {
     return node.querySelector("[data-buyer-nav-label]") || node;
@@ -23,20 +24,53 @@
   }
 
   function apply(auth) {
+    lastMode = "authenticated";
     lastAuth = Boolean(auth);
     const label = t(lastAuth ? "Кабинет" : "Войти");
     const href = lastAuth ? "account.html" : "login.html";
     nodes.forEach((node) => {
+      node.hidden = false;
       node.setAttribute("href", href);
       labelNode(node).textContent = label;
       node.setAttribute("aria-busy", "false");
     });
   }
 
+  function applyGuest() {
+    lastMode = "guest";
+    lastAuth = false;
+    nodes.forEach((node) => {
+      node.hidden = true;
+      node.setAttribute("href", "#");
+      node.setAttribute("aria-busy", "false");
+    });
+  }
+
+  async function loadAccess() {
+    try {
+      const response = await fetch("/api/buyer-access-mode", {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { Accept: "application/json" }
+      });
+      if (!response.ok) return { effectiveMode: "guest" };
+      const data = await response.json().catch(() => null);
+      return data && data.effectiveMode === "authenticated" ? data : { effectiveMode: "guest" };
+    } catch {
+      return { effectiveMode: "guest" };
+    }
+  }
+
   async function refresh(options = {}) {
     const request = ++requestId;
     if (options.resetToGuest) apply(false);
     setBusy(true);
+    const access = await loadAccess();
+    if (request !== requestId) return;
+    if (access.effectiveMode !== "authenticated") {
+      applyGuest();
+      return;
+    }
     const api = window.NissoBuyer && window.NissoBuyer.api;
     if (!api || typeof api.me !== "function") {
       apply(false);
@@ -54,7 +88,8 @@
 
   function handleLogout() {
     requestId += 1;
-    apply(false);
+    if (lastMode === "guest") applyGuest();
+    else apply(false);
   }
 
   function installLogoutListener() {
@@ -77,7 +112,8 @@
   }
 
   document.addEventListener("nisso:langchange", () => {
-    if (lastAuth !== null) apply(lastAuth);
+    if (lastMode === "guest") applyGuest();
+    else if (lastAuth !== null) apply(lastAuth);
   });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) refresh({ resetToGuest: true });

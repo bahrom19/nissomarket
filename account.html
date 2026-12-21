@@ -23,6 +23,8 @@
     <symbol id="i-receipt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h12v17l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6M9 16h4"/></symbol>
     <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="3.5"/><path d="M4.5 20c.8-4 3.3-6 7.5-6s6.7 2 7.5 6"/></symbol>
     <symbol id="i-arrow-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12H5"/><path d="m11 6-6 6 6 6"/></symbol>
+    <symbol id="i-pin" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.1 7-11a7 7 0 1 0-14 0c0 4.9 7 11 7 11Z"/><circle cx="12" cy="10" r="2.5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.5 4.5"/></symbol>
   </svg>
   <header class="site-header">
     <div class="container header-inner">
@@ -33,6 +35,7 @@
       <nav class="main-nav" aria-label="Навигация">
         <a href="index.html">Главная</a>
         <a href="catalog.html">Каталог</a>
+        <a href="favorites.html">Избранное</a>
         <a href="account.html#orders">Заказы</a>
       </nav>
       <div class="header-actions">
@@ -50,9 +53,48 @@
       <div class="buyer-loading" data-account-loading>Загрузка...</div>
       <div class="buyer-error" data-account-error role="alert" hidden></div>
       <div data-account-content hidden>
-        <h1 class="buyer-visually-hidden">Личный кабинет</h1>
+        <div class="buyer-account-dashboard">
+          <section class="buyer-card buyer-dashboard" data-dashboard>
+            <div class="buyer-dashboard-intro">
+              <p class="buyer-eyebrow">Личный кабинет</p>
+              <h1 class="buyer-dashboard-greeting"><span>Здравствуйте</span>, <span data-dashboard-name></span>!</h1>
+              <div class="buyer-dashboard-account">
+                <span class="buyer-dashboard-account-phone" data-dashboard-phone></span>
+                <span class="buyer-dashboard-account-verified">Телефон подтверждён</span>
+              </div>
+            </div>
+            <div class="buyer-dashboard-active" data-dashboard-active>
+              <div class="buyer-loading">Загрузка заказов...</div>
+            </div>
+          </section>
+          <nav class="buyer-dashboard-actions" aria-label="Быстрые действия">
+            <a class="buyer-quick-action" href="#orders" data-dashboard-action="orders">
+              <span class="buyer-quick-action-icon"><svg class="icon"><use href="#i-receipt"/></svg></span>
+              <span>Мои заказы</span>
+            </a>
+            <a class="buyer-quick-action" href="addresses.html" data-dashboard-action="addresses">
+              <span class="buyer-quick-action-icon"><svg class="icon"><use href="#i-pin"/></svg></span>
+              <span>Мои адреса</span>
+            </a>
+            <a class="buyer-quick-action" href="#profile" data-dashboard-action="profile">
+              <span class="buyer-quick-action-icon"><svg class="icon"><use href="#i-user"/></svg></span>
+              <span>Редактировать профиль</span>
+            </a>
+            <a class="buyer-quick-action" href="catalog.html" data-dashboard-action="catalog">
+              <span class="buyer-quick-action-icon"><svg class="icon"><use href="#i-grid"/></svg></span>
+              <span>Перейти в каталог</span>
+            </a>
+          </nav>
+          <section class="buyer-card buyer-dashboard-recent" data-dashboard-recent hidden>
+            <div class="buyer-dashboard-section-head">
+              <div><p class="buyer-eyebrow">История заказов</p><h2>Последние заказы</h2></div>
+              <a class="btn btn-ghost btn-sm" href="#orders" data-dashboard-all-orders>Все заказы</a>
+            </div>
+            <div class="buyer-dashboard-orders" data-dashboard-latest></div>
+          </section>
+        </div>
         <div class="buyer-two-col">
-          <section class="buyer-card buyer-profile-card">
+          <section class="buyer-card buyer-profile-card" id="profile">
             <div class="buyer-profile-top">
               <span class="buyer-avatar" data-profile-avatar aria-hidden="true">N</span>
               <div><p class="buyer-eyebrow">Личный кабинет</p><h2>Профиль</h2><p>Контактные данные аккаунта</p></div>
@@ -78,6 +120,19 @@
             <div class="buyer-section-head">
               <div><p class="buyer-eyebrow">История</p><h2>Мои заказы</h2><p>Заказы, оформленные в этом аккаунте.</p></div>
             </div>
+            <div class="buyer-history-controls">
+              <div class="buyer-history-filters" role="group" aria-label="Фильтр заказов">
+                <button class="buyer-history-filter is-active" type="button" data-order-filter="all" aria-pressed="true">Все заказы</button>
+                <button class="buyer-history-filter" type="button" data-order-filter="active" aria-pressed="false">Активные</button>
+                <button class="buyer-history-filter" type="button" data-order-filter="completed" aria-pressed="false">Завершённые</button>
+                <button class="buyer-history-filter" type="button" data-order-filter="cancelled" aria-pressed="false">Отменённые</button>
+              </div>
+              <label class="buyer-history-search">
+                <svg class="icon"><use href="#i-search"/></svg>
+                <input type="search" data-orders-search placeholder="Поиск по номеру заказа" aria-label="Поиск по номеру заказа" autocomplete="off" inputmode="search">
+              </label>
+            </div>
+            <div class="repeat-feedback-slot buyer-alert" data-orders-feedback role="status" hidden></div>
             <div class="buyer-loading" data-orders-loading hidden>Загрузка заказов...</div>
             <div class="buyer-error" data-orders-error role="alert" hidden></div>
             <div class="buyer-orders-list" data-orders-list></div>
@@ -86,13 +141,17 @@
               <p>Заказы появятся здесь после оформления в каталоге.</p>
               <a class="btn btn-dark btn-sm" href="catalog.html">Перейти в каталог</a>
             </div>
+            <div class="buyer-empty" data-orders-no-results hidden>
+              <h3>Заказы не найдены</h3>
+              <p>Попробуйте изменить запрос или фильтр.</p>
+            </div>
             <div class="buyer-pagination" data-orders-pagination hidden>
               <button class="btn btn-ghost btn-sm" type="button" data-orders-prev>Назад</button>
               <button class="btn btn-ghost btn-sm" type="button" data-orders-next>Далее</button>
             </div>
           </section>
         </div>
-        <p class="buyer-links"><a href="addresses.html">Адреса доставки</a><a href="orders.html">Заказы на этом устройстве</a><a href="profile.html">Профиль на этом устройстве</a></p>
+        <p class="buyer-links"><a href="favorites.html">Избранное</a><a href="addresses.html">Адреса доставки</a><a href="orders.html">Заказы на этом устройстве</a><a href="profile.html">Профиль на этом устройстве</a></p>
       </div>
     </div>
   </main>
@@ -104,6 +163,7 @@
   </nav>
   <script src="js/config.js"></script>
   <script src="js/i18n.js"></script>
+  <script src="js/reorder.js"></script>
   <script src="js/buyer-auth-client.js"></script>
   <script src="js/buyer-auth-pages.js"></script>
   <script src="js/buyer-nav.js"></script>

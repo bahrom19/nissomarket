@@ -69,6 +69,15 @@ test("public catalog exposes filled KZ translations without fabricating missing 
   assert.equal(item.description, "Synthetic test description for Synthetic public catalog product");
   assert.equal(item.nameKz, "Synthetic public catalog product (KK)");
   assert.equal(item.descriptionKz, "Synthetic KZ test description for Synthetic public catalog product");
+  assert.deepEqual(item.detailsKz, []);
+
+  await admin.query(
+    "UPDATE public.product_translations SET details=$1::jsonb WHERE product_id=$2 AND locale='kk'",
+    [JSON.stringify(["Synthetic KZ detail"]), product.id]
+  );
+  const withDetails = await client.request("/api/products");
+  const detailed = withDetails.body.products.find((entry) => entry.id === product.legacyId);
+  assert.deepEqual(detailed.detailsKz, ["Synthetic KZ detail"]);
 
   const withoutKz = await fx.createProduct(admin, {
     categoryId: category.id,
@@ -82,6 +91,7 @@ test("public catalog exposes filled KZ translations without fabricating missing 
     assert.equal(missing.name, "Synthetic product without KZ translation");
     assert.equal(missing.nameKz, "");
     assert.equal(missing.descriptionKz, "");
+    assert.deepEqual(missing.detailsKz, []);
   } finally {
     await deleteApiProduct(withoutKz.legacyId, withoutKz.id);
   }
@@ -129,6 +139,423 @@ test("manager can create a product with image, while support cannot", async () =
   assert.equal(created.status, 201, JSON.stringify(created.body));
   assert.equal(created.body.product.id, id);
   await deleteApiProduct(id, created.body.product.internalId);
+});
+
+test("new products without explicit IDs receive transliterated unique IDs", async () => {
+  const client = await loginAs(manager);
+  const created = [];
+  const headers = () => ({ ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" });
+  const create = async (body) => {
+    const result = await client.request("/api/admin/products", {
+      method: "POST",
+      headers: headers(),
+      body
+    });
+    assert.equal(result.status, 201, JSON.stringify(result.body));
+    created.push({ id: result.body.product.id, internalId: result.body.product.internalId });
+    return result.body.product;
+  };
+  try {
+    const firstRussian = await create({
+      name: "Томаты «Черри»",
+      category: category.code,
+      price: 590,
+      image: "assets/img/tomatoes.jpg",
+      description: "Синтетический товар с русским названием"
+    });
+    assert.equal(firstRussian.id, "tomaty-cherri");
+    assert.match(firstRussian.id, /^[a-z0-9-]+$/);
+
+    const secondRussian = await create({
+      name: "Томаты «Черри»",
+      category: category.code,
+      price: 610,
+      image: "assets/img/eggs.jpg",
+      description: "Второй товар с тем же названием"
+    });
+    assert.equal(secondRussian.id, "tomaty-cherri-2");
+    assert.notEqual(secondRussian.internalId, firstRussian.internalId);
+
+    const thirdRussian = await create({
+      name: "Томаты «Черри»",
+      category: category.code,
+      price: 620,
+      image: "assets/img/honey.jpg",
+      description: "Третий товар с тем же названием"
+    });
+    assert.equal(thirdRussian.id, "tomaty-cherri-3");
+
+    const kazakh = await create({
+      name: "Қызанақ",
+      category: category.code,
+      price: 630,
+      image: "assets/img/milk.jpg"
+    });
+    assert.equal(kazakh.id, "qyzanaq");
+
+    const cyrillicOnly = await create({
+      name: "Хлеб",
+      category: category.code,
+      price: 250,
+      image: "assets/img/bread.jpg"
+    });
+    assert.equal(cyrillicOnly.id, "khleb");
+
+    const special = await create({
+      name: "  Молоко «Фермерское» — 1 л!!!  ",
+      category: category.code,
+      price: 720,
+      image: "assets/img/coffee.jpg"
+    });
+    assert.equal(special.id, "moloko-fermerskoe-1-l");
+
+    const adminList = await client.request("/api/admin/products");
+    const byId = new Map(adminList.body.products.map((item) => [item.id, item]));
+    assert.equal(byId.get("tomaty-cherri").price, 590);
+    assert.equal(byId.get("tomaty-cherri").name, "Томаты «Черри»");
+    assert.equal(byId.get("tomaty-cherri-2").price, 610);
+    assert.equal(byId.get("tomaty-cherri-2").name, "Томаты «Черри»");
+    assert.equal(byId.get("tomaty-cherri-3").price, 620);
+  } finally {
+    for (const item of created) await deleteApiProduct(item.id, item.internalId);
+  }
+});
+
+test("editing a product with generated ID keeps the ID unchanged", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const initialName = `Старый товар ${suffix}`;
+  let created = null;
+  try {
+    const response = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: {
+        name: initialName,
+        category: category.code,
+        price: 410,
+        image: "assets/img/honey.jpg",
+        description: "Товар для проверки неизменности ID"
+      }
+    });
+    assert.equal(response.status, 201, JSON.stringify(response.body));
+    created = response.body.product;
+    assert.match(created.id, /^[a-z0-9-]+$/);
+
+    const updated = await client.request("/api/admin/products/" + encodeURIComponent(created.id), {
+      method: "PUT",
+      headers,
+      body: {
+        name: "Совершенно новое название",
+        category: category.code,
+        price: 450,
+        image: "assets/img/pasta.jpg",
+        description: "Обновлённое описание"
+      }
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    assert.equal(updated.body.product.id, created.id);
+    assert.equal(updated.body.product.internalId, created.internalId);
+
+    const list = await client.request("/api/admin/products");
+    const found = list.body.products.find((item) => item.id === created.id);
+    assert.ok(found, "product remains addressable by its original generated ID");
+    assert.equal(found.name, "Совершенно новое название");
+    const row = (await admin.query(
+      "SELECT id FROM public.products WHERE store_id=$1 AND legacy_id=$2",
+      [fx.STORE_ID, created.id]
+    )).rows[0];
+    assert.equal(row.id, created.internalId);
+  } finally {
+    if (created) await deleteApiProduct(created.id, created.internalId);
+  }
+});
+
+test("admin product creation supports active and draft statuses", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const activeId = fx.uid("status-active");
+  const draftId = fx.uid("status-draft");
+  const created = [];
+  try {
+    const active = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: {
+        id: activeId,
+        name: "Синтетический активный статус",
+        category: category.code,
+        price: 510,
+        image: "assets/img/tomatoes.jpg"
+      }
+    });
+    assert.equal(active.status, 201, JSON.stringify(active.body));
+    created.push({ id: activeId, internalId: active.body.product.internalId });
+
+    const draft = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: {
+        id: draftId,
+        name: "Синтетический черновик статуса",
+        category: category.code,
+        price: 520,
+        image: "assets/img/eggs.jpg",
+        status: "draft"
+      }
+    });
+    assert.equal(draft.status, 201, JSON.stringify(draft.body));
+    created.push({ id: draftId, internalId: draft.body.product.internalId });
+
+    const list = await client.request("/api/admin/products");
+    const byId = new Map(list.body.products.map((item) => [item.id, item]));
+    assert.equal(byId.get(activeId).status, "active");
+    assert.equal(byId.get(draftId).status, "draft");
+
+    const publicProducts = await new TestHttpClient(app.base).request("/api/products");
+    assert.ok(publicProducts.body.products.some((item) => item.id === activeId));
+    assert.equal(publicProducts.body.products.some((item) => item.id === draftId), false);
+  } finally {
+    for (const item of created) await deleteApiProduct(item.id, item.internalId);
+  }
+});
+
+test("admin product updates preserve status and support archive and restore", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const id = fx.uid("status-lifecycle");
+  const base = {
+    id,
+    name: "Синтетический товар статусного цикла",
+    category: category.code,
+    price: 530,
+    image: "assets/img/tomatoes.jpg",
+    description: "Проверка сохранения статуса"
+  };
+  const status = async () => (await admin.query(
+    "SELECT status FROM public.products WHERE store_id=$1 AND legacy_id=$2",
+    [fx.STORE_ID, id]
+  )).rows[0].status;
+  let internalId = null;
+  try {
+    const created = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: base
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    internalId = created.body.product.internalId;
+    assert.equal(await status(), "active");
+
+    const noStatusUpdate = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, name: "Обновлённое имя без статуса" }
+    });
+    assert.equal(noStatusUpdate.status, 200, JSON.stringify(noStatusUpdate.body));
+    assert.equal(await status(), "active");
+
+    const draft = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, status: "draft" }
+    });
+    assert.equal(draft.status, 200, JSON.stringify(draft.body));
+    assert.equal(await status(), "draft");
+
+    const preservedDraft = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, name: "Обновлённый черновик" }
+    });
+    assert.equal(preservedDraft.status, 200, JSON.stringify(preservedDraft.body));
+    assert.equal(await status(), "draft");
+
+    const archived = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "DELETE",
+      headers
+    });
+    assert.equal(archived.status, 200, JSON.stringify(archived.body));
+    assert.equal(await status(), "archived");
+
+    const preservedArchived = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, name: "Обновлённый архив" }
+    });
+    assert.equal(preservedArchived.status, 200, JSON.stringify(preservedArchived.body));
+    assert.equal(await status(), "archived");
+
+    const restoredActive = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, status: "active" }
+    });
+    assert.equal(restoredActive.status, 200, JSON.stringify(restoredActive.body));
+    assert.equal(await status(), "active");
+
+    const restoredDraft = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, status: "draft" }
+    });
+    assert.equal(restoredDraft.status, 200, JSON.stringify(restoredDraft.body));
+    assert.equal(await status(), "draft");
+  } finally {
+    if (internalId) await deleteApiProduct(id, internalId);
+  }
+});
+
+test("admin product update rejects stale expectedUpdatedAt and keeps normal updates working", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const id = fx.uid("optimistic-product");
+  const base = {
+    name: "Синтетический товар optimistic",
+    category: category.code,
+    price: 610,
+    image: "assets/img/tomatoes.jpg",
+    description: "Проверка optimistic concurrency"
+  };
+  let internalId = null;
+  try {
+    const created = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: { ...base, id }
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    internalId = created.body.product.internalId;
+    await admin.query("UPDATE public.products SET updated_at=now() - interval '1 minute' WHERE id=$1", [internalId]);
+    const listBefore = await client.request("/api/admin/products");
+    const before = listBefore.body.products.find((item) => item.id === id);
+    const v1 = before.updatedAt;
+    assert.ok(v1, "admin list exposes updatedAt");
+
+    const correct = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, name: "Синтетический товар optimistic updated", price: 620, expectedUpdatedAt: v1 }
+    });
+    assert.equal(correct.status, 200, JSON.stringify(correct.body));
+
+    const listAfter = await client.request("/api/admin/products");
+    const after = listAfter.body.products.find((item) => item.id === id);
+    const v2 = after.updatedAt;
+    assert.ok(v2);
+    assert.notEqual(v2, v1);
+
+    const stale = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, name: "Stale optimistic update", price: 630, expectedUpdatedAt: v1 }
+    });
+    assert.equal(stale.status, 409, JSON.stringify(stale.body));
+    assert.equal(stale.body.code, "PRODUCT_VERSION_CONFLICT");
+
+    const listAfterStale = await client.request("/api/admin/products");
+    const afterStale = listAfterStale.body.products.find((item) => item.id === id);
+    assert.equal(afterStale.name, "Синтетический товар optimistic updated");
+    assert.equal(afterStale.price, 620);
+    assert.equal(afterStale.updatedAt, v2);
+
+    const normal = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, name: "Normal update without expected version", price: 640 }
+    });
+    assert.equal(normal.status, 200, JSON.stringify(normal.body));
+    const listAfterNormal = await client.request("/api/admin/products");
+    const afterNormal = listAfterNormal.body.products.find((item) => item.id === id);
+    assert.equal(afterNormal.name, "Normal update without expected version");
+    assert.equal(afterNormal.price, 640);
+  } finally {
+    if (internalId) await deleteApiProduct(id, internalId);
+  }
+});
+
+test("admin product update accepts its inactive category while new creation still requires an active category", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const inactiveCategory = await fx.createCategory(admin, "inactive-status-category");
+  const product = await fx.createProduct(admin, {
+    categoryId: inactiveCategory.id,
+    name: "Синтетический товар неактивной категории",
+    priceMinor: 54000,
+    image: "assets/img/milk.jpg"
+  });
+  let deleted = false;
+  try {
+    await admin.query("UPDATE public.categories SET is_active=false WHERE id=$1", [inactiveCategory.id]);
+    const updated = await client.request("/api/admin/products/" + encodeURIComponent(product.legacyId), {
+      method: "PUT",
+      headers,
+      body: {
+        name: "Обновлённый товар неактивной категории",
+        category: inactiveCategory.code,
+        price: 550,
+        image: "assets/img/milk.jpg"
+      }
+    });
+    assert.equal(updated.status, 200, JSON.stringify(updated.body));
+    const row = (await admin.query(
+      "SELECT status, category_id FROM public.products WHERE id=$1",
+      [product.id]
+    )).rows[0];
+    assert.equal(row.status, "active");
+    assert.equal(row.category_id, inactiveCategory.id);
+
+    const creation = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: {
+        name: "Новый товар неактивной категории",
+        category: inactiveCategory.code,
+        price: 560,
+        image: "assets/img/eggs.jpg"
+      }
+    });
+    assert.equal(creation.status, 400, JSON.stringify(creation.body));
+  } finally {
+    await fx.deleteProduct(admin, product.id);
+    deleted = true;
+    await fx.deleteCategory(admin, inactiveCategory.id);
+  }
+});
+
+test("creation without an explicit ID still reports validation failures", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const cases = [
+    {
+      name: "",
+      category: category.code,
+      price: 100,
+      image: "assets/img/tomatoes.jpg"
+    },
+    {
+      name: "Товар без категории",
+      category: "missing-category",
+      price: 100,
+      image: "assets/img/tomatoes.jpg"
+    },
+    {
+      name: "Товар без цены",
+      category: category.code,
+      price: "",
+      image: "assets/img/tomatoes.jpg"
+    }
+  ];
+  for (const body of cases) {
+    const result = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body
+    });
+    assert.equal(result.status, 400, JSON.stringify(result.body));
+    assert.match(String(result.body.error || ""), /./);
+  }
 });
 
 test("home page placement is stored in metadata without dropping other keys", async () => {

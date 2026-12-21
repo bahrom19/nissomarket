@@ -7,8 +7,11 @@ const net = require("net");
 const authModule = require("./auth");
 const customerAuthModule = require("./customer-auth");
 const customerAdminModule = require("./customer-admin-service");
+const buyerAccessService = require("./buyer-access-service");
 const productService = require("./product-service");
 const commerceService = require("./commerce-service");
+const inventoryService = require("./inventory-service");
+const stocktakeService = require("./stocktake-service");
 const { generateDeliverySlots, nextAvailableDeliveryDate, dateInTimeZone } = require("./delivery-slots");
 const { isDbUnavailable, logDb, installProcessErrorHandlers } = require("./db-resilience");
 const storageModule = require("./storage-service");
@@ -146,6 +149,22 @@ async function checkHealth() {
 const auth = authModule.authServiceFromEnv();
 const customerAuthService = customerAuthModule.customerAuthServiceFromEnv();
 const customerAdminService = customerAdminModule.createCustomerAdminService({ auth, commerceService });
+
+async function buyerAccessState(storeId = STORE_ID) {
+  return buyerAccessService.getBuyerAccessState({ auth, storeId, customerAuthService });
+}
+
+async function buyerSessionForRequest(req) {
+  if (!customerAuthService) return null;
+  const token = buyerSessionToken(req);
+  if (!token) return null;
+  try {
+    return await customerAuthService.getSessionByToken(token);
+  } catch (error) {
+    if (isDbUnavailable(error)) throw error;
+    return null;
+  }
+}
 const SESSION_TTL = 1000 * 60 * 60 * 8;
 const MAX_BODY = 12 * 1024 * 1024;
 
@@ -571,6 +590,24 @@ async function requirePermission(session, permission) {
   return Boolean(result.rowCount);
 }
 
+async function adminProductsPayload(session, products) {
+  const [canReadInventory, canAdjustInventory] = await Promise.all([
+    requirePermission(session, "inventory.read"),
+    requirePermission(session, "inventory.adjust")
+  ]);
+  if (!canReadInventory) {
+    return { products, inventoryAccess: false, inventoryAdjustAccess: canAdjustInventory };
+  }
+  try {
+    const enriched = await inventoryService.attachInventory(session.storeId, products);
+    return { products: enriched, inventoryAccess: true, inventoryAdjustAccess: canAdjustInventory };
+  } catch (error) {
+    if (isDbUnavailable(error)) throw error;
+    log("warn", "inventory_read_failed", { error_code: error && error.code ? error.code : "INVENTORY_READ_FAILED" });
+    return { products, inventoryAccess: false, inventoryAdjustAccess: canAdjustInventory };
+  }
+}
+
 function authMeResponse(session, csrfToken) {
   return {
     authenticated: true,
@@ -754,6 +791,13 @@ async function handleCustomerAccountApi(req, res, url) {
   const method = req.method;
   const mutating = method === "POST" || method === "PATCH" || method === "DELETE";
   if (mutating && !sameOrigin(req)) return sendJson(res, 403, { error: "Запрос отклонён" });
+  const access = await buyerAccessState();
+  if (access.effectiveMode !== "authenticated") {
+    return sendJson(res, 403, {
+      error: "Авторизация покупателей отключена",
+      code: "BUYER_ACCESS_MODE_GUEST"
+    });
+  }
   if (!customerAuthService) return sendJson(res, 503, { error: "Сервис временно недоступен" });
   const session = await requireBuyerSession(req, res, { csrf: mutating });
   if (!session) return;
@@ -854,6 +898,22 @@ async function handleCustomerAccountApi(req, res, url) {
 async function handleCustomerAuthApi(req, res, url) {
   const pathname = url.pathname;
   const method = req.method;
+
+  const access = await buyerAccessState();
+  if (access.effectiveMode !== "authenticated") {
+    if (pathname === "/api/customer-auth/logout" && method === "POST") {
+      clearCustomerAuthCookies(res);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (pathname === "/api/customer-auth/me" && method === "GET") {
+      clearCustomerAuthCookies(res);
+      return sendJson(res, 401, { error: "Требуется вход покупателя" });
+    }
+    return sendJson(res, 403, {
+      error: "Авторизация покупателей отключена",
+      code: "BUYER_ACCESS_MODE_GUEST"
+    });
+  }
 
   const isPost = method === "POST";
   if (isPost && !sameOrigin(req)) return sendJson(res, 403, { error: "Запрос отклонён" });
@@ -975,6 +1035,18 @@ async function handleCustomerAuthApi(req, res, url) {
 async function handleApi(req, res, url) {
   const pathname = url.pathname;
   const method = req.method;
+
+  if (pathname === "/api/buyer-access-mode" && method === "GET") {
+    const access = await buyerAccessState();
+    return sendJson(res, 200, {
+      mode: access.mode,
+      effectiveMode: access.effectiveMode,
+      loginEnabled: access.loginEnabled,
+      otpEnabled: access.otpEnabled,
+      registrationEnabled: access.registrationEnabled,
+      recoveryEnabled: access.recoveryEnabled
+    });
+  }
 
   if (pathname.startsWith("/api/customer-auth/")) {
     return handleCustomerAuthApi(req, res, url);
@@ -1118,7 +1190,8 @@ async function handleApi(req, res, url) {
     try {
       const cartToken = req.headers["x-cart-token"] || "";
       const idempotencyKey = req.headers["idempotency-key"] || body.idempotencyKey;
-      const buyerToken = buyerSessionToken(req);
+      const access = await buyerAccessState();
+      const buyerToken = access.effectiveMode === "authenticated" ? buyerSessionToken(req) : "";
       const buyerSession = buyerToken && customerAuthService
         ? await customerAuthService.getSessionByToken(buyerToken)
         : null;
@@ -1183,6 +1256,69 @@ async function handleApi(req, res, url) {
     } catch (error) {
       if (isDbUnavailable(error)) return sendApiError(res, error);
       return sendJson(res, error.status || 500, { error: error.status ? error.message : "Покупатель временно недоступен" });
+    }
+  }
+
+  if (pathname === "/api/admin/settings/buyer-access-mode" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "settings.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const state = await buyerAccessState(session.storeId);
+    const canWrite = await requirePermission(session, "settings.write");
+    return sendJson(res, 200, { ...state, canWrite });
+  }
+
+  if (pathname === "/api/admin/settings/buyer-access-mode" && method === "PUT") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (!(await requirePermission(session, "settings.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    const mode = buyerAccessService.normalizeBuyerAccessMode(body && body.mode);
+    if (!mode) return sendJson(res, 400, { error: "Некорректный режим покупателей", code: "INVALID_ACCESS_MODE" });
+    const state = await buyerAccessState(session.storeId);
+    if (mode === state.mode) {
+      return sendJson(res, 200, {
+        ...state,
+        canWrite: true,
+        changed: false,
+        previousMode: state.mode,
+        revokedSessions: 0
+      });
+    }
+    if (mode === "authenticated" && !state.passwordAuthReady) {
+      return sendJson(res, 409, {
+        error: "Вход покупателей не настроен: отсутствует обязательный секрет",
+        code: "CUSTOMER_AUTH_NOT_CONFIGURED"
+      });
+    }
+    try {
+      const requestId = requestContext.getStore() ? requestContext.getStore().requestId : null;
+      const ip = resolveClientIp(req).ip || null;
+      const result = await buyerAccessService.setBuyerAccessMode({
+        auth,
+        storeId: session.storeId,
+        actorId: session.actorId,
+        mode,
+        requestId,
+        ip,
+        userAgent: req.headers["user-agent"] || ""
+      });
+      const updated = await buyerAccessState(session.storeId);
+      return sendJson(res, 200, {
+        ...updated,
+        canWrite: true,
+        changed: Boolean(result && result.changed),
+        previousMode: result ? result.previousMode : state.mode,
+        revokedSessions: result ? Number(result.revokedSessions || 0) : 0
+      });
+    } catch (error) {
+      if (error && error.code === "P0001") {
+        if (error.message === "FORBIDDEN") return sendJson(res, 403, { error: "Недостаточно прав" });
+        if (error.message === "STORE_NOT_FOUND") return sendJson(res, 404, { error: "Магазин не найден" });
+        if (error.message === "INVALID_ACCESS_MODE") return sendJson(res, 400, { error: "Некорректный режим покупателей", code: "INVALID_ACCESS_MODE" });
+      }
+      return sendApiError(res, error, "Не удалось изменить режим покупателей", 500);
     }
   }
 
@@ -1459,9 +1595,223 @@ async function handleApi(req, res, url) {
     if (!session) return;
     if (!(await requirePermission(session, "products.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
     try {
-      return sendJson(res, 200, { products: await productService.listAdmin(session.storeId) });
+      const products = await productService.listAdmin(session.storeId);
+      return sendJson(res, 200, await adminProductsPayload(session, products));
     } catch (error) {
-      return sendJson(res, 503, { error: "Каталог временно недоступен" });
+      return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, 503, { error: "Каталог временно недоступен" });
+    }
+  }
+
+  const inventoryOperationMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/inventory\/operations$/);
+  if (inventoryOperationMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    const productId = decodeURIComponent(inventoryOperationMatch[1]);
+    try {
+      const body = await readJson(req);
+      const result = await inventoryService.applyInventoryOperation(session.storeId, productId, body, {
+        actorId: session.actorId,
+        idempotencyKey: req.headers["idempotency-key"]
+      });
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось выполнить складскую операцию",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/inventory/analytics" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "inventory.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const rawLimit = url.searchParams.get("limit");
+    const limit = rawLimit === null ? 50 : Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      return sendJson(res, 400, { error: "Некорректный лимит" });
+    }
+    try {
+      return sendJson(res, 200, await inventoryService.getInventoryAnalytics(session.storeId, { limit }));
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось загрузить складскую аналитику",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/inventory/movements" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "inventory.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const variantId = url.searchParams.get("variantId") || "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(variantId)) {
+      return sendJson(res, 400, { error: "Укажите корректный variantId" });
+    }
+    const rawLimit = url.searchParams.get("limit");
+    const limit = rawLimit === null ? 50 : Number(rawLimit);
+    if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
+      return sendJson(res, 400, { error: "Некорректный лимит" });
+    }
+    try {
+      return sendJson(res, 200, await inventoryService.listMovements(session.storeId, variantId, { limit }));
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось загрузить историю остатков",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/stocktakes" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "inventory.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      return sendJson(res, 200, { stocktakes: await stocktakeService.listStocktakes(session.storeId) });
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось загрузить инвентаризации",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/stocktakes" && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    try {
+      const body = await readJson(req);
+      const result = await stocktakeService.createStocktake(session.storeId, body, { actorId: session.actorId });
+      return sendJson(res, 201, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось создать инвентаризацию",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const stocktakeItemMatch = pathname.match(/^\/api\/admin\/stocktakes\/([^/]+)\/items\/([^/]+)$/);
+  if (stocktakeItemMatch && method === "PATCH") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    const stocktakeId = decodeURIComponent(stocktakeItemMatch[1]);
+    const itemId = decodeURIComponent(stocktakeItemMatch[2]);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stocktakeId) ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(itemId)) {
+      return sendJson(res, 400, { error: "Укажите корректный идентификатор инвентаризации" });
+    }
+    try {
+      const body = await readJson(req);
+      const result = await stocktakeService.updateStocktakeItem(
+        session.storeId, stocktakeId, itemId, body, { actorId: session.actorId }
+      );
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось сохранить фактический остаток",
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.details ? { details: error.details } : {})
+      });
+    }
+  }
+
+  const stocktakeCompleteMatch = pathname.match(/^\/api\/admin\/stocktakes\/([^/]+)\/complete$/);
+  if (stocktakeCompleteMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    const stocktakeId = decodeURIComponent(stocktakeCompleteMatch[1]);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stocktakeId)) {
+      return sendJson(res, 400, { error: "Укажите корректный идентификатор инвентаризации" });
+    }
+    try {
+      const result = await stocktakeService.completeStocktake(session.storeId, stocktakeId, { actorId: session.actorId });
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось завершить инвентаризацию",
+        ...(error.code ? { code: error.code } : {}),
+        ...(error.details ? { details: error.details } : {})
+      });
+    }
+  }
+
+  const stocktakeCancelMatch = pathname.match(/^\/api\/admin\/stocktakes\/([^/]+)\/cancel$/);
+  if (stocktakeCancelMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    const stocktakeId = decodeURIComponent(stocktakeCancelMatch[1]);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stocktakeId)) {
+      return sendJson(res, 400, { error: "Укажите корректный идентификатор инвентаризации" });
+    }
+    try {
+      const result = await stocktakeService.cancelStocktake(session.storeId, stocktakeId, { actorId: session.actorId });
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось отменить инвентаризацию",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const stocktakeMatch = pathname.match(/^\/api\/admin\/stocktakes\/([^/]+)$/);
+  if (stocktakeMatch && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "inventory.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const stocktakeId = decodeURIComponent(stocktakeMatch[1]);
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(stocktakeId)) {
+      return sendJson(res, 400, { error: "Укажите корректный идентификатор инвентаризации" });
+    }
+    try {
+      return sendJson(res, 200, { stocktake: await stocktakeService.getStocktake(session.storeId, stocktakeId) });
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось загрузить инвентаризацию",
+        ...(error.code ? { code: error.code } : {})
+      });
     }
   }
 
@@ -1479,7 +1829,8 @@ async function handleApi(req, res, url) {
         "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'product.create','product',$3,$4::jsonb)",
         [session.storeId, session.actorId, saved.internalId, JSON.stringify({ legacy_id: saved.id })]
       ).catch(() => {});
-      return sendJson(res, 201, { product: saved, products: await productService.listAdmin(session.storeId) });
+      const payload = await adminProductsPayload(session, await productService.listAdmin(session.storeId));
+      return sendJson(res, 201, { product: saved, ...payload });
     } catch (error) {
       return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось сохранить товар" });
     }
@@ -1501,7 +1852,8 @@ async function handleApi(req, res, url) {
           "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'product.archive','product',$3,$4::jsonb)",
           [session.storeId, session.actorId, id, JSON.stringify({ legacy_id: id })]
         ).catch(() => {});
-        return sendJson(res, 200, { ok: true, removed: id, products: await productService.listAdmin(session.storeId) });
+        const payload = await adminProductsPayload(session, await productService.listAdmin(session.storeId));
+        return sendJson(res, 200, { ok: true, removed: id, ...payload });
       } catch (error) {
         return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось архивировать товар" });
       }
@@ -1513,9 +1865,13 @@ async function handleApi(req, res, url) {
         "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'product.update','product',$3,$4::jsonb)",
         [session.storeId, session.actorId, saved.internalId, JSON.stringify({ legacy_id: saved.id })]
       ).catch(() => {});
-      return sendJson(res, 200, { product: saved, products: await productService.listAdmin(session.storeId) });
+      const payload = await adminProductsPayload(session, await productService.listAdmin(session.storeId));
+      return sendJson(res, 200, { product: saved, ...payload });
     } catch (error) {
-      return sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось сохранить товар" });
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось сохранить товар",
+        ...(error.code ? { code: error.code } : {})
+      });
     }
   }
 
@@ -1565,6 +1921,58 @@ function sendFile(req, res, filePath, cacheControl = "no-cache") {
     if (req.method === "HEAD") return res.end();
     fs.createReadStream(filePath).pipe(res);
   });
+}
+
+const BUYER_AUTH_PAGE_PATHS = new Set([
+  "/login.html",
+  "/register.html",
+  "/recovery.html",
+  "/account.html",
+  "/addresses.html"
+]);
+
+function redirectBuyerPage(res, location, clearCustomer = false) {
+  if (clearCustomer) clearCustomerAuthCookies(res);
+  res.writeHead(302, {
+    Location: location,
+    "Cache-Control": "no-store"
+  });
+  res.end();
+}
+
+async function serveBuyerPageGate(req, res, pathname) {
+  if (!BUYER_AUTH_PAGE_PATHS.has(pathname)) return false;
+  const access = await buyerAccessState();
+  let lang = null;
+  try {
+    const value = new URL(req.url, "http://localhost").searchParams.get("lang");
+    if (value === "ru" || value === "kz") lang = value;
+  } catch { /* ignore malformed query */ }
+  const langSuffix = lang ? "?lang=" + encodeURIComponent(lang) : "";
+  if (access.effectiveMode !== "authenticated") {
+    redirectBuyerPage(res, "/" + langSuffix, true);
+    return true;
+  }
+  const session = await buyerSessionForRequest(req);
+  if (pathname === "/login.html") return false;
+  if (pathname === "/register.html" || pathname === "/recovery.html") {
+    const allowed = pathname === "/register.html"
+      ? access.registrationEnabled && access.otpEnabled
+      : access.recoveryEnabled && access.otpEnabled;
+    if (!allowed) {
+      redirectBuyerPage(res, "/login.html" + langSuffix);
+      return true;
+    }
+    return false;
+  }
+  if (!session) {
+    const query = new URLSearchParams();
+    query.set("next", pathname);
+    if (lang) query.set("lang", lang);
+    redirectBuyerPage(res, "/login.html?" + query.toString());
+    return true;
+  }
+  return false;
 }
 
 function serveStatic(req, res, pathname) {
@@ -1655,6 +2063,7 @@ const server = http.createServer(async (req, res) => {
       await handleApi(req, res, url);
       return;
     }
+    if (await serveBuyerPageGate(req, res, pathname)) return;
     serveStatic(req, res, pathname);
   } catch (error) {
     if (isDbUnavailable(error)) {
@@ -1685,6 +2094,8 @@ function gracefulShutdown(signal) {
         auth.close(),
         productService.close(),
         commerceService.close(),
+        inventoryService.close(),
+        stocktakeService.close(),
         customerAuthService ? customerAuthService.close() : Promise.resolve()
       ]);
       await customerAuthModule.closeSharedArgonLimiter();
