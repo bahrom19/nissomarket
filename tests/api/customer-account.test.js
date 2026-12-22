@@ -92,6 +92,7 @@ before(async () => {
   owner = await fx.createUser(admin, { superAdmin: true, label: "account-api-owner" });
   category = await fx.createCategory(admin, "account-api");
   product = await fx.createProduct(admin, { categoryId: category.id, name: "Synthetic account product" });
+  await fx.ensureProductInventory(admin, product, { onHand: 1000000 });
   const result = await admin.query(
     "SELECT id, sku, unit_label FROM public.product_variants WHERE product_id=$1 AND is_default",
     [product.id]

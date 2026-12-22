@@ -1203,6 +1203,13 @@ async function handleApi(req, res, url) {
     } catch (error) {
       metrics.checkoutFailure();
       if (error.status === 409 && error.quote) return sendJson(res, 409, { error: "Цена изменилась", ...error.quote });
+      if (error.status === 409 && (error.code === "CART_ITEMS_UNAVAILABLE" || error.code === "INSUFFICIENT_STOCK")) {
+        return sendJson(res, 409, {
+          error: error.message,
+          code: error.code,
+          unavailableItems: Array.isArray(error.unavailableItems) ? error.unavailableItems : []
+        });
+      }
       return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось создать заказ" });
     }
   }
@@ -1331,9 +1338,11 @@ async function handleApi(req, res, url) {
       const requestedOffset = Number.parseInt(url.searchParams.get("offset") || "0", 10);
       const limit = Number.isFinite(requestedLimit) ? Math.max(1, Math.min(500, requestedLimit)) : 200;
       const offset = Number.isFinite(requestedOffset) ? Math.max(0, requestedOffset) : 0;
-      const [orders, total] = await Promise.all([
+      const [orders, total, canConfirmPayment, canReturnInventory] = await Promise.all([
         commerceService.adminListOrders(session.storeId, { limit, offset }),
-        commerceService.adminCountOrders(session.storeId)
+        commerceService.adminCountOrders(session.storeId),
+        requirePermission(session, "payments.write"),
+        requirePermission(session, "inventory.adjust")
       ]);
       return sendJson(res, 200, {
         orders,
@@ -1341,7 +1350,9 @@ async function handleApi(req, res, url) {
         total,
         limit,
         offset,
-        hasMore: offset + orders.length < total
+        hasMore: offset + orders.length < total,
+        canConfirmPayment,
+        canReturnInventory
       });
     }
     catch (error) { return sendApiError(res, error, "Заказы временно недоступны", 503); }
@@ -1532,9 +1543,94 @@ async function handleApi(req, res, url) {
     } catch (error) {
       if (isDbUnavailable(error)) return sendApiError(res, error);
       console.error(JSON.stringify({ ts: new Date().toISOString(), level: "error", event: "order_status_error", code: error.code || null, message: String(error.message || "unknown").slice(0, 180) }));
+      const inventoryErrors = {
+        RESERVATION_NOT_FOUND: [409, "Резерв заказа не найден"],
+        RESERVATION_NOT_ACTIVE: [409, "Резерв заказа не активен"],
+        RESERVATION_QUANTITY_MISMATCH: [409, "Количество резерва не совпадает с количеством позиции"],
+        RESERVATION_INSUFFICIENT: [409, "Недостаточно зарезервированного товара"],
+        ORDER_HAS_NO_ITEMS: [409, "В заказе нет позиций"],
+        ORDER_NOT_COMPLETED: [409, "Заказ не завершён"],
+        CANCELLATION_REASON_REQUIRED: [400, "Необходимо указать причину отмены и возврата товара"],
+        ACTOR_REQUIRED: [403, "Требуется автор изменения"],
+        INVENTORY_OVERFLOW: [409, "Превышено максимальное количество на складе"]
+      };
+      if (inventoryErrors[error.message]) {
+        return sendJson(res, inventoryErrors[error.message][0], {
+          error: inventoryErrors[error.message][1],
+          code: error.message
+        });
+      }
       const code = error.code || "AUTH_OPERATION_FAILED";
       const status = /FORBIDDEN|INVALID_TRANSITION|AUTH_/.test(error.message) ? 403 : 400;
       return sendJson(res, status, { error: code });
+    }
+  }
+
+  const orderReturnMatch = pathname.match(/^\/api\/admin\/orders\/([0-9a-f-]+)\/items\/([0-9a-f-]+)\/returns$/);
+  if (orderReturnMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    try {
+      const result = await inventoryService.recordOrderReturn(
+        session.storeId, orderReturnMatch[1], orderReturnMatch[2], body,
+        { actorId: session.actorId, idempotencyKey: req.headers["idempotency-key"], requestId: null }
+      );
+      return sendJson(res, 200, { ok: true, result });
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось оформить возврат",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const orderPaymentConfirmMatch = pathname.match(/^\/api\/admin\/orders\/([0-9a-f-]+)\/payment\/confirm$/);
+  if (orderPaymentConfirmMatch && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "payments.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    try {
+      const result = await auth.signedConfirmOrderPayment(
+        session,
+        orderPaymentConfirmMatch[1],
+        text(body.reason, 500) || "manual payment confirmation"
+      );
+      return sendJson(res, 200, { ok: true, payment: result.rows[0].result });
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      const raw = String(error && error.message ? error.message : "");
+      const code = /^[A-Z0-9_]+$/.test(raw) ? raw : "PAYMENT_CONFIRM_FAILED";
+      const messages = {
+        ORDER_NOT_FOUND: "Заказ не найден",
+        PAYMENT_NOT_FOUND: "Платёж по заказу не найден",
+        ORDER_NOT_PAYABLE: "Нельзя подтвердить оплату отменённого или истёкшего заказа",
+        PAYMENT_NOT_PAYABLE: "Платёж уже завершён или недоступен для подтверждения",
+        INVALID_TRANSITION: "Недопустимый переход оплаты",
+        FORBIDDEN: "Недостаточно прав",
+        AUTH_REQUEST_CONFLICT: "Повторите попытку"
+      };
+      const status = code === "ORDER_NOT_FOUND" || code === "PAYMENT_NOT_FOUND" ? 404
+        : code === "ORDER_NOT_PAYABLE" || code === "PAYMENT_NOT_PAYABLE" || code === "INVALID_TRANSITION" || code === "AUTH_REQUEST_CONFLICT" ? 409
+        : code === "FORBIDDEN" || code.startsWith("AUTH_") ? 403
+        : 500;
+      return sendJson(res, status, {
+        error: messages[code] || "Не удалось подтвердить оплату",
+        ...(code !== "PAYMENT_CONFIRM_FAILED" ? { code } : {})
+      });
     }
   }
 
@@ -1624,6 +1720,69 @@ async function handleApi(req, res, url) {
       if (isDbUnavailable(error)) return sendApiError(res, error);
       return sendJson(res, error.status || 500, {
         error: error.status ? error.message : "Не удалось выполнить складскую операцию",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/inventory/initial-stock/export" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "inventory.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    try {
+      const canImport = await requirePermission(session, "inventory.adjust");
+      const data = await inventoryService.exportInitialStock(session.storeId);
+      return sendJson(res, 200, { ...data, canImport });
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось подготовить экспорт начальных остатков",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/inventory/initial-stock/preview" && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    try {
+      const result = await inventoryService.previewInitialStockImport(session.storeId, session.actorId, body && body.csv);
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось проверить файл начальных остатков",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  if (pathname === "/api/admin/inventory/initial-stock/apply" && method === "POST") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "inventory.adjust"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав", code: "FORBIDDEN" });
+    }
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    try {
+      const result = await inventoryService.applyInitialStockImport(session.storeId, session.actorId, body);
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось применить импорт начальных остатков",
         ...(error.code ? { code: error.code } : {})
       });
     }

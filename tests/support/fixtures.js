@@ -136,8 +136,38 @@ async function deleteCustomer(client, customerId) {
   await client.query("DELETE FROM public.customers WHERE id=$1", [customerId]);
 }
 
-async function createOrderViaApi(http, client, { product, customer, quantity = 1, payment = "QR", method = "delivery", comment = "synthetic test order", idempotencyKey = null } = {}) {
+async function ensureProductInventory(client, product, { onHand = 1000000, reserved = 0, safetyStock = 0, overwrite = false } = {}) {
+  if (!product || !product.id) throw new Error("ensureProductInventory requires a product");
+  const storeId = product.storeId || STORE_ID;
+  const variant = await client.query(
+    "SELECT id FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default LIMIT 1",
+    [product.id, storeId]
+  );
+  if (!variant.rows[0]) throw new Error("ensureProductInventory requires a default variant");
+  if (overwrite) {
+    await client.query(
+      `INSERT INTO public.store_inventory(store_id, variant_id, on_hand, reserved, safety_stock, version)
+       VALUES ($1,$2,$3,$4,$5,0)
+       ON CONFLICT (store_id, variant_id) DO UPDATE SET
+         on_hand=EXCLUDED.on_hand, reserved=EXCLUDED.reserved,
+         safety_stock=EXCLUDED.safety_stock, version=public.store_inventory.version+1,
+         updated_at=now()`,
+      [storeId, variant.rows[0].id, onHand, reserved, safetyStock]
+    );
+  } else {
+    await client.query(
+      `INSERT INTO public.store_inventory(store_id, variant_id, on_hand, reserved, safety_stock, version)
+       VALUES ($1,$2,$3,$4,$5,0)
+       ON CONFLICT (store_id, variant_id) DO NOTHING`,
+      [storeId, variant.rows[0].id, onHand, reserved, safetyStock]
+    );
+  }
+  return { variantId: variant.rows[0].id, storeId };
+}
+
+async function createOrderViaApi(http, client, { product, customer, quantity = 1, payment = "QR", method = "delivery", comment = "synthetic test order", idempotencyKey = null, seedInventory = true } = {}) {
   if (!product || !customer) throw new Error("createOrderViaApi requires product and customer");
+  if (seedInventory) await ensureProductInventory(client, product, { onHand: Math.max(1000, Number(quantity) || 1) });
   const settings = (await client.query("SELECT settings FROM public.stores WHERE id=$1", [STORE_ID])).rows[0].settings || {};
   const subtotalMinor = Number(product.priceMinor) * Number(quantity);
   const deliveryMinor = method === "pickup" ? 0 : (subtotalMinor >= Number(settings.free_delivery_from_minor || 0) ? 0 : Number(settings.delivery_fee_minor || 0));
@@ -185,10 +215,14 @@ async function createOrderViaApi(http, client, { product, customer, quantity = 1
 }
 
 async function deleteOrder(client, orderId) {
+  await client.query("DELETE FROM public.payment_status_history WHERE payment_id IN (SELECT id FROM public.payments WHERE order_id=$1)", [orderId]);
+  await client.query("DELETE FROM public.payments WHERE order_id=$1", [orderId]);
+  await client.query("DELETE FROM public.inventory_movements WHERE order_id=$1", [orderId]);
+  await client.query("DELETE FROM public.inventory_returns WHERE order_id=$1", [orderId]);
+  await client.query("DELETE FROM public.stock_reservations WHERE order_id=$1", [orderId]);
   await client.query("DELETE FROM public.order_items WHERE order_id=$1", [orderId]);
   await client.query("DELETE FROM public.order_status_history WHERE order_id=$1", [orderId]);
   await client.query("DELETE FROM public.order_idempotency WHERE order_id=$1", [orderId]);
-  await client.query("DELETE FROM public.stock_reservations WHERE order_id=$1", [orderId]);
   await client.query("DELETE FROM public.orders WHERE id=$1", [orderId]);
 }
 
@@ -212,7 +246,7 @@ const TEST_DATA_TABLES = [
   "auth_rate_limit_reservations", "auth_rate_limits", "cart_items", "carts",
   "categories", "category_translations", "customer_accounts", "customer_addresses",
   "customer_consents", "customer_order_claims", "customer_sessions",
-  "customer_verification_challenges", "customers", "idempotency_keys", "inventory_movements", "order_counters",
+  "customer_verification_challenges", "customers", "idempotency_keys", "inventory_movements", "inventory_returns", "order_counters",
   "order_idempotency", "order_items", "order_status_history", "orders",
   "outbox_events", "payment_status_history", "payments", "privacy_requests",
   "product_images", "product_translations", "product_variants", "products",
@@ -239,6 +273,7 @@ module.exports = {
   createCategory,
   deleteCategory,
   createProduct,
+  ensureProductInventory,
   deleteProduct,
   createCustomer,
   deleteCustomer,

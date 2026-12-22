@@ -140,6 +140,7 @@
     if (!root) return;
     const section = root.closest(".mk-product-section");
     if (!items.length) {
+      root.innerHTML = "";
       if (section) section.hidden = true;
       return;
     }

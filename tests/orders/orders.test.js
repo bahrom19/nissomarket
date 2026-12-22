@@ -95,6 +95,7 @@ before(async () => {
   support = await fx.createUser(admin, { role: "support", label: "orders-support" });
   category = await fx.createCategory(admin, "orders");
   product = await fx.createProduct(admin, { categoryId: category.id, name: "Synthetic orders test product" });
+  await fx.ensureProductInventory(admin, product, { onHand: 1000000 });
   customer = await fx.createCustomer(admin, { label: "orders customer" });
 });
 

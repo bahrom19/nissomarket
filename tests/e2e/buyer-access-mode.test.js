@@ -158,6 +158,8 @@ test("guest checkout remains available in guest mode", async () => {
   try {
     await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector(".product-card");
+    await page.waitForFunction(() => window.NissoStore && window.NissoStore.isSearchReady());
+    await page.waitForFunction(() => Array.from(document.querySelectorAll(".mk-product-section")).every((section) => !section.hidden || !section.querySelector(".product-card")));
     await page.evaluate(async (id) => {
       await window.NissoStore.addToCart(id, null, 1);
     }, product.legacyId);

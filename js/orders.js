@@ -86,6 +86,8 @@
         const data = await response.json();
         if (data && data.order) {
           order.serverStatus = data.order.status;
+          if (data.order.paymentStatus) order.paymentStatus = data.order.paymentStatus;
+          if (data.order.paymentMethod) order.paymentMethod = data.order.paymentMethod;
           if (data.order.number) order.number = data.order.number;
           if (data.order.placedAt) order.placedAt = data.order.placedAt;
           if (data.order.fulfillmentType) {

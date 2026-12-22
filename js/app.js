@@ -1703,18 +1703,88 @@
     if (error) error.hidden = true;
   }
 
+  function hideUnavailableItems() {
+    const box = $("[data-checkout-unavailable]");
+    if (!box) return;
+    box.innerHTML = "";
+    box.hidden = true;
+    delete box.dataset.unavailableIds;
+  }
+
   function clearCheckoutError() {
     const error = $("[data-checkout-error]");
     if (!error) return;
     error.textContent = "";
     error.hidden = true;
+    hideUnavailableItems();
   }
 
   function showCheckoutError(message) {
     const error = $("[data-checkout-error]");
     if (!error) return;
+    hideUnavailableItems();
+    if (!message) {
+      clearCheckoutError();
+      return;
+    }
     error.textContent = message;
     error.hidden = false;
+  }
+
+  function unavailableReasonLabel(reason) {
+    const labels = {
+      PRODUCT_INACTIVE: t("Товар снят с продажи"),
+      PRODUCT_UNAVAILABLE: t("Товар недоступен"),
+      CATEGORY_INACTIVE: t("Категория товара недоступна"),
+      VARIANT_INACTIVE: t("Вариант товара недоступен"),
+      INSUFFICIENT_STOCK: t("Недостаточно на складе"),
+      INVENTORY_NOT_CONFIGURED: t("Остаток не настроен")
+    };
+    return labels[reason] || t("Товар недоступен");
+  }
+
+  function unavailableItemText(item) {
+    const name = esc(item.name || item.productId);
+    const reason = esc(unavailableReasonLabel(item.reason));
+    if (item.reason === "INSUFFICIENT_STOCK" && item.available !== undefined && item.requested !== undefined) {
+      return name + " — " + reason + " (" + esc(t("Доступно")) + ": " + esc(String(item.available)) + ", " +
+        esc(t("Запрошено")) + ": " + esc(String(item.requested)) + ")";
+    }
+    return name + " — " + reason;
+  }
+
+  function showUnavailableCartError(items, code) {
+    const error = $("[data-checkout-error]");
+    const box = $("[data-checkout-unavailable]");
+    if (!error) return;
+    const list = Array.isArray(items) ? items.filter((item) => item && item.productId) : [];
+    error.textContent = code === "INSUFFICIENT_STOCK"
+      ? t("Недостаточно товара на складе. Уменьшите количество или удалите недоступные товары.")
+      : t("Некоторые товары из корзины больше недоступны. Удалите их, чтобы продолжить.");
+    error.hidden = false;
+    if (!box) return;
+    box.innerHTML = list.length
+      ? '<ul>' + list.map((item) => '<li>' + unavailableItemText(item) + "</li>").join("") + "</ul>" +
+        '<button class="btn btn-ghost btn-sm" type="button" data-remove-unavailable>' + esc(t("Удалить недоступные товары")) + "</button>"
+      : "";
+    box.dataset.unavailableIds = JSON.stringify(list.map((item) => String(item.productId)));
+    box.hidden = !list.length;
+  }
+
+  async function removeUnavailableItems(ids) {
+    if (!OrderStore || !ids.length) return;
+    try {
+      const updated = await OrderStore.mutateCart((current) => current.filter((item) => !ids.includes(String(item.id))));
+      cart = updated;
+      lastCartSnapshot = null;
+      updateCartUI();
+      clearCheckoutError();
+      showToast(t("Недоступные товары удалены из корзины"));
+      if (!cart.length) closeCheckout(false);
+    } catch (error) {
+      console.error(error);
+      showToast(t("Не удалось удалить недоступные товары. Попробуйте ещё раз."));
+    }
   }
 
   function validateCheckout() {
@@ -1862,6 +1932,17 @@
 
     $$("[data-close-checkout]").forEach((el) => el.addEventListener("click", () => closeCheckout()));
 
+    form.addEventListener("click", async (event) => {
+      const remove = event.target.closest("[data-remove-unavailable]");
+      if (!remove) return;
+      const box = remove.closest("[data-checkout-unavailable]");
+      if (!box) return;
+      let ids = [];
+      try { ids = JSON.parse(box.dataset.unavailableIds || "[]"); } catch { ids = []; }
+      remove.disabled = true;
+      await removeUnavailableItems(ids.map(String));
+    });
+
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (checkoutSubmitting) return;
@@ -1998,6 +2079,8 @@
         console.error(error);
         if (error && error.code === "STATE_LOCK_UNAVAILABLE") {
           reportStateError(error);
+        } else if (error && (error.code === "CART_ITEMS_UNAVAILABLE" || error.code === "INSUFFICIENT_STOCK")) {
+          showUnavailableCartError(error.unavailableItems || [], error.code);
         } else if (savedOrder) {
           try {
             showSuccess(savedOrder, savedOrder.message || buildOrderMessage(savedOrder));

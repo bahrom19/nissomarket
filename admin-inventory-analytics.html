@@ -52,6 +52,44 @@
         </div>
 
         <div class="admin-analytics-app" data-analytics-app hidden>
+          <section class="admin-analytics-section admin-initial-stock" data-initial-stock-section>
+            <div class="admin-analytics-section-head admin-initial-stock-head">
+              <div>
+                <h2>Начальные остатки</h2>
+                <p class="admin-hint">Экспорт содержит только активные товары выбранного магазина без складской записи и с однозначным активным default variant.</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" type="button" data-initial-stock-export>Экспорт CSV</button>
+            </div>
+            <div class="admin-initial-stock-report" data-initial-stock-report>Загрузка...</div>
+            <div class="admin-initial-stock-problems" data-initial-stock-problems></div>
+            <div class="admin-initial-stock-import" data-initial-stock-import hidden>
+              <h3>Импорт CSV</h3>
+              <p class="admin-hint">Сначала проверьте файл. Применение выполняется только после успешного preview и одной атомарной операцией.</p>
+              <div class="admin-initial-stock-import-row">
+                <input type="file" id="initialStockFile" data-initial-stock-file accept=".csv,text/csv">
+                <button class="btn btn-dark btn-sm" type="button" data-initial-stock-check>Проверить файл</button>
+              </div>
+              <p class="admin-form-error" data-initial-stock-error hidden></p>
+              <div class="admin-initial-stock-preview" data-initial-stock-preview hidden>
+                <div class="admin-initial-stock-preview-summary" data-initial-stock-preview-summary></div>
+                <div class="admin-initial-stock-fatal" data-initial-stock-fatal></div>
+                <div class="admin-initial-stock-errors" data-initial-stock-errors></div>
+                <div class="admin-initial-stock-preview-table-wrap">
+                  <table class="admin-initial-stock-preview-table">
+                    <thead><tr><th>Строка</th><th>Товар</th><th>SKU</th><th>Количество</th><th>Причина</th></tr></thead>
+                    <tbody data-initial-stock-rows></tbody>
+                  </table>
+                </div>
+                <div class="admin-initial-stock-apply-row">
+                  <span class="admin-hint" data-initial-stock-batch></span>
+                  <button class="btn btn-dark" type="button" data-initial-stock-apply hidden>Применить импорт</button>
+                </div>
+              </div>
+              <div class="admin-initial-stock-result" data-initial-stock-result hidden></div>
+            </div>
+            <p class="admin-hint" data-initial-stock-noaccess hidden>Для импорта нужно право inventory.adjust.</p>
+          </section>
+
           <section class="admin-analytics-section">
             <div class="admin-analytics-section-head">
               <h2>Общая сводка</h2>

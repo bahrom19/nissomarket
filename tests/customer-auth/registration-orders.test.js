@@ -99,6 +99,7 @@ before(async () => {
   process.env.ORDER_TOKEN_SECRET = "synthetic-order-token-secret-" + "x".repeat(32);
   category = await fx.createCategory(admin, "buyer-orders");
   product = await fx.createProduct(admin, { categoryId: category.id, name: "Synthetic buyer order product" });
+  await fx.ensureProductInventory(admin, product, { onHand: 1000000 });
   authPool = new Pool({
     host: env.AUTH_DB_HOST,
     port: Number(env.AUTH_DB_PORT),

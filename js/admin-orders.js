@@ -8,9 +8,14 @@
   const dates = (v) => new Date(v).toLocaleString(I18n.dateLocale ? I18n.dateLocale() : "ru-RU", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
   const ORDER_STATUSES = ["pending", "confirmed", "preparing", "ready", "out_for_delivery", "completed", "cancelled", "expired"];
   let currentOrders = [];
+  let canConfirmPayment = false;
+  let canReturnInventory = false;
   let activeOrderId = null;
   let activeTrigger = null;
   let detailRequest = 0;
+  let returnContext = null;
+  let returnIdempotencyKey = "";
+  let returnTrigger = null;
 
   function cookie(name) { const m = document.cookie.match(new RegExp("(?:^|; )" + name.replace(/[.$?*|{}()\[\]\\\/\+^]/g, "\\$&") + "=([^;]*)")); return m ? decodeURIComponent(m[1]) : ""; }
 
@@ -20,6 +25,8 @@
     if (!response.ok) return showEmpty(t("Не удалось загрузить заказы"));
     const data = await response.json();
     currentOrders = data.orders || [];
+    canConfirmPayment = data.canConfirmPayment === true;
+    canReturnInventory = data.canReturnInventory === true;
     render(currentOrders);
   }
 
@@ -75,6 +82,25 @@
     return labels[value] || t("Не указан");
   }
 
+  function paymentStatusLabel(value) {
+    const labels = {
+      unpaid: t("Не оплачен"),
+      pending: t("Ожидает оплаты"),
+      partially_paid: t("Частично оплачен"),
+      paid: t("Оплачен"),
+      partially_refunded: t("Частично возвращён"),
+      refunded: t("Возвращён"),
+      failed: t("Ошибка оплаты")
+    };
+    return labels[value] || t("Не указан");
+  }
+
+  function canConfirmOrderPayment(order) {
+    if (!canConfirmPayment || !order || !order.hasPayment) return false;
+    if (order.status === "cancelled" || order.status === "expired") return false;
+    return order.paymentStatus === "unpaid" || order.paymentStatus === "pending";
+  }
+
   function detailMarkup(order) {
     const customer = order.customer || {};
     const items = Array.isArray(order.items) ? order.items : [];
@@ -94,10 +120,24 @@
         esc(money(item.unitPriceMinor)),
         item.unitLabel ? esc(item.unitLabel) : ""
       ].filter(Boolean).join(" · ");
+      const consumed = Number(item.consumedQuantity || 0);
+      const returned = Number(item.returnedQuantity || 0);
+      const returnable = Number(item.returnableQuantity || 0);
+      const returnMeta = order.status === "completed" && (consumed > 0 || returned > 0)
+        ? '<span class="admin-order-detail__item-return">' +
+            esc(t("Списано")) + ": " + esc(consumed) + " · " +
+            esc(t("Возвращено")) + ": " + esc(returned) + " · " +
+            esc(t("Можно вернуть")) + ": " + esc(returnable) +
+          "</span>"
+        : "";
+      const returnButton = canReturnInventory && order.status === "completed"
+        && item.id && item.reservationStatus === "consumed" && returnable > 0
+        ? '<button class="btn btn-ghost btn-sm admin-order-return-button" type="button" data-order-return="' + esc(item.id) + '" data-return-product="' + esc(item.name || t("Товар")) + '" data-return-returnable="' + esc(returnable) + '">' + esc(t("Оформить возврат")) + "</button>"
+        : "";
       return '<div class="admin-order-detail__item">' +
         image +
         '<div class="admin-order-detail__item-info"><span class="admin-order-detail__item-name">' + esc(item.name || t("Товар")) + '</span>' +
-        '<span class="admin-order-detail__item-meta">' + meta + "</span></div>" +
+        '<span class="admin-order-detail__item-meta">' + meta + "</span>" + returnMeta + returnButton + "</div>" +
         '<span class="admin-order-detail__item-total">' + esc(money(item.lineTotalMinor)) + "</span>" +
         "</div>";
     }).join("") : '<p class="admin-order-detail__state">' + esc(t("Нет товаров")) + "</p>";
@@ -109,11 +149,15 @@
         field(t("Клиент"), customer.name) +
         field(t("Телефон"), customer.phone) +
         field(t("Способ оплаты"), paymentMethodLabel(order.paymentMethod)) +
+        field(t("Статус оплаты"), paymentStatusLabel(order.paymentStatus)) +
         field(t("Получение"), method) +
         (order.fulfillmentType === "delivery" ? field(t("Интервал доставки"), deliveryWindowLabel(order)) : "") +
       "</div>" +
       (originalAddress ? field(t("Адрес"), originalAddress) : "") +
       (comment ? field(t("Комментарий"), comment) : "") +
+      (canConfirmOrderPayment(order)
+        ? '<div class="admin-order-payment-action"><button class="btn btn-dark btn-sm" type="button" data-payment-confirm>' + esc(t("Оплата получена")) + "</button></div>"
+        : "") +
       '<h3 class="admin-order-detail__section-title">' + esc(t("Состав заказа")) + "</h3>" +
       '<div class="admin-order-detail__items">' + itemsHtml + "</div>" +
       '<div class="admin-order-detail__totals">' +
@@ -123,7 +167,58 @@
       "</div>";
   }
 
+  function showReturnError(message) {
+    const box = $("[data-return-error]");
+    if (!box) return;
+    if (!message) { box.textContent = ""; box.hidden = true; return; }
+    box.textContent = message;
+    box.hidden = false;
+  }
+
+  function closeReturnModal() {
+    const modal = $("[data-return-modal]");
+    if (!modal) return;
+    modal.classList.remove("is-open");
+    modal.setAttribute("aria-hidden", "true");
+    returnContext = null;
+    returnIdempotencyKey = "";
+    showReturnError("");
+    if (returnTrigger && document.contains(returnTrigger)) returnTrigger.focus({ preventScroll: true });
+    returnTrigger = null;
+  }
+
+  function openReturnModal(orderId, itemId, productName, returnable, trigger) {
+    const modal = $("[data-return-modal]");
+    const max = Number(returnable);
+    if (!modal || !orderId || !itemId || !Number.isFinite(max) || max <= 0) return;
+    returnContext = { orderId, itemId, max };
+    returnTrigger = trigger || null;
+    returnIdempotencyKey = window.crypto && typeof window.crypto.randomUUID === "function"
+      ? window.crypto.randomUUID()
+      : "return-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+    const product = $("[data-return-product]");
+    const limit = $("[data-return-limit]");
+    const quantity = $("[data-return-quantity]");
+    if (product) product.textContent = productName || t("Товар");
+    if (limit) limit.textContent = t("Доступно к возврату") + ": " + max;
+    if (quantity) {
+      quantity.max = String(max);
+      quantity.value = String(max);
+    }
+    const disposition = $("[data-return-disposition]");
+    const reason = $("[data-return-reason]");
+    if (disposition) disposition.value = "receipt";
+    if (reason) reason.value = "";
+    const submit = $("[data-return-submit]");
+    if (submit) submit.disabled = false;
+    showReturnError("");
+    modal.classList.add("is-open");
+    modal.setAttribute("aria-hidden", "false");
+    if (quantity) quantity.focus({ preventScroll: true });
+  }
+
   function closeOrderDetails() {
+    closeReturnModal();
     detailRequest += 1;
     const modal = $("[data-order-modal]");
     if (!modal) return;
@@ -207,6 +302,7 @@
         '<div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><strong>' + esc(order.number) + "</strong><span>" + esc(I18n.statusLabel(order.status)) + "</span></div>" +
         '<p style="margin:8px 0">' + esc(order.customerName) + " · " + esc(order.customerPhone) + "</p>" +
         '<p style="margin:0 0 10px">' + esc(order.itemCount) + " " + esc(I18n.productWord(order.itemCount)) + " · <b>" + money(order.totalMinor) + "</b> · " + dates(order.placedAt) + "</p>" +
+        '<p style="margin:0 0 10px">' + esc(t("Способ оплаты")) + ": " + esc(paymentMethodLabel(order.paymentMethod)) + " · " + esc(t("Статус оплаты")) + ": " + esc(paymentStatusLabel(order.paymentStatus)) + "</p>" +
         '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><select data-status-select aria-label="Статус">' + statuses.map((s) => '<option value="' + s + '"' + (s === order.status ? " selected" : "") + ">" + esc(I18n.statusLabel(s)) + "</option>").join("") + "</select>" +
         '<button class="btn btn-dark btn-sm" type="button" data-status-save>' + esc(t("Изменить статус")) + "</button>" +
         '<button class="btn btn-ghost btn-sm" type="button" data-order-open>' + esc(t("Показать")) + "</button></div></article>";
@@ -214,6 +310,17 @@
   }
 
   document.addEventListener("click", async (event) => {
+    const returnClose = event.target.closest("[data-close-return]");
+    if (returnClose) {
+      closeReturnModal();
+      return;
+    }
+    const returnButton = event.target.closest("[data-order-return]");
+    if (returnButton) {
+      if (!activeOrderId) return;
+      openReturnModal(activeOrderId, returnButton.dataset.orderReturn, returnButton.dataset.returnProduct, returnButton.dataset.returnReturnable, returnButton);
+      return;
+    }
     const retry = event.target.closest("[data-order-retry]");
     if (retry) {
       if (activeOrderId) openOrderDetails(activeOrderId, activeTrigger, { keepFocus: true });
@@ -223,11 +330,47 @@
       closeOrderDetails();
       return;
     }
+    const paymentConfirm = event.target.closest("[data-payment-confirm]");
+    if (paymentConfirm) {
+      if (!activeOrderId) return;
+      paymentConfirm.disabled = true;
+      const response = await fetch("/api/admin/orders/" + encodeURIComponent(activeOrderId) + "/payment/confirm", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          Accept: "application/json",
+          "Content-Type": "application/json",
+          "X-Requested-With": "nissomarket-admin",
+          "X-CSRF-Token": cookie("nissomarket_csrf")
+        },
+        body: JSON.stringify({ reason: "admin UI" })
+      });
+      if (response.status === 401) { showEmpty(); return; }
+      if (!response.ok) {
+        paymentConfirm.disabled = false;
+        alert(t((await response.json().catch(() => ({}))).error || "Не удалось подтвердить оплату"));
+        return;
+      }
+      await load();
+      if (activeOrderId) openOrderDetails(activeOrderId, activeTrigger, { keepFocus: true });
+      return;
+    }
     const save = event.target.closest("[data-status-save]");
     if (save) {
       const card = save.closest("[data-admin-order]");
       const select = card && card.querySelector("[data-status-select]");
       if (!card || !select) return;
+      let reason = "admin UI";
+      const current = currentOrders.find((order) => order.id === card.dataset.adminOrder);
+      if (select.value === "cancelled" && current && ["preparing", "ready", "out_for_delivery"].includes(current.status)) {
+        const entered = window.prompt(t("Укажите причину отмены и возврата товара"), "");
+        if (entered === null) return;
+        if (!entered.trim()) {
+          alert(t("Укажите причину отмены и возврата товара"));
+          return;
+        }
+        reason = entered.trim().slice(0, 500);
+      }
       const response = await fetch("/api/admin/orders/" + encodeURIComponent(card.dataset.adminOrder) + "/status", {
         method: "PATCH",
         credentials: "same-origin",
@@ -237,7 +380,7 @@
           "X-Requested-With": "nissomarket-admin",
           "X-CSRF-Token": cookie("nissomarket_csrf")
         },
-        body: JSON.stringify({ status: select.value, reason: "admin UI" })
+        body: JSON.stringify({ status: select.value, reason })
       });
       if (response.status === 401) return showEmpty();
       if (!response.ok) { alert(t((await response.json().catch(() => ({}))).error || "Не удалось изменить статус")); return; }
@@ -256,8 +399,70 @@
     }
   });
 
+  document.addEventListener("submit", async (event) => {
+    const form = event.target.closest("[data-return-form]");
+    if (!form) return;
+    event.preventDefault();
+    if (!returnContext || !returnIdempotencyKey) return;
+    const quantityInput = $("[data-return-quantity]");
+    const reasonInput = $("[data-return-reason]");
+    const dispositionInput = $("[data-return-disposition]");
+    const submit = $("[data-return-submit]");
+    const quantity = Number(quantityInput && quantityInput.value);
+    const reason = reasonInput ? reasonInput.value.trim() : "";
+    if (!Number.isFinite(quantity) || quantity <= 0 || quantity > returnContext.max) {
+      showReturnError(t("Количество возврата должно быть больше 0 и не больше списанного"));
+      return;
+    }
+    if (!reason) {
+      showReturnError(t("Укажите причину возврата"));
+      return;
+    }
+    if (submit) submit.disabled = true;
+    showReturnError("");
+    try {
+      const response = await fetch(
+        "/api/admin/orders/" + encodeURIComponent(returnContext.orderId) + "/items/" + encodeURIComponent(returnContext.itemId) + "/returns",
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            Accept: "application/json",
+            "Content-Type": "application/json",
+            "X-Requested-With": "nissomarket-admin",
+            "X-CSRF-Token": cookie("nissomarket_csrf"),
+            "Idempotency-Key": returnIdempotencyKey
+          },
+          body: JSON.stringify({ quantity: quantityInput.value, disposition: dispositionInput ? dispositionInput.value : "receipt", reason })
+        }
+      );
+      const data = await response.json().catch(() => ({}));
+      if (response.status === 401) {
+        closeReturnModal();
+        showEmpty();
+        return;
+      }
+      if (!response.ok) {
+        showReturnError(t(data.error || "Не удалось оформить возврат"));
+        if (submit) submit.disabled = false;
+        return;
+      }
+      closeReturnModal();
+      await load();
+      if (activeOrderId) await openOrderDetails(activeOrderId, activeTrigger, { keepFocus: true });
+    } catch (error) {
+      showReturnError(t("Не удалось связаться с сервером. Запустите его командой npm start."));
+      if (submit) submit.disabled = false;
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
+    const returnModal = $("[data-return-modal]");
+    if (returnModal && returnModal.classList.contains("is-open")) {
+      closeReturnModal();
+      return;
+    }
     const modal = $("[data-order-modal]");
     if (modal && modal.classList.contains("is-open")) closeOrderDetails();
   });

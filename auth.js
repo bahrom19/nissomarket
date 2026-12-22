@@ -658,6 +658,14 @@ class AuthService {
     );
   }
 
+  async signedConfirmOrderPayment(session, orderId, reason) {
+    const { context, signature, requestId } = this.signContext(session);
+    return this.query(
+      "SELECT public.app_signed_confirm_order_payment($1,$2,$3,$4,$5) AS result",
+      [context, signature, orderId, reason, requestId]
+    );
+  }
+
   async issueCsrf(session) {
     return session ? null : null;
   }

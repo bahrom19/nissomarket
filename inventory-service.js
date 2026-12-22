@@ -1,7 +1,16 @@
 "use strict";
 
+const crypto = require("crypto");
 const { Pool } = require("pg");
 const { attachPoolErrorHandler, dbSslFromEnv } = require("./db-resilience");
+
+const INITIAL_STOCK_COLUMNS = [
+  "variant_id", "sku", "product_id", "product_name", "category",
+  "initial_on_hand", "safety_stock", "reason"
+];
+const INITIAL_STOCK_DEFAULT_REASON = "Начальный остаток";
+const MAX_INITIAL_STOCK_ROWS = 5000;
+const MAX_INITIAL_STOCK_BYTES = 2 * 1024 * 1024;
 
 let pool = null;
 
@@ -519,6 +528,617 @@ async function getInventoryAnalytics(storeId, { limit = 50 } = {}) {
   }
 }
 
+
+function initialStockImportError(code, message, status = 400, extra = {}) {
+  return Object.assign(new Error(message), { status, code, ...extra });
+}
+
+function initialStockImportSecret() {
+  const value = process.env.INVENTORY_IMPORT_SECRET || process.env.ORDER_TOKEN_SECRET || "";
+  if (value.length < 32) throw initialStockImportError("INVENTORY_IMPORT_NOT_CONFIGURED", "Импорт начальных остатков не настроен", 503);
+  return value;
+}
+
+function initialStockFileHash(text) {
+  return crypto.createHash("sha256").update(String(text || ""), "utf8").digest("hex");
+}
+
+function initialStockPreviewToken(storeId, actorId, batchId, fileHash) {
+  const payload = [storeId, actorId, batchId, fileHash].join("|");
+  return crypto.createHmac("sha256", initialStockImportSecret())
+    .update("initial-stock-preview:" + payload, "utf8")
+    .digest("base64url");
+}
+
+function initialStockPreviewTokenValid(storeId, actorId, batchId, fileHash, token) {
+  if (typeof token !== "string" || !token) return false;
+  const expected = initialStockPreviewToken(storeId, actorId, batchId, fileHash);
+  const left = Buffer.from(expected, "utf8");
+  const right = Buffer.from(token, "utf8");
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+function csvEscape(value) {
+  const raw = value === null || value === undefined ? "" : String(value);
+  return /[",\r\n]/.test(raw) || /^\s|\s$/.test(raw)
+    ? '"' + raw.replace(/"/g, '""') + '"'
+    : raw;
+}
+
+function initialStockCsv(rows) {
+  const lines = [INITIAL_STOCK_COLUMNS.join(",")];
+  for (const row of rows) lines.push(row.map(csvEscape).join(","));
+  return "\uFEFF" + lines.join("\n") + "\n";
+}
+
+function parseCsvRecords(input) {
+  const source = String(input === null || input === undefined ? "" : input).replace(/^\uFEFF/, "");
+  const records = [];
+  let fields = [];
+  let field = "";
+  let inQuotes = false;
+  let line = 1;
+  let recordLine = 1;
+
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (source[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        if (ch === "\n") line += 1;
+        field += ch;
+      }
+    } else if (ch === '"') {
+      if (!field) inQuotes = true;
+      else field += ch;
+    } else if (ch === ",") {
+      fields.push(field);
+      field = "";
+    } else if (ch === "\r" || ch === "\n") {
+      if (ch === "\r" && source[i + 1] === "\n") i += 1;
+      fields.push(field);
+      if (fields.length > 1 || fields[0] !== "") records.push({ line: recordLine, fields });
+      fields = [];
+      field = "";
+      line += 1;
+      recordLine = line;
+    } else {
+      field += ch;
+    }
+  }
+
+  if (inQuotes) return { ok: false, line: recordLine, code: "CSV_UNCLOSED_QUOTE" };
+  if (field || fields.length) {
+    fields.push(field);
+    if (fields.length > 1 || fields[0] !== "") records.push({ line: recordLine, fields });
+  }
+  return { ok: true, records };
+}
+
+function normalizeImportName(value) {
+  return String(value === null || value === undefined ? "" : value).normalize("NFC").trim();
+}
+
+function parseInitialStockQuantity(value) {
+  const raw = String(value === null || value === undefined ? "" : value).trim();
+  if (!/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(raw)) return null;
+  const amount = Number(raw);
+  if (!Number.isFinite(amount) || amount < 0 || amount > 99999999999.999) return null;
+  return amount;
+}
+
+function parseInitialStockSafety(value) {
+  const raw = String(value === null || value === undefined ? "" : value).trim();
+  if (!raw) return 0;
+  if (!/^(?:\d+(?:\.\d{1,3})?|\.\d{1,3})$/.test(raw)) return null;
+  return Number(raw) === 0 ? 0 : null;
+}
+
+function addInitialStockError(row, code, message) {
+  row.errors.push({ row: row.row, line: row.line, code, message });
+}
+
+function parseInitialStockCsv(input) {
+  const parsed = parseCsvRecords(input);
+  if (!parsed.ok) {
+    return {
+      totalCount: 0,
+      rows: [],
+      fatalErrors: [{ line: parsed.line || 1, code: parsed.code, message: "Некорректная структура CSV: не закрыта кавычка" }]
+    };
+  }
+  if (!parsed.records.length) {
+    return {
+      totalCount: 0,
+      rows: [],
+      fatalErrors: [{ line: 1, code: "CSV_EMPTY", message: "Файл пустой" }]
+    };
+  }
+
+  const headerRecord = parsed.records[0];
+  const headers = headerRecord.fields.map((value) => String(value === null || value === undefined ? "" : value).trim().toLowerCase());
+  const fatalErrors = [];
+  const seenHeaders = new Set();
+  for (const header of headers) {
+    if (!header) {
+      fatalErrors.push({ line: headerRecord.line, code: "CSV_HEADER_EMPTY", message: "В заголовке есть пустой столбец" });
+    } else if (seenHeaders.has(header)) {
+      fatalErrors.push({ line: headerRecord.line, code: "CSV_HEADER_DUPLICATE", message: "Столбец повторяется: " + header });
+    }
+    seenHeaders.add(header);
+  }
+  const missing = INITIAL_STOCK_COLUMNS.filter((column) => !headers.includes(column));
+  const unknown = headers.filter((header) => header && !INITIAL_STOCK_COLUMNS.includes(header));
+  if (missing.length) {
+    fatalErrors.push({ line: headerRecord.line, code: "CSV_COLUMNS_MISSING", message: "Не хватает столбцов: " + missing.join(", ") });
+  }
+  if (unknown.length) {
+    fatalErrors.push({ line: headerRecord.line, code: "CSV_COLUMNS_UNKNOWN", message: "Неизвестные столбцы: " + unknown.join(", ") });
+  }
+  if (fatalErrors.length) return { totalCount: 0, rows: [], fatalErrors };
+
+  const indexes = Object.fromEntries(headers.map((header, index) => [header, index]));
+  const rows = [];
+  for (let i = 1; i < parsed.records.length; i += 1) {
+    const record = parsed.records[i];
+    const row = { row: i, line: record.line, errors: [] };
+    if (record.fields.length !== headers.length) {
+      row.errors.push({
+        row: row.row,
+        line: row.line,
+        code: "CSV_COLUMN_COUNT",
+        message: "Ожидалось " + headers.length + " столбцов, получено " + record.fields.length
+      });
+      rows.push(row);
+      continue;
+    }
+    const value = (name) => String(record.fields[indexes[name]] === null || record.fields[indexes[name]] === undefined ? "" : record.fields[indexes[name]]).trim();
+    row.variantId = value("variant_id");
+    row.sku = value("sku");
+    row.productId = value("product_id");
+    row.productName = value("product_name");
+    row.category = value("category");
+    row.reasonRaw = value("reason");
+
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row.variantId)) {
+      addInitialStockError(row, "INVALID_VARIANT_ID", "variant_id должен быть UUID");
+    }
+    if (!row.sku) addInitialStockError(row, "SKU_REQUIRED", "Укажите SKU");
+    if (!row.productId) addInitialStockError(row, "PRODUCT_ID_REQUIRED", "Укажите product_id");
+    if (!row.productName) addInitialStockError(row, "PRODUCT_NAME_REQUIRED", "Укажите product_name");
+    if (!row.category) addInitialStockError(row, "CATEGORY_REQUIRED", "Укажите category");
+
+    const initialOnHand = parseInitialStockQuantity(value("initial_on_hand"));
+    if (initialOnHand === null) {
+      addInitialStockError(row, "INVALID_INITIAL_ON_HAND", "initial_on_hand должно быть числом от 0 до 99999999999.999, не более 3 знаков после запятой");
+    } else {
+      row.initialOnHand = initialOnHand;
+    }
+
+    const safetyStock = parseInitialStockSafety(value("safety_stock"));
+    if (safetyStock === null) {
+      addInitialStockError(row, "INVALID_SAFETY_STOCK", "safety_stock на этом этапе должен быть 0");
+    } else {
+      row.safetyStock = safetyStock;
+    }
+
+    const reason = String(value("reason")).replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+    if (!reason) addInitialStockError(row, "REASON_REQUIRED", "Укажите причину импорта");
+    else if (reason.length > 500) addInitialStockError(row, "REASON_TOO_LONG", "Причина не должна быть длиннее 500 символов");
+    else row.reason = reason;
+
+    rows.push(row);
+  }
+
+  if (!rows.length) {
+    return {
+      totalCount: 0,
+      rows: [],
+      fatalErrors: [{ line: headerRecord.line, code: "CSV_NO_ROWS", message: "В файле нет строк с начальными остатками" }]
+    };
+  }
+
+  const seenVariants = new Map();
+  const seenSkus = new Map();
+  const seenProducts = new Map();
+  for (const row of rows) {
+    if (row.variantId) {
+      if (seenVariants.has(row.variantId)) addInitialStockError(row, "DUPLICATE_VARIANT", "variant_id уже указан в строке " + seenVariants.get(row.variantId));
+      else seenVariants.set(row.variantId, row.row);
+    }
+    if (row.sku) {
+      if (seenSkus.has(row.sku)) addInitialStockError(row, "DUPLICATE_SKU", "SKU уже указан в строке " + seenSkus.get(row.sku));
+      else seenSkus.set(row.sku, row.row);
+    }
+    if (row.productId) {
+      if (seenProducts.has(row.productId)) addInitialStockError(row, "DUPLICATE_PRODUCT", "product_id уже указан в строке " + seenProducts.get(row.productId));
+      else seenProducts.set(row.productId, row.row);
+    }
+  }
+
+  return { totalCount: rows.length, rows, fatalErrors: [] };
+}
+
+async function loadInitialStockVariants(client, variantIds) {
+  if (!variantIds.length) return new Map();
+  const result = await client.query(
+    `SELECT v.id AS variant_id, v.sku, v.is_default, v.is_active,
+            v.store_id AS variant_store_id,
+            p.id AS product_uuid, p.legacy_id, p.status AS product_status,
+            p.store_id AS product_store_id, p.category_id,
+            c.id AS category_uuid, c.store_id AS category_store_id, c.is_active AS category_active,
+            pt_ru.name AS name_ru, pt_kk.name AS name_kk,
+            ct_ru.name AS category_ru, ct_kk.name AS category_kk,
+            EXISTS (
+              SELECT 1 FROM public.store_inventory i
+               WHERE i.store_id=v.store_id AND i.variant_id=v.id
+            ) AS has_inventory,
+            (SELECT count(*)::int FROM public.product_variants d
+              WHERE d.product_id=p.id AND d.store_id=p.store_id AND d.is_default) AS default_count
+       FROM public.product_variants v
+       JOIN public.products p ON p.id=v.product_id AND p.store_id=v.store_id
+       LEFT JOIN public.categories c ON c.id=p.category_id AND c.store_id=p.store_id
+       LEFT JOIN public.product_translations pt_ru
+         ON pt_ru.product_id=p.id AND pt_ru.store_id=p.store_id AND pt_ru.locale='ru'
+       LEFT JOIN public.product_translations pt_kk
+         ON pt_kk.product_id=p.id AND pt_kk.store_id=p.store_id AND pt_kk.locale='kk'
+       LEFT JOIN public.category_translations ct_ru
+         ON ct_ru.category_id=p.category_id AND ct_ru.store_id=p.store_id AND ct_ru.locale='ru'
+       LEFT JOIN public.category_translations ct_kk
+         ON ct_kk.category_id=p.category_id AND ct_kk.store_id=p.store_id AND ct_kk.locale='kk'
+      WHERE v.id = ANY($1::uuid[])`,
+    [variantIds]
+  );
+  return new Map(result.rows.map((row) => [row.variant_id, row]));
+}
+
+async function validateInitialStockRows(storeId, rows) {
+  const candidates = rows.filter((row) => row.errors.length === 0);
+  if (!candidates.length) return;
+  const variantIds = [...new Set(candidates.map((row) => row.variantId))];
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const byId = await loadInitialStockVariants(client, variantIds);
+    await client.query("COMMIT");
+    for (const row of candidates) {
+      const item = byId.get(row.variantId);
+      if (!item) {
+        addInitialStockError(row, "VARIANT_NOT_FOUND", "variant_id не найден");
+        continue;
+      }
+      if (item.variant_store_id !== storeId || item.product_store_id !== storeId ||
+          (item.category_store_id && item.category_store_id !== storeId)) {
+        addInitialStockError(row, "VARIANT_FOREIGN_STORE", "variant_id принадлежит другому магазину");
+        continue;
+      }
+      if (item.sku !== row.sku) addInitialStockError(row, "SKU_MISMATCH", "SKU не совпадает с вариантом товара");
+      const expectedProductIds = [item.legacy_id, item.product_uuid].filter(Boolean).map(String);
+      if (!expectedProductIds.includes(row.productId)) addInitialStockError(row, "PRODUCT_ID_MISMATCH", "product_id не совпадает с товаром");
+      if (item.product_status !== "active") addInitialStockError(row, "PRODUCT_INACTIVE", "Товар неактивен");
+      if (!item.category_uuid || !item.category_active) addInitialStockError(row, "CATEGORY_INACTIVE", "Категория товара неактивна");
+      if (Number(item.default_count) === 0) {
+        addInitialStockError(row, "DEFAULT_VARIANT_MISSING", "У товара нет default variant");
+      } else if (Number(item.default_count) > 1) {
+        addInitialStockError(row, "DEFAULT_VARIANT_AMBIGUOUS", "У товара несколько default variants");
+      } else if (!item.is_default) {
+        addInitialStockError(row, "VARIANT_NOT_DEFAULT", "variant_id не является default variant");
+      } else if (!item.is_active) {
+        addInitialStockError(row, "VARIANT_INACTIVE", "default variant неактивен");
+      }
+      if (item.has_inventory) addInitialStockError(row, "INVENTORY_ALREADY_CONFIGURED", "Складская запись уже существует");
+      const names = [item.name_ru, item.name_kk].filter(Boolean).map(normalizeImportName);
+      if (!names.length) addInitialStockError(row, "PRODUCT_NAME_MISSING", "У товара нет названия для проверки");
+      else if (!names.includes(normalizeImportName(row.productName))) addInitialStockError(row, "PRODUCT_NAME_MISMATCH", "product_name не совпадает с товаром");
+      const categoryNames = [item.category_ru, item.category_kk].filter(Boolean).map(normalizeImportName);
+      if (!categoryNames.length) addInitialStockError(row, "CATEGORY_NAME_MISSING", "У категории нет названия для проверки");
+      else if (!categoryNames.includes(normalizeImportName(row.category))) addInitialStockError(row, "CATEGORY_MISMATCH", "category не совпадает с категорией товара");
+    }
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function analyzeInitialStockCsv(storeId, text) {
+  const parsed = parseInitialStockCsv(text);
+  if (parsed.fatalErrors.length) return parsed;
+  await validateInitialStockRows(storeId, parsed.rows);
+  return parsed;
+}
+
+async function exportInitialStock(storeId) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const result = await client.query(
+      `SELECT p.id AS product_uuid, p.legacy_id, p.status,
+              pt_ru.name AS name_ru, pt_kk.name AS name_kk,
+              c.id AS category_uuid, c.store_id AS category_store_id, c.is_active AS category_active,
+              ct_ru.name AS category_ru, ct_kk.name AS category_kk,
+              (SELECT count(*)::int FROM public.product_variants d
+                WHERE d.product_id=p.id AND d.store_id=p.store_id AND d.is_default) AS default_count,
+              (SELECT jsonb_agg(jsonb_build_object(
+                  'variantId', d.id, 'sku', d.sku, 'isActive', d.is_active
+                ) ORDER BY d.id)
+                 FROM public.product_variants d
+                WHERE d.product_id=p.id AND d.store_id=p.store_id AND d.is_default) AS defaults,
+              EXISTS (
+                SELECT 1 FROM public.product_variants d
+                JOIN public.store_inventory i ON i.variant_id=d.id AND i.store_id=d.store_id
+                WHERE d.product_id=p.id AND d.store_id=p.store_id AND d.is_default
+              ) AS has_inventory
+         FROM public.products p
+         LEFT JOIN public.product_translations pt_ru
+           ON pt_ru.product_id=p.id AND pt_ru.store_id=p.store_id AND pt_ru.locale='ru'
+         LEFT JOIN public.product_translations pt_kk
+           ON pt_kk.product_id=p.id AND pt_kk.store_id=p.store_id AND pt_kk.locale='kk'
+         LEFT JOIN public.categories c
+           ON c.id=p.category_id AND c.store_id=p.store_id
+         LEFT JOIN public.category_translations ct_ru
+           ON ct_ru.category_id=p.category_id AND ct_ru.store_id=p.store_id AND ct_ru.locale='ru'
+         LEFT JOIN public.category_translations ct_kk
+           ON ct_kk.category_id=p.category_id AND ct_kk.store_id=p.store_id AND ct_kk.locale='kk'
+        WHERE p.store_id=$1 AND p.status='active'
+        ORDER BY coalesce(pt_ru.name, pt_kk.name, p.legacy_id, p.id::text), p.id`,
+      [storeId]
+    );
+    await client.query("COMMIT");
+
+    const products = result.rows.map((row) => {
+      const defaults = Array.isArray(row.defaults) ? row.defaults : [];
+      const defaultCount = Number(row.default_count);
+      const defaultVariant = defaults.length === 1 ? defaults[0] : null;
+      const name = String(row.name_ru || row.name_kk || "").trim();
+      const category = String(row.category_ru || row.category_kk || "").trim();
+      const categoryActive = Boolean(row.category_active) && row.category_store_id === storeId;
+      const hasInventory = Boolean(row.has_inventory);
+      const reasons = [];
+      if (defaultCount === 0) reasons.push("DEFAULT_VARIANT_MISSING");
+      else if (defaultCount > 1) reasons.push("DEFAULT_VARIANT_AMBIGUOUS");
+      else if (!defaultVariant || !defaultVariant.isActive) reasons.push("DEFAULT_VARIANT_INACTIVE");
+      if (!categoryActive) reasons.push("CATEGORY_INACTIVE");
+      if (hasInventory) reasons.push("INVENTORY_ALREADY_CONFIGURED");
+      if (!name) reasons.push("PRODUCT_NAME_MISSING");
+      if (!category) reasons.push("CATEGORY_NAME_MISSING");
+      return {
+        productUuid: row.product_uuid,
+        productId: row.legacy_id || row.product_uuid,
+        name,
+        category,
+        defaultCount,
+        defaultVariant,
+        hasInventory,
+        reasons,
+        eligible: reasons.length === 0
+      };
+    });
+
+    const eligible = products.filter((product) => product.eligible);
+    const csvRows = eligible.map((product) => [
+      product.defaultVariant.variantId,
+      product.defaultVariant.sku,
+      product.productId,
+      product.name,
+      product.category,
+      "",
+      0,
+      INITIAL_STOCK_DEFAULT_REASON
+    ]);
+
+    const problems = products.filter((product) => !product.eligible).map((product) => ({
+      productId: product.productId,
+      name: product.name,
+      defaultVariantCount: product.defaultCount,
+      inventoryConfigured: product.hasInventory,
+      reasons: product.reasons
+    }));
+
+    return {
+      generatedAt: new Date().toISOString(),
+      filename: "nissomarket-initial-stock.csv",
+      csv: initialStockCsv(csvRows),
+      summary: {
+        activeProducts: products.length,
+        eligible: eligible.length,
+        alreadyConfigured: products.filter((product) => product.hasInventory).length,
+        defaultVariantProblems: products.filter((product) =>
+          product.reasons.some((reason) => reason.startsWith("DEFAULT_"))
+        ).length
+      },
+      problems
+    };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+async function previewInitialStockImport(storeId, actorId, csv) {
+  const text = String(csv === null || csv === undefined ? "" : csv);
+  if (Buffer.byteLength(text, "utf8") > MAX_INITIAL_STOCK_BYTES) {
+    throw initialStockImportError("INITIAL_STOCK_FILE_TOO_LARGE", "CSV-файл слишком большой", 413);
+  }
+  const batchId = crypto.randomUUID();
+  const fileHash = initialStockFileHash(text);
+  const analysis = await analyzeInitialStockCsv(storeId, text);
+  const errors = [];
+  for (const row of analysis.rows) {
+    for (const error of row.errors) errors.push(error);
+  }
+  const validRows = analysis.rows.filter((row) => row.errors.length === 0);
+  const errorRows = analysis.rows.filter((row) => row.errors.length > 0).length;
+  const canApply = !analysis.fatalErrors.length && errors.length === 0 && validRows.length > 0;
+  return {
+    batchId,
+    fileHash,
+    previewToken: canApply ? initialStockPreviewToken(storeId, actorId, batchId, fileHash) : null,
+    canApply,
+    totalCount: analysis.totalCount,
+    validCount: validRows.length,
+    errorCount: errorRows,
+    rows: validRows.map((row) => ({
+      row: row.row,
+      line: row.line,
+      variantId: row.variantId,
+      sku: row.sku,
+      productId: row.productId,
+      productName: row.productName,
+      category: row.category,
+      initialOnHand: row.initialOnHand,
+      reason: row.reason
+    })),
+    errors,
+    fatalErrors: analysis.fatalErrors
+  };
+}
+
+function mapOrderReturnError(error) {
+  if (!error || error.status) return error;
+  const raw = String(error.message || "");
+  if (!/^[A-Z0-9_]+$/.test(raw)) return error;
+  const messages = {
+    INVALID_REQUEST: [400, "Некорректный запрос возврата"],
+    INVALID_QUANTITY: [400, "Укажите положительное количество"],
+    INVALID_DISPOSITION: [400, "Выберите пригоден ли товар к продаже"],
+    REASON_REQUIRED: [400, "Укажите причину возврата"],
+    INVALID_REASON: [400, "Причина слишком длинная"],
+    INVALID_IDEMPOTENCY_KEY: [400, "Укажите корректный Idempotency-Key"],
+    FORBIDDEN: [403, "Недостаточно прав"],
+    ACTOR_REQUIRED: [403, "Недостаточно прав"],
+    ORDER_NOT_FOUND: [404, "Заказ не найден"],
+    ORDER_ITEM_NOT_FOUND: [404, "Позиция заказа не найдена"],
+    RETURN_ORDER_NOT_COMPLETED: [409, "Возврат возможен только для завершённого заказа"],
+    CONSUMED_RESERVATION_NOT_FOUND: [409, "Фактически списанная позиция не найдена"],
+    RETURN_EXCEEDS_CONSUMED: [409, "Количество возврата превышает фактически списанное"],
+    INVENTORY_NOT_FOUND: [409, "Складская запись не найдена"],
+    INVENTORY_OVERFLOW: [409, "Слишком большое количество на складе"],
+    IDEMPOTENCY_KEY_CONFLICT: [409, "Этот Idempotency-Key уже использован с другим запросом"],
+    IDEMPOTENCY_IN_PROGRESS: [409, "Возврат с этим Idempotency-Key уже выполняется"]
+  };
+  if (!messages[raw]) return error;
+  const [status, message] = messages[raw];
+  return Object.assign(new Error(message), { status, code: raw });
+}
+
+async function recordOrderReturn(storeId, orderId, orderItemId, body, { actorId, idempotencyKey, requestId = null } = {}) {
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuid.test(String(orderId || "")) || !uuid.test(String(orderItemId || ""))) {
+    throw inventoryValidationError("INVALID_REQUEST", "Некорректный заказ или позиция заказа");
+  }
+  if (!actorId) {
+    throw Object.assign(new Error("Недостаточно прав"), { status: 403, code: "FORBIDDEN" });
+  }
+  const quantity = normalizeInventoryQuantity(body && body.quantity);
+  const disposition = body && typeof body.disposition === "string" ? body.disposition.trim() : "";
+  if (disposition !== "receipt" && disposition !== "waste") {
+    throw inventoryValidationError("INVALID_DISPOSITION", "Выберите пригоден ли товар к продаже");
+  }
+  const reason = normalizeInventoryReason(body && body.reason);
+  if (!reason) {
+    throw inventoryValidationError("REASON_REQUIRED", "Укажите причину возврата");
+  }
+  const key = normalizeIdempotencyKey(idempotencyKey);
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) {
+    throw inventoryValidationError("INVALID_IDEMPOTENCY_KEY", "Укажите корректный Idempotency-Key");
+  }
+  const requestHash = crypto.createHash("sha256").update(JSON.stringify({
+    storeId,
+    orderId,
+    orderItemId,
+    quantity,
+    disposition,
+    reason,
+    actorId
+  }), "utf8").digest("hex");
+  try {
+    const result = await getPool().query(
+      "SELECT public.app_record_order_return($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) AS result",
+      [storeId, orderId, orderItemId, quantity, disposition, reason, actorId, key, requestHash, requestId]
+    );
+    return result.rows[0].result;
+  } catch (error) {
+    throw mapOrderReturnError(error);
+  }
+}
+
+function mapInitialStockImportError(error) {
+  if (!error || error.status) return error;
+  const raw = String(error.message || "");
+  if (!/^[A-Z0-9_]+$/.test(raw)) return error;
+  const messages = {
+    INVALID_REQUEST: "Некорректный запрос импорта",
+    IMPORT_EMPTY: "Файл не содержит строк для импорта",
+    IMPORT_TOO_LARGE: "Слишком много строк для одного импорта",
+    FORBIDDEN: "Недостаточно прав",
+    IMPORT_DUPLICATE_VARIANT: "В файле есть повторяющийся variant_id",
+    IMPORT_VALIDATION_FAILED: "Некорректные данные строки импорта",
+    IMPORT_VARIANT_NOT_FOUND: "variant_id не найден в магазине",
+    IMPORT_PRODUCT_INACTIVE: "Товар неактивен",
+    IMPORT_CATEGORY_INACTIVE: "Категория товара неактивна",
+    IMPORT_VARIANT_NOT_DEFAULT: "Вариант не является default variant",
+    IMPORT_VARIANT_INACTIVE: "default variant неактивен",
+    IMPORT_DEFAULT_VARIANT_AMBIGUOUS: "У товара нет однозначного default variant",
+    INVENTORY_ALREADY_CONFIGURED: "Складская запись уже существует",
+    IDEMPOTENCY_KEY_CONFLICT: "Этот batch уже использован с другим файлом",
+    IDEMPOTENCY_IN_PROGRESS: "Импорт этого batch уже выполняется",
+    IDEMPOTENCY_RETRY: "Повторите импорт"
+  };
+  if (!messages[raw]) return error;
+  const status = raw === "FORBIDDEN" ? 403
+    : ["INVALID_REQUEST", "IMPORT_EMPTY", "IMPORT_TOO_LARGE", "IMPORT_DUPLICATE_VARIANT", "IMPORT_VALIDATION_FAILED"].includes(raw) ? 400
+    : 409;
+  return initialStockImportError(raw, messages[raw], status);
+}
+
+async function applyInitialStockImport(storeId, actorId, body) {
+  if (!body || typeof body !== "object") throw initialStockImportError("INVALID_REQUEST", "Некорректный запрос импорта", 400);
+  const csv = String(body.csv === null || body.csv === undefined ? "" : body.csv);
+  if (Buffer.byteLength(csv, "utf8") > MAX_INITIAL_STOCK_BYTES) {
+    throw initialStockImportError("INITIAL_STOCK_FILE_TOO_LARGE", "CSV-файл слишком большой", 413);
+  }
+  const batchId = String(body.batchId || "");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(batchId)) {
+    throw initialStockImportError("INVALID_BATCH_ID", "Некорректный batch ID", 400);
+  }
+  const fileHash = initialStockFileHash(csv);
+  if (!initialStockPreviewTokenValid(storeId, actorId, batchId, fileHash, body.previewToken)) {
+    throw initialStockImportError("PREVIEW_REQUIRED", "Сначала выполните успешную проверку файла", 409);
+  }
+  const parsed = parseInitialStockCsv(csv);
+  if (parsed.fatalErrors.length) {
+    throw initialStockImportError("INVALID_PREVIEW_FILE", "Файл не соответствует проверенному формату", 409);
+  }
+  const rows = parsed.rows.filter((row) => row.errors.length === 0);
+  if (!rows.length || rows.length !== parsed.rows.length) {
+    throw initialStockImportError("INVALID_PREVIEW_FILE", "Файл содержит ошибки. Повторите проверку", 409);
+  }
+  const items = rows.map((row) => ({
+    variant_id: row.variantId,
+    initial_on_hand: row.initialOnHand,
+    reason: row.reason
+  }));
+  try {
+    const result = await getPool().query(
+      "SELECT public.app_import_initial_inventory($1,$2,$3,$4::char(64),$5::jsonb) AS result",
+      [storeId, batchId, actorId, fileHash, JSON.stringify(items)]
+    );
+    return result.rows[0].result;
+  } catch (error) {
+    throw mapInitialStockImportError(error);
+  }
+}
+
 async function close() {
   if (pool) {
     const current = pool;
@@ -539,7 +1159,14 @@ module.exports = {
   normalizeExpectedVersion,
   normalizeIdempotencyKey,
   mapInventoryOperationError,
+  recordOrderReturn,
+  mapOrderReturnError,
   calculateAvailable,
+  exportInitialStock,
+  previewInitialStockImport,
+  applyInitialStockImport,
+  parseInitialStockCsv,
+  INITIAL_STOCK_COLUMNS,
   poolStats,
   close
 };

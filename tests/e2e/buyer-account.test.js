@@ -264,6 +264,7 @@ before(async () => {
   app = await startApp();
   const category = await fx.createCategory(admin, "frontend-account");
   product = await fx.createProduct(admin, { categoryId: category.id, name: "Синтетический товар кабинета" });
+  await fx.ensureProductInventory(admin, product, { onHand: 1000000 });
   const variantResult = await admin.query(
     "SELECT id, sku, unit_label FROM public.product_variants WHERE product_id=$1 AND is_default",
     [product.id]

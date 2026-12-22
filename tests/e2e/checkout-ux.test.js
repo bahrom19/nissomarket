@@ -171,6 +171,8 @@ test("guest checkout validates contacts, shows selected delivery in summary and 
     assert.equal(await page.locator("[data-delivery-date-field]").isVisible(), true);
     assert.equal(await page.locator("[data-delivery-slot-field]").isVisible(), true);
     assert.equal(await page.locator("[data-pickup-note]").isHidden(), true);
+    assert.match(await page.locator(".payment-note").innerText(), /QR и удалённая оплата подтверждаются вручную/);
+    assert.match(await page.locator(".payment-note").innerText(), /Наличные оплачиваются при получении/);
 
     const summary = page.locator(".checkout-summary");
     assert.equal(await page.locator("[data-summary-method]").innerText(), "Доставка");
@@ -397,6 +399,8 @@ test("checkout KZ labels and summary copy are translated", async () => {
     await addProductToCart(page);
     await openCheckout(page);
     assert.equal(await page.locator("#checkoutTitle").innerText(), "Тапсырысты қалай алу керек?");
+    assert.match(await page.locator(".payment-note").innerText(), /QR және қашықтан төлеу қолмен расталады/);
+    assert.match(await page.locator(".payment-note").innerText(), /Қолма-қол ақша алынған кезде төленеді/);
     assert.equal(await page.locator("[data-summary-method]").innerText(), "Жеткізу");
     const summary = await page.locator(".checkout-summary").innerText();
     assert.match(summary, /Алу тәсілі/);

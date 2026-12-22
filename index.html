@@ -675,6 +675,7 @@
                 <label><input type="radio" name="payment" value="QR"><span>QR</span></label>
               </div>
             </fieldset>
+            <p class="form-note payment-note">QR и удалённая оплата подтверждаются вручную. Заказ не считается оплаченным до подтверждения администратором. Наличные оплачиваются при получении.</p>
 
             <div class="field">
               <label for="customerComment">Комментарий <span>необязательно</span></label>
@@ -682,6 +683,7 @@
             </div>
 
             <p class="checkout-error" data-checkout-error role="alert" hidden></p>
+            <div class="checkout-unavailable" data-checkout-unavailable hidden></div>
 
             <button class="btn btn-whatsapp btn-full btn-lg" type="submit" data-submit-order>
               <svg class="icon"><use href="#i-whatsapp"/></svg>

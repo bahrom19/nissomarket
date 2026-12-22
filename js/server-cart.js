@@ -245,7 +245,11 @@
       });
     }
     if (!result.response.ok || !result.data.order) {
-      throw Object.assign(new Error(result.data.error || "ORDER_CREATE_FAILED"), { code: result.data.code || "ORDER_CREATE_FAILED" });
+      throw Object.assign(new Error(result.data.error || "ORDER_CREATE_FAILED"), {
+        code: result.data.code || "ORDER_CREATE_FAILED",
+        status: result.response.status,
+        unavailableItems: Array.isArray(result.data.unavailableItems) ? result.data.unavailableItems : undefined
+      });
     }
     const saved = mapOrder(result.data.order, localOrder, result.data.accessToken);
     rememberOrder(saved);

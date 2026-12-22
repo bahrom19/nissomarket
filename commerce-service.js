@@ -115,6 +115,81 @@ async function cartItems(client, cartId) {
   return result.rows;
 }
 
+function unavailableCheckoutItem(item, reason) {
+  return {
+    productId: item.legacy_id,
+    name: item.name_ru || item.legacy_id,
+    quantity: Number(item.quantity),
+    reason
+  };
+}
+
+// Checkout revalidation runs inside the order transaction. FOR SHARE prevents a
+// concurrent product/category/variant deactivation from committing between this
+// read and order creation. It does not reserve stock; inventory integration is
+// a separate concern.
+async function validateCheckoutItems(client, cart, items) {
+  const productIds = [...new Set(items.map((item) => item.product_id))];
+  if (!productIds.length) return [];
+  const products = await client.query(
+    `SELECT id, store_id, status, category_id
+       FROM public.products
+      WHERE id = ANY($1::uuid[])
+      ORDER BY id
+      FOR SHARE`,
+    [productIds]
+  );
+  const productById = new Map(products.rows.map((row) => [row.id, row]));
+  const categoryIds = [...new Set(products.rows.map((row) => row.category_id).filter(Boolean))];
+  const categories = categoryIds.length
+    ? await client.query(
+      `SELECT id, store_id, is_active
+         FROM public.categories
+        WHERE id = ANY($1::uuid[])
+        ORDER BY id
+        FOR SHARE`,
+      [categoryIds]
+    )
+    : { rows: [] };
+  const categoryById = new Map(categories.rows.map((row) => [row.id, row]));
+  const variants = await client.query(
+    `SELECT id, product_id, store_id, is_active
+       FROM public.product_variants
+      WHERE product_id = ANY($1::uuid[]) AND is_default
+      ORDER BY product_id, id
+      FOR SHARE`,
+    [productIds]
+  );
+  const variantsByProduct = new Map();
+  for (const variant of variants.rows) {
+    if (!variantsByProduct.has(variant.product_id)) variantsByProduct.set(variant.product_id, []);
+    variantsByProduct.get(variant.product_id).push(variant);
+  }
+
+  const unavailable = [];
+  for (const item of items) {
+    const product = productById.get(item.product_id);
+    if (!product || product.store_id !== cart.store_id) {
+      unavailable.push(unavailableCheckoutItem(item, "PRODUCT_UNAVAILABLE"));
+      continue;
+    }
+    if (product.status !== "active") {
+      unavailable.push(unavailableCheckoutItem(item, "PRODUCT_INACTIVE"));
+      continue;
+    }
+    const category = categoryById.get(product.category_id);
+    if (!category || category.store_id !== cart.store_id || !category.is_active) {
+      unavailable.push(unavailableCheckoutItem(item, "CATEGORY_INACTIVE"));
+      continue;
+    }
+    const defaultVariants = variantsByProduct.get(product.id) || [];
+    if (!defaultVariants.some((variant) => variant.store_id === cart.store_id && variant.is_active)) {
+      unavailable.push(unavailableCheckoutItem(item, "VARIANT_INACTIVE"));
+    }
+  }
+  return unavailable;
+}
+
 async function getCart(token) {
   const client = await getPool().connect();
   try {
@@ -251,12 +326,17 @@ async function orderByToken(client, orderId, token) {
 
 async function serializeOrder(client, order) {
   const items = await client.query(
-    `SELECT oi.line_no, oi.product_id, p.legacy_id, oi.name_ru, oi.quantity,
+    `SELECT oi.id AS order_item_id, oi.line_no, oi.product_id, oi.variant_id,
+            p.legacy_id, oi.name_ru, oi.quantity,
             oi.unit_price_minor, oi.line_total_minor, oi.sku, oi.unit_label,
             pi.storage_key AS image_path
        FROM public.order_items oi JOIN public.products p ON p.id=oi.product_id
        LEFT JOIN public.product_images pi ON pi.product_id=p.id AND pi.is_primary
       WHERE oi.order_id=$1 ORDER BY oi.line_no`,
+    [order.id]
+  );
+  const payment = await client.query(
+    "SELECT id FROM public.payments WHERE order_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1",
     [order.id]
   );
   return {
@@ -265,6 +345,7 @@ async function serializeOrder(client, order) {
     status: order.status,
     paymentStatus: order.payment_status,
     paymentMethod: order.payment_method || null,
+    hasPayment: Boolean(payment.rows[0]),
     deliveryDate: databaseDateOnly(order.delivery_date),
     deliveryWindowStart: order.delivery_window_start || null,
     deliveryWindowEnd: order.delivery_window_end || null,
@@ -278,7 +359,9 @@ async function serializeOrder(client, order) {
     customer: { name: order.customer_name, phone: order.customer_phone, address: order.delivery_address, comment: order.comment },
     placedAt: order.placed_at,
     items: items.rows.map((item) => ({
+      id: item.order_item_id,
       productId: item.legacy_id,
+      variantId: item.variant_id,
       name: item.name_ru,
       image: item.image_path || "",
       quantity: Number(item.quantity),
@@ -319,6 +402,7 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
   let customerPhone = buyer ? null : normalizeLegacyCheckoutPhone(customer.phone);
   const method = customer.method === "pickup" ? "pickup" : "delivery";
   const paymentMethod = normalizePaymentMethod(body.paymentMethod) || normalizePaymentMethod(customer.payment);
+  if (!paymentMethod) throw Object.assign(new Error("Укажите способ оплаты"), { status: 400, code: "INVALID_PAYMENT_METHOD" });
   const address = text(customer.address, 500);
   const addressCity = text(customer.city, 80);
   let deliveryWindow = null;
@@ -374,6 +458,14 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     if (cart.status !== "active") throw Object.assign(new Error("Корзина уже использована"), { status: 409 });
     const items = await cartItems(client, cart.id);
     if (!items.length) throw Object.assign(new Error("Корзина пуста"), { status: 400 });
+    const unavailableItems = await validateCheckoutItems(client, cart, items);
+    if (unavailableItems.length) {
+      throw Object.assign(new Error("Некоторые товары в корзине недоступны"), {
+        status: 409,
+        code: "CART_ITEMS_UNAVAILABLE",
+        unavailableItems
+      });
+    }
     const changed = items.some((item) => Number(item.unit_price_minor) !== Number(item.current_price_minor));
     const subtotalMinor = items.reduce((sum, item) => sum + Number(item.current_price_minor) * Number(item.quantity), 0);
     const store = await client.query("SELECT currency, settings FROM public.stores WHERE id=$1", [cart.store_id]);
@@ -449,6 +541,11 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
        sha256(accessToken), paymentMethod, deliveryWindow ? deliveryWindow.date : null,
        deliveryWindow ? deliveryWindow.start : null, deliveryWindow ? deliveryWindow.end : null]
     );
+    await client.query(
+      `INSERT INTO public.payments(store_id, order_id, method, status, amount_minor, currency, idempotency_key)
+       VALUES ($1,$2,$3,'pending',$4,$5,$6)`,
+      [cart.store_id, orderId, paymentMethod, totalMinor, store.rows[0].currency || "KZT", orderId]
+    );
     if (buyer) {
       await client.query(
         "INSERT INTO public.customer_order_claims(order_id, customer_id, claim_method) VALUES ($1,$2,'session')",
@@ -470,6 +567,20 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$11)`,
         [cart.store_id, orderId, lineNo, item.product_id, variant.rows[0].id, variant.rows[0].sku, item.name_ru, variant.rows[0].size_label, Number(item.quantity), unit, line]
       );
+    }
+    const reservation = await client.query(
+      "SELECT public.app_reserve_order_inventory($1,$2,$3) AS result",
+      [cart.store_id, orderId, null]
+    );
+    const reservationResult = reservation.rows[0] && reservation.rows[0].result;
+    if (!reservationResult || reservationResult.ok !== true) {
+      throw Object.assign(new Error("Недостаточно товара на складе"), {
+        status: 409,
+        code: "INSUFFICIENT_STOCK",
+        unavailableItems: reservationResult && Array.isArray(reservationResult.unavailableItems)
+          ? reservationResult.unavailableItems
+          : []
+      });
     }
     await client.query("UPDATE public.carts SET status='converted', updated_at=now() WHERE id=$1", [cart.id]);
     const response = { orderId, orderNumber, status: "pending", totalMinor };
@@ -493,7 +604,7 @@ async function listCustomerOrders(customerId, { limit = 50, offset = 0 } = {}) {
   const client = await getPool().connect();
   try {
     const result = await client.query(
-      `SELECT o.id,o.order_number,o.status,o.payment_status,o.fulfillment_type,o.currency,
+      `SELECT o.id,o.order_number,o.status,o.payment_status,o.payment_method,o.fulfillment_type,o.currency,
               o.subtotal_minor,o.delivery_minor,o.total_minor,o.item_count,o.placed_at,
               o.delivery_date,o.delivery_window_start,o.delivery_window_end
          FROM public.orders o
@@ -508,6 +619,7 @@ async function listCustomerOrders(customerId, { limit = 50, offset = 0 } = {}) {
       number: o.order_number,
       status: o.status,
       paymentStatus: o.payment_status,
+      paymentMethod: o.payment_method || null,
       fulfillmentType: o.fulfillment_type,
       currency: o.currency,
       subtotalMinor: Number(o.subtotal_minor),
@@ -570,8 +682,9 @@ async function adminListOrders(storeId, options = {}) {
   const limit = Math.max(1, Math.min(500, Number(options.limit) || 200));
   const offset = Math.max(0, Number(options.offset) || 0);
   const result = await getPool().query(
-    `SELECT o.id,o.order_number,o.status,o.payment_status,o.fulfillment_type,o.currency,
+    `SELECT o.id,o.order_number,o.status,o.payment_status,o.payment_method,o.fulfillment_type,o.currency,
             o.subtotal_minor,o.delivery_minor,o.total_minor,o.item_count,
+            EXISTS (SELECT 1 FROM public.payments p WHERE p.order_id=o.id) AS has_payment,
             o.customer_name,o.customer_phone,o.delivery_address,
             o.delivery_date,o.delivery_window_start,o.delivery_window_end,
             o.placed_at,o.updated_at,
@@ -599,6 +712,8 @@ async function adminListOrders(storeId, options = {}) {
     number: o.order_number,
     status: o.status,
     paymentStatus: o.payment_status,
+    paymentMethod: o.payment_method || null,
+    hasPayment: Boolean(o.has_payment),
     fulfillmentType: o.fulfillment_type,
     currency: o.currency,
     subtotalMinor: Number(o.subtotal_minor),
@@ -636,7 +751,35 @@ async function adminGetOrder(storeId, orderId) {
   try {
     const ownership = await client.query("SELECT store_id FROM public.orders WHERE id=$1", [orderId]);
     if (!ownership.rows[0] || ownership.rows[0].store_id !== storeId) throw Object.assign(new Error("Заказ не найден"), { status: 404 });
-    return await internalOrder(client, orderId);
+    const order = await internalOrder(client, orderId);
+    const states = await client.query(
+      `SELECT oi.id AS order_item_id,
+              sr.status AS reservation_status,
+              COALESCE(sr.quantity,0) AS consumed_quantity,
+              COALESCE(SUM(ir.quantity),0) AS returned_quantity
+         FROM public.order_items oi
+         LEFT JOIN public.stock_reservations sr
+           ON sr.order_item_id=oi.id AND sr.store_id=oi.store_id
+         LEFT JOIN public.inventory_returns ir
+           ON ir.order_item_id=oi.id AND ir.store_id=oi.store_id
+        WHERE oi.order_id=$1
+        GROUP BY oi.id, sr.status, sr.quantity`,
+      [orderId]
+    );
+    const byId = new Map(states.rows.map((row) => [row.order_item_id, row]));
+    order.items = order.items.map((item) => {
+      const state = byId.get(item.id);
+      const consumed = state && state.reservation_status === "consumed" ? Number(state.consumed_quantity) : 0;
+      const returned = state ? Number(state.returned_quantity) : 0;
+      return {
+        ...item,
+        reservationStatus: state ? state.reservation_status : null,
+        consumedQuantity: consumed,
+        returnedQuantity: returned,
+        returnableQuantity: Math.max(0, consumed - returned)
+      };
+    });
+    return order;
   } finally { client.release(); }
 }
 
