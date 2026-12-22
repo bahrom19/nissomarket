@@ -206,6 +206,20 @@
             <input type="text" id="productUnit" name="unit" placeholder="500 г / 1 л / 10 шт">
           </div>
           <div class="field">
+            <label for="productSaleUnit">Единица продажи</label>
+            <select id="productSaleUnit" name="saleUnit" required>
+              <option value="">Выберите единицу</option>
+              <option value="piece">Штука</option>
+              <option value="kilogram">Килограмм</option>
+              <option value="litre">Литр</option>
+              <option value="package">Упаковка</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="productUnitLabel">Единица учёта</label>
+            <input type="text" id="productUnitLabel" name="unitLabel" readonly>
+          </div>
+          <div class="field">
             <label for="productPrice">Цена, ₸</label>
             <input type="number" id="productPrice" name="price" min="1" step="1" placeholder="1290" required>
           </div>

@@ -62,6 +62,7 @@ test("owner uploads multiple photos, sets primary, reorders and deletes them fro
     await page.fill("#productName", productName);
     await page.selectOption("#productCategory", category.code);
     await page.fill("#productUnit", "500 г");
+    await page.selectOption("#productSaleUnit", "package");
     await page.fill("#productPrice", "990");
 
     await page.locator("[data-gallery-file]").setInputFiles([
@@ -146,6 +147,73 @@ test("owner uploads multiple photos, sets primary, reorders and deletes them fro
         await admin.query("DELETE FROM public.products WHERE id=$1", [entry.id]);
       }
     }
+    await context.close();
+  }
+});
+
+test("editing a product without changing units preserves the stored unitLabel, while changing saleUnit recalculates it", { timeout: 120000 }, async () => {
+  const product = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Unit edit ${fx.uid("unit")}`,
+    priceMinor: 10000
+  });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  const read = async () => (await admin.query(
+    `SELECT p.sale_unit, p.base_price_minor, p.package_label, v.unit_label, v.size_label
+       FROM public.products p
+       JOIN public.product_variants v ON v.product_id=p.id AND v.is_default
+      WHERE p.id=$1`,
+    [product.id]
+  )).rows[0];
+  try {
+    await loginAdmin(page, owner);
+    const editButton = page.locator(`[data-edit="${product.legacyId}"]`);
+    await editButton.waitFor({ state: "visible" });
+    await editButton.click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.inputValue("#productSaleUnit"), "piece");
+    assert.equal(await page.inputValue("#productUnitLabel"), "1 кг");
+
+    await page.fill("#productName", "Edited without unit change");
+    await page.fill("#productPrice", "123");
+    await page.click("[data-save-product]");
+    await page.waitForFunction(() => {
+      const modal = document.querySelector("[data-form-modal]");
+      const error = document.querySelector("[data-form-error]");
+      return !modal.classList.contains("is-open") || (error && !error.hidden);
+    }, null, { timeout: 15000 });
+    assert.equal(await page.locator("[data-form-modal]").evaluate((el) => el.classList.contains("is-open")), false);
+
+    let row = await read();
+    assert.equal(row.sale_unit, "piece");
+    assert.equal(row.unit_label, "1 кг");
+    assert.equal(row.package_label, "1 кг");
+    assert.equal(row.size_label, "1 кг");
+    assert.equal(row.base_price_minor, "12300");
+
+    await page.locator(`[data-edit="${product.legacyId}"]`).click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    await page.selectOption("#productSaleUnit", "package");
+    assert.equal(await page.inputValue("#productUnitLabel"), "упаковка");
+    await page.click("[data-save-product]");
+    await page.waitForFunction(() => {
+      const modal = document.querySelector("[data-form-modal]");
+      const error = document.querySelector("[data-form-error]");
+      return !modal.classList.contains("is-open") || (error && !error.hidden);
+    }, null, { timeout: 15000 });
+    assert.equal(await page.locator("[data-form-modal]").evaluate((el) => el.classList.contains("is-open")), false);
+
+    row = await read();
+    assert.equal(row.sale_unit, "package");
+    assert.equal(row.unit_label, "упаковка");
+    assert.equal(row.package_label, "1 кг");
+    assert.equal(row.size_label, "1 кг");
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await fx.deleteProduct(admin, product.id);
     await context.close();
   }
 });

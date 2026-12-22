@@ -143,7 +143,8 @@ test("public product image gallery can be created atomically with a new product"
     category: category.code,
     price: 780,
     image: "assets/img/eggs.jpg",
-    images: ["assets/img/eggs.jpg", "assets/img/juice.jpg", "assets/img/milk.jpg"]
+    images: ["assets/img/eggs.jpg", "assets/img/juice.jpg", "assets/img/milk.jpg"],
+    saleUnit: "package"
   };
   let created = null;
   try {
@@ -347,7 +348,8 @@ test("manager can create a product with image, while support cannot", async () =
     price: 432,
     oldPrice: 500,
     image: "assets/img/tomatoes.jpg",
-    description: "Synthetic product created via API"
+    description: "Synthetic product created via API",
+    saleUnit: "piece"
   };
   const forbidden = await supportClient.request("/api/admin/products", {
     method: "POST",
@@ -373,7 +375,7 @@ test("new products without explicit IDs receive transliterated unique IDs", asyn
     const result = await client.request("/api/admin/products", {
       method: "POST",
       headers: headers(),
-      body
+      body: { saleUnit: "piece", ...body }
     });
     assert.equal(result.status, 201, JSON.stringify(result.body));
     created.push({ id: result.body.product.id, internalId: result.body.product.internalId });
@@ -460,7 +462,8 @@ test("editing a product with generated ID keeps the ID unchanged", async () => {
         category: category.code,
         price: 410,
         image: "assets/img/honey.jpg",
-        description: "Товар для проверки неизменности ID"
+        description: "Товар для проверки неизменности ID",
+        saleUnit: "piece"
       }
     });
     assert.equal(response.status, 201, JSON.stringify(response.body));
@@ -511,7 +514,8 @@ test("admin product creation supports active and draft statuses", async () => {
         name: "Синтетический активный статус",
         category: category.code,
         price: 510,
-        image: "assets/img/tomatoes.jpg"
+        image: "assets/img/tomatoes.jpg",
+        saleUnit: "piece"
       }
     });
     assert.equal(active.status, 201, JSON.stringify(active.body));
@@ -526,7 +530,8 @@ test("admin product creation supports active and draft statuses", async () => {
         category: category.code,
         price: 520,
         image: "assets/img/eggs.jpg",
-        status: "draft"
+        status: "draft",
+        saleUnit: "piece"
       }
     });
     assert.equal(draft.status, 201, JSON.stringify(draft.body));
@@ -555,7 +560,8 @@ test("admin product updates preserve status and support archive and restore", as
     category: category.code,
     price: 530,
     image: "assets/img/tomatoes.jpg",
-    description: "Проверка сохранения статуса"
+    description: "Проверка сохранения статуса",
+    saleUnit: "piece"
   };
   const status = async () => (await admin.query(
     "SELECT status FROM public.products WHERE store_id=$1 AND legacy_id=$2",
@@ -640,7 +646,8 @@ test("admin product update rejects stale expectedUpdatedAt and keeps normal upda
     category: category.code,
     price: 610,
     image: "assets/img/tomatoes.jpg",
-    description: "Проверка optimistic concurrency"
+    description: "Проверка optimistic concurrency",
+    saleUnit: "piece"
   };
   let internalId = null;
   try {
@@ -737,7 +744,8 @@ test("admin product update accepts its inactive category while new creation stil
         name: "Новый товар неактивной категории",
         category: inactiveCategory.code,
         price: 560,
-        image: "assets/img/eggs.jpg"
+        image: "assets/img/eggs.jpg",
+        saleUnit: "piece"
       }
     });
     assert.equal(creation.status, 400, JSON.stringify(creation.body));
@@ -756,19 +764,22 @@ test("creation without an explicit ID still reports validation failures", async 
       name: "",
       category: category.code,
       price: 100,
-      image: "assets/img/tomatoes.jpg"
+      image: "assets/img/tomatoes.jpg",
+      saleUnit: "piece"
     },
     {
       name: "Товар без категории",
       category: "missing-category",
       price: 100,
-      image: "assets/img/tomatoes.jpg"
+      image: "assets/img/tomatoes.jpg",
+      saleUnit: "piece"
     },
     {
       name: "Товар без цены",
       category: category.code,
       price: "",
-      image: "assets/img/tomatoes.jpg"
+      image: "assets/img/tomatoes.jpg",
+      saleUnit: "piece"
     }
   ];
   for (const body of cases) {
@@ -792,7 +803,8 @@ test("home page placement is stored in metadata without dropping other keys", as
     price: 545,
     oldPrice: 600,
     image: "assets/img/tomatoes.jpg",
-    description: "Synthetic home placement test"
+    description: "Synthetic home placement test",
+    saleUnit: "package"
   };
   const created = await client.request("/api/admin/products", {
     method: "POST",
@@ -852,7 +864,7 @@ test("home page placement is stored in metadata without dropping other keys", as
 
 test("product input validation rejects malformed values and traversal", async () => {
   const client = await loginAs(manager);
-  const base = { id: fx.uid("test-api-invalid"), name: "Synthetic invalid product", category: category.code, price: 100, image: "assets/img/tomatoes.jpg" };
+  const base = { id: fx.uid("test-api-invalid"), name: "Synthetic invalid product", category: category.code, price: 100, image: "assets/img/tomatoes.jpg", saleUnit: "piece" };
   const cases = [
     { name: "missing name", body: { ...base, name: "" }, expected: 400 },
     { name: "negative price", body: { ...base, price: -1 }, expected: 400 },
@@ -889,4 +901,171 @@ test("invalid JSON is rejected without a server error", async () => {
     body: "{"
   });
   assert.equal(result.status, 400);
+});
+
+test("product unit metadata is explicit, derived and persisted on create and update", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const id = fx.uid("unit-metadata");
+  let internalId = null;
+  const read = async () => (await admin.query(
+    `SELECT p.sale_unit, p.package_label, p.base_price_minor, v.unit_label, v.size_label
+       FROM public.products p
+       JOIN public.product_variants v ON v.product_id=p.id AND v.is_default
+      WHERE p.store_id=$1 AND p.legacy_id=$2`,
+    [fx.STORE_ID, id]
+  )).rows[0];
+  try {
+    const created = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: {
+        id,
+        name: "Synthetic unit metadata product",
+        category: category.code,
+        price: 900,
+        unit: "1 кг",
+        saleUnit: "kilogram"
+      }
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    internalId = created.body.product.internalId;
+
+    let row = await read();
+    assert.deepEqual(row, {
+      sale_unit: "kilogram",
+      package_label: "1 кг",
+      base_price_minor: "90000",
+      unit_label: "кг",
+      size_label: "1 кг"
+    });
+
+    const list = await client.request("/api/admin/products");
+    const listed = list.body.products.find((item) => item.id === id);
+    assert.ok(listed);
+    assert.equal(listed.saleUnit, "kilogram");
+    assert.equal(listed.unitLabel, "кг");
+
+    const preserved = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { name: "Preserved unit metadata", category: category.code, price: 910, unit: "1 кг" }
+    });
+    assert.equal(preserved.status, 200, JSON.stringify(preserved.body));
+    row = await read();
+    assert.equal(row.sale_unit, "kilogram");
+    assert.equal(row.unit_label, "кг");
+    assert.equal(row.base_price_minor, "91000");
+
+    const saleUnitOnly = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { name: "Sale unit only", category: category.code, price: 920, unit: "1 кг", saleUnit: "piece" }
+    });
+    assert.equal(saleUnitOnly.status, 200, JSON.stringify(saleUnitOnly.body));
+    row = await read();
+    assert.equal(row.sale_unit, "piece");
+    assert.equal(row.unit_label, "шт");
+
+    const both = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { name: "Explicit package", category: category.code, price: 930, unit: "1 кг", saleUnit: "package", unitLabel: "упаковка" }
+    });
+    assert.equal(both.status, 200, JSON.stringify(both.body));
+    row = await read();
+    assert.equal(row.sale_unit, "package");
+    assert.equal(row.unit_label, "упаковка");
+    assert.equal(row.package_label, "1 кг");
+    assert.equal(row.size_label, "1 кг");
+  } finally {
+    if (internalId) await deleteApiProduct(id, internalId);
+  }
+});
+
+test("product unit metadata rejects missing, invalid and inconsistent values", async () => {
+  const client = await loginAs(manager);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const base = { name: "Synthetic invalid unit product", category: category.code, price: 100, unit: "500 г" };
+  const createCases = [
+    { name: "missing sale unit", body: { ...base, id: fx.uid("unit-missing") }, expectedError: /Укажите единицу продажи/ },
+    { name: "invalid sale unit", body: { ...base, id: fx.uid("unit-sale-invalid"), saleUnit: "bottle" }, expectedError: /Некорректная единица продажи/ },
+    { name: "invalid unit label", body: { ...base, id: fx.uid("unit-label-invalid"), saleUnit: "piece", unitLabel: "default" }, expectedError: /Некорректная единица учёта/ },
+    { name: "mismatched label", body: { ...base, id: fx.uid("unit-mismatch"), saleUnit: "piece", unitLabel: "кг" }, expectedError: /не соответствует/ }
+  ];
+  for (const entry of createCases) {
+    const result = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: entry.body
+    });
+    assert.equal(result.status, 400, `${entry.name}: ${JSON.stringify(result.body)}`);
+    assert.match(String(result.body.error || ""), entry.expectedError, entry.name);
+    const row = await admin.query(
+      "SELECT id FROM public.products WHERE store_id=$1 AND legacy_id=$2",
+      [fx.STORE_ID, entry.body.id]
+    );
+    assert.equal(row.rowCount, 0, `${entry.name} must not create a product`);
+  }
+
+  const id = fx.uid("unit-update-invalid");
+  let internalId = null;
+  try {
+    const created = await client.request("/api/admin/products", {
+      method: "POST",
+      headers,
+      body: { ...base, id, saleUnit: "package" }
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    internalId = created.body.product.internalId;
+
+    const mismatch = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, saleUnit: "piece", unitLabel: "упаковка" }
+    });
+    assert.equal(mismatch.status, 400, JSON.stringify(mismatch.body));
+    assert.match(String(mismatch.body.error || ""), /не соответствует/);
+
+    const labelOnlyMismatch = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+      method: "PUT",
+      headers,
+      body: { ...base, unitLabel: "кг" }
+    });
+    assert.equal(labelOnlyMismatch.status, 400, JSON.stringify(labelOnlyMismatch.body));
+    assert.match(String(labelOnlyMismatch.body.error || ""), /не соответствует/);
+
+    const row = (await admin.query(
+      "SELECT p.sale_unit, v.unit_label FROM public.products p JOIN public.product_variants v ON v.product_id=p.id AND v.is_default WHERE p.id=$1",
+      [internalId]
+    )).rows[0];
+    assert.equal(row.sale_unit, "package");
+    assert.equal(row.unit_label, "упаковка");
+  } finally {
+    if (internalId) await deleteApiProduct(id, internalId);
+  }
+});
+
+test("legacy create payload without saleUnit fails with a clear error and creates nothing", async () => {
+  const client = await loginAs(manager);
+  const id = fx.uid("legacy-create-payload");
+  const response = await client.request("/api/admin/products", {
+    method: "POST",
+    headers: { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" },
+    body: {
+      id,
+      name: "Synthetic legacy create payload",
+      category: category.code,
+      price: 100,
+      unit: "500 г",
+      image: "assets/img/tomatoes.jpg"
+    }
+  });
+  assert.equal(response.status, 400, JSON.stringify(response.body));
+  assert.match(String(response.body.error || ""), /Укажите единицу продажи/);
+  const row = await admin.query(
+    "SELECT id FROM public.products WHERE store_id=$1 AND legacy_id=$2",
+    [fx.STORE_ID, id]
+  );
+  assert.equal(row.rowCount, 0);
 });

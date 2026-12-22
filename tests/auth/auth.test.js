@@ -125,7 +125,8 @@ test("RBAC: manager can write products; support cannot", async () => {
     category: category.code,
     price: 321,
     image: "assets/img/tomatoes.jpg",
-    description: "Synthetic API test"
+    description: "Synthetic API test",
+    saleUnit: "piece"
   };
   const forbidden = await supportClient.request("/api/admin/products", {
     method: "POST",

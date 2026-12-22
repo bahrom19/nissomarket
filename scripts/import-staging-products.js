@@ -57,7 +57,8 @@ const productService = require("../product-service");
       await productService.upsert(STORE_ID, {
         id: p.id, name: p.name, category: p.category, price: p.price,
         oldPrice: p.oldPrice == null ? null : p.oldPrice, badge: p.badge || "",
-        image: p.image, color: p.color || "", description: p.description || "",
+        image: p.image, color: p.color || "", saleUnit: p.saleUnit, unitLabel: p.unitLabel,
+        description: p.description || "",
         details: Array.isArray(p.details) ? p.details : [], status: "active"
       });
       if (existingIds.has(p.id)) updated += 1; else inserted += 1;

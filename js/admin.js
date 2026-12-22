@@ -9,6 +9,12 @@
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const I18n = window.NissoI18n || { t: (v) => v, categoryName: (v) => v, productBadge: (p) => (p && p.badge) || "" };
   const t = (value) => I18n.t(value);
+  const SALE_UNIT_LABELS = {
+    piece: "шт",
+    kilogram: "кг",
+    litre: "л",
+    package: "упаковка"
+  };
 
   const state = {
     products: [],
@@ -25,7 +31,9 @@
     pendingImages: [],
     galleryUploading: false,
     galleryBusy: false,
-    csrfToken: ""
+    csrfToken: "",
+    unitBaselineSaleUnit: null,
+    unitBaselineUnitLabel: ""
   };
 
   const esc = (value) =>
@@ -1155,6 +1163,12 @@
     $("[data-upload-status]").style.color = "";
     const categoryValue = product ? (product.categoryCode || product.category || "") : "";
     populateProductCategoryOptions(categoryValue);
+    const saleUnitValue = product && SALE_UNIT_LABELS[product.saleUnit] ? product.saleUnit : "";
+    const storedUnitLabel = product && typeof product.unitLabel === "string" ? product.unitLabel : "";
+    productForm.elements.saleUnit.value = saleUnitValue;
+    productForm.elements.unitLabel.value = product ? storedUnitLabel : "";
+    state.unitBaselineSaleUnit = product ? saleUnitValue : null;
+    state.unitBaselineUnitLabel = product ? storedUnitLabel : "";
 
     if (product) {
       productForm.elements.name.value = product.name || "";
@@ -1584,6 +1598,11 @@
     }
   });
 
+  productForm.elements.saleUnit.addEventListener("change", () => {
+    const saleUnit = productForm.elements.saleUnit.value;
+    productForm.elements.unitLabel.value = SALE_UNIT_LABELS[saleUnit] || "";
+  });
+
   productForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const error = $("[data-form-error]");
@@ -1597,10 +1616,14 @@
 
     const form = productForm.elements;
     const primaryImage = form.image.value.trim() || (!state.editingId ? (state.pendingImages[0] || "") : "");
+    const includeUnit = !state.editingId ||
+      form.saleUnit.value !== state.unitBaselineSaleUnit ||
+      form.unitLabel.value !== state.unitBaselineUnitLabel;
     const payload = {
       name: form.name.value.trim(),
       category: form.category.value,
       unit: form.unit.value.trim(),
+      ...(includeUnit ? { saleUnit: form.saleUnit.value, unitLabel: form.unitLabel.value } : {}),
       price: form.price.value,
       oldPrice: form.oldPrice.value,
       badge: form.badge.value.trim(),
@@ -1620,6 +1643,11 @@
     }
     if (!payload.price || Number(payload.price) <= 0) {
       error.textContent = "Укажите цену больше нуля";
+      error.hidden = false;
+      return;
+    }
+    if (includeUnit && !SALE_UNIT_LABELS[payload.saleUnit]) {
+      error.textContent = "Выберите единицу продажи";
       error.hidden = false;
       return;
     }

@@ -599,6 +599,7 @@ test("admin creates a product with a Russian name and no manual ID", async () =>
     await page.fill("#productName", "Томаты «Черри»");
     await page.selectOption("#productCategory", category.code);
     await page.fill("#productUnit", "500 г");
+    await page.selectOption("#productSaleUnit", "package");
     await page.fill("#productPrice", "590");
     await page.fill("#productOldPrice", "650");
     await page.fill("#productBadge", "Хит");
@@ -651,6 +652,7 @@ test("admin can create a draft product from the product form", async () => {
     await page.fill("#productName", productName);
     await page.selectOption("#productCategory", category.code);
     await page.fill("#productUnit", "1 кг");
+    await page.selectOption("#productSaleUnit", "package");
     await page.fill("#productPrice", "480");
     await page.fill("[data-image-path]", "assets/img/about.jpg");
     await page.selectOption("#productStatus", "draft");
