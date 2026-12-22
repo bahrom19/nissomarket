@@ -1210,6 +1210,12 @@ async function handleApi(req, res, url) {
           unavailableItems: Array.isArray(error.unavailableItems) ? error.unavailableItems : []
         });
       }
+      if (error.status === 503 && error.code === "CHECKOUT_PAUSED") {
+        return sendJson(res, 503, { error: error.message, code: "CHECKOUT_PAUSED" });
+      }
+      if (error.code === "P0001" && error.message === "CHECKOUT_PAUSED") {
+        return sendJson(res, 503, { error: "Приём заказов временно приостановлен", code: "CHECKOUT_PAUSED" });
+      }
       return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 500, { error: error.status ? error.message : "Не удалось создать заказ" });
     }
   }
@@ -1326,6 +1332,56 @@ async function handleApi(req, res, url) {
         if (error.message === "INVALID_ACCESS_MODE") return sendJson(res, 400, { error: "Некорректный режим покупателей", code: "INVALID_ACCESS_MODE" });
       }
       return sendApiError(res, error, "Не удалось изменить режим покупателей", 500);
+    }
+  }
+
+  if (pathname === "/api/admin/settings/checkout" && method === "GET") {
+    const session = await requireAdmin(req, res, { csrf: false });
+    if (!session) return;
+    if (!(await requirePermission(session, "settings.read"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const state = await buyerAccessService.getCheckoutState({ auth, storeId: session.storeId });
+    const canWrite = await requirePermission(session, "settings.write");
+    return sendJson(res, 200, { ...state, canWrite });
+  }
+
+  if (pathname === "/api/admin/settings/checkout" && method === "PUT") {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (!(await requirePermission(session, "settings.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    let body;
+    try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
+    if (!body || typeof body.enabled !== "boolean") {
+      return sendJson(res, 400, { error: "Укажите состояние приёма заказов", code: "INVALID_CHECKOUT_ENABLED" });
+    }
+    try {
+      const requestId = requestContext.getStore() ? requestContext.getStore().requestId : null;
+      const result = await buyerAccessService.setCheckoutEnabled({
+        auth,
+        storeId: session.storeId,
+        actorId: session.actorId,
+        enabled: body.enabled,
+        requestId
+      });
+      const updated = await buyerAccessService.getCheckoutState({ auth, storeId: session.storeId });
+      return sendJson(res, 200, {
+        checkoutEnabled: updated.checkoutEnabled,
+        canWrite: true,
+        changed: Boolean(result && result.changed),
+        previousEnabled: result ? result.previous : null
+      });
+    } catch (error) {
+      if (error && (error.code === "CHECKOUT_MAINTENANCE_MIGRATION_REQUIRED" || error.code === "42883")) {
+        return sendJson(res, 503, {
+          error: "Механизм приостановки заказов ещё не установлен",
+          code: "CHECKOUT_MAINTENANCE_MIGRATION_REQUIRED"
+        });
+      }
+      if (error && error.code === "P0001") {
+        if (error.message === "FORBIDDEN") return sendJson(res, 403, { error: "Недостаточно прав" });
+        if (error.message === "STORE_NOT_FOUND") return sendJson(res, 404, { error: "Магазин не найден" });
+        if (error.message === "INVALID_REQUEST") return sendJson(res, 400, { error: "Некорректное состояние приёма заказов" });
+      }
+      return sendApiError(res, error, "Не удалось изменить приём заказов", 500);
     }
   }
 

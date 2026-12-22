@@ -390,6 +390,13 @@ async function internalOrder(client, orderId) {
   return serializeOrder(client, order);
 }
 
+function checkoutPausedError() {
+  return Object.assign(new Error("Приём заказов временно приостановлен"), {
+    status: 503,
+    code: "CHECKOUT_PAUSED"
+  });
+}
+
 async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
   if (!idempotencyKey || !/^[A-Za-z0-9._:-]{8,128}$/.test(String(idempotencyKey))) {
     throw Object.assign(new Error("Нужен Idempotency-Key (8–128)"), { status: 400 });
@@ -427,8 +434,16 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
+    // Shared gate for the checkout transaction. The admin pause transaction
+    // takes the exclusive form before changing stores.settings, so it waits
+    // for every checkout that started before the pause and blocks checkouts
+    // that start afterwards until the pause is committed.
+    await client.query("SELECT pg_advisory_xact_lock_shared(hashtext('nissomarket:checkout:maintenance'), 1)");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [String(body.cartToken || token)]);
     const cart = await cartByToken(client, token);
+    const store = await client.query("SELECT currency, settings FROM public.stores WHERE id=$1", [cart.store_id]);
+    const settings = store.rows[0] && store.rows[0].settings || {};
+    if (settings.checkout_enabled === false) throw checkoutPausedError();
     if (buyer) customerPhone = buyer.phoneNormalized;
     const hashCustomer = {
       name,
@@ -468,8 +483,6 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     }
     const changed = items.some((item) => Number(item.unit_price_minor) !== Number(item.current_price_minor));
     const subtotalMinor = items.reduce((sum, item) => sum + Number(item.current_price_minor) * Number(item.quantity), 0);
-    const store = await client.query("SELECT currency, settings FROM public.stores WHERE id=$1", [cart.store_id]);
-    const settings = store.rows[0] && store.rows[0].settings || {};
     const deliveryMinor = method === "pickup" ? 0 : (subtotalMinor >= Number(settings.free_delivery_from_minor || 0) ? 0 : Number(settings.delivery_fee_minor || 0));
     const totalMinor = subtotalMinor + deliveryMinor;
     if (changed) {

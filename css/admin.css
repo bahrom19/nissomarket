@@ -2356,3 +2356,15 @@
 .admin-order-detail__item-return { margin-top: 4px; color: var(--muted); font-size: 10px; line-height: 1.35; }
 .admin-order-return-button { margin-top: 6px; align-self: flex-start; min-height: 30px; padding: 0 10px; font-size: 10px; }
 .admin-order-return-product { margin: 0 0 4px; font-size: 12px; font-weight: 700; }
+
+/* ---------- Phase 41.20: checkout maintenance mode ---------- */
+.admin-settings-checkout {
+  margin-top: 24px;
+  padding-top: 22px;
+  border-top: 1px solid var(--line);
+}
+.admin-settings-checkout .admin-settings-status {
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+}
+.admin-settings-hint { margin: 0 0 8px; color: var(--muted); font-size: 10px; line-height: 1.5; }

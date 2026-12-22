@@ -65,11 +65,64 @@ async function setBuyerAccessMode({
   return result.rows[0] ? result.rows[0].result : null;
 }
 
+
+async function getCheckoutState({ auth, storeId }) {
+  const result = await auth.query(
+    "SELECT settings FROM public.stores WHERE id=$1",
+    [storeId]
+  );
+  const settings = result.rows[0] && result.rows[0].settings;
+  return {
+    checkoutEnabled: !(settings && settings.checkout_enabled === false)
+  };
+}
+
+function checkoutMaintenanceError() {
+  return Object.assign(
+    new Error("Механизм приостановки заказов ещё не установлен"),
+    { status: 503, code: "CHECKOUT_MAINTENANCE_MIGRATION_REQUIRED" }
+  );
+}
+
+async function setCheckoutEnabled({
+  auth,
+  storeId,
+  actorId,
+  enabled,
+  requestId = null
+}) {
+  if (typeof enabled !== "boolean") {
+    throw Object.assign(new Error("Некорректное значение настройки"), {
+      status: 400,
+      code: "INVALID_CHECKOUT_ENABLED"
+    });
+  }
+  try {
+    const result = await auth.query(
+      `SELECT public.app_set_store_checkout_enabled(
+         $1, $2, $3, $4
+       ) AS result`,
+      [storeId, actorId, enabled, requestId]
+    );
+    return result.rows[0] ? result.rows[0].result : null;
+  } catch (error) {
+    if (
+      error.code === "42883" ||
+      (error.code === "42501" && /app_set_store_checkout_enabled/i.test(error.message || ""))
+    ) {
+      throw checkoutMaintenanceError();
+    }
+    throw error;
+  }
+}
+
 module.exports = {
   BUYER_ACCESS_MODES,
   normalizeBuyerAccessMode,
   passwordAuthReady,
   accessState,
   getBuyerAccessState,
-  setBuyerAccessMode
+  setBuyerAccessMode,
+  getCheckoutState,
+  setCheckoutEnabled
 };

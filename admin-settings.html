@@ -39,8 +39,8 @@
         <div class="admin-heading">
           <div>
             <p class="eyebrow">Настройки магазина</p>
-            <h1>Режим покупателей</h1>
-            <p>Управление доступом покупателей к входу и личному кабинету.</p>
+            <h1>Приём заказов и режим покупателей</h1>
+            <p>Управление приёмом заказов и доступом покупателей к входу и личному кабинету.</p>
           </div>
         </div>
 
@@ -48,8 +48,8 @@
         <div class="admin-empty" data-settings-loading>Загрузка...</div>
         <div class="admin-settings-panel" data-settings-app hidden>
           <div class="admin-settings-status">
-            <p><span>Текущий режим:</span> <b data-settings-current>—</b></p>
-            <p><span>Эффективный режим:</span> <b data-settings-effective>—</b></p>
+            <p><span>Текущий режим:</span> <b data-settings-current data-i18n-live>—</b></p>
+            <p><span>Эффективный режим:</span> <b data-settings-effective data-i18n-live>—</b></p>
             <p class="admin-settings-readonly" data-settings-readonly hidden>Только просмотр: у вашей роли нет права изменения настроек.</p>
           </div>
 
@@ -73,13 +73,39 @@
             </fieldset>
 
             <p class="admin-settings-warning">При смене режима активные покупательские сессии отзываются. Покупателям потребуется войти заново. Гостевые заказы и доступ по X-Order-Token не затрагиваются.</p>
-            <p class="admin-settings-note" data-settings-auth-note></p>
+            <p class="admin-settings-note" data-settings-auth-note data-i18n-live></p>
             <p class="admin-settings-note">OTP-провайдер, регистрация и восстановление не включаются этим переключателем.</p>
-            <p class="admin-form-error" data-settings-error role="alert" hidden></p>
+            <p class="admin-form-error" data-settings-error data-i18n-live role="alert" hidden></p>
             <div class="admin-form-actions">
               <button class="btn btn-dark" type="submit" data-settings-save>Сохранить</button>
             </div>
           </form>
+
+          <section class="admin-settings-checkout" data-checkout-settings hidden>
+            <div class="admin-settings-status">
+              <p><span>Приём заказов:</span> <b data-checkout-current data-i18n-live>—</b></p>
+              <p class="admin-settings-readonly" data-checkout-readonly hidden>Только просмотр: у вашей роли нет права изменения настроек.</p>
+            </div>
+
+            <form class="admin-settings-form" data-checkout-form novalidate>
+              <fieldset class="admin-settings-fieldset">
+                <legend>Управление приёмом заказов</legend>
+                <label class="admin-settings-option">
+                  <input type="checkbox" data-checkout-enabled>
+                  <span>
+                    <strong data-checkout-label data-i18n-live>Приём заказов включён</strong>
+                    <small data-checkout-hint data-i18n-live>Покупатели могут оформлять новые заказы.</small>
+                  </span>
+                </label>
+              </fieldset>
+
+              <p class="admin-settings-hint">Приостановка подтверждается только после завершения уже начатых checkout. Новые заказы в это время получают HTTP 503 CHECKOUT_PAUSED.</p>
+              <p class="admin-form-error" data-checkout-error data-i18n-live role="alert" hidden></p>
+              <div class="admin-form-actions">
+                <button class="btn btn-dark" type="submit" data-checkout-save>Сохранить</button>
+              </div>
+            </form>
+          </section>
         </div>
       </div>
     </main>
