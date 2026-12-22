@@ -101,8 +101,9 @@
 
   function displayMeta(product) {
     const category = I18n && typeof I18n.categoryName === "function" ? I18n.categoryName(product.category) : product.category;
-    const unit = I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : product.color;
-    return [category, unit].filter(Boolean).join(" · ");
+    const packageLabel = I18n && typeof I18n.productPackage === "function" ? I18n.productPackage(product) : product.color;
+    const unit = I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : product.unitLabel;
+    return [category, packageLabel, product.unitLabel && product.unitLabel !== product.color ? unit : ""].filter(Boolean).join(" · ");
   }
 
   function displayName(product) {

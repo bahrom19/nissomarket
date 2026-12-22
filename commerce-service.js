@@ -83,7 +83,10 @@ function publicCart(row, items, priceChanged) {
       quantity: Number(item.quantity),
       unitPriceMinor: Number(item.unit_price_minor),
       lineTotalMinor: Number(item.unit_price_minor) * Number(item.quantity),
-      priceChanged: Number(item.unit_price_minor) !== Number(item.current_price_minor)
+      priceChanged: Number(item.unit_price_minor) !== Number(item.current_price_minor),
+      saleUnit: item.sale_unit || "",
+      unitLabel: item.unit_label || "",
+      packageLabel: item.package_label || ""
     })),
     subtotalMinor,
     totalMinor: subtotalMinor,
@@ -104,10 +107,12 @@ async function cartByToken(client, token) {
 async function cartItems(client, cartId) {
   const result = await client.query(
     `SELECT ci.product_id, p.legacy_id, p.base_price_minor AS current_price_minor,
-            ci.quantity, ci.unit_price_minor, pt.name AS name_ru, pi.storage_key AS image_path
+            ci.quantity, ci.unit_price_minor, pt.name AS name_ru, pi.storage_key AS image_path,
+            p.sale_unit, p.package_label, v.unit_label
        FROM public.cart_items ci
        JOIN public.products p ON p.id=ci.product_id AND p.store_id=ci.store_id
        JOIN public.product_translations pt ON pt.product_id=p.id AND pt.store_id=p.store_id AND pt.locale='ru'
+       LEFT JOIN public.product_variants v ON v.product_id=p.id AND v.store_id=p.store_id AND v.is_default
        LEFT JOIN public.product_images pi ON pi.product_id=p.id AND pi.is_primary
       WHERE ci.cart_id=$1 ORDER BY ci.created_at, p.legacy_id`,
     [cartId]
@@ -569,7 +574,7 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     for (const item of items) {
       lineNo += 1;
       const variant = await client.query(
-        "SELECT id, sku, size_label FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default AND is_active LIMIT 1",
+        "SELECT id, sku, size_label, unit_label FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default AND is_active LIMIT 1",
         [item.product_id, cart.store_id]
       );
       if (!variant.rows[0]) throw Object.assign(new Error("Вариант товара недоступен"), { status: 409 });
@@ -578,7 +583,7 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
       await client.query(
         `INSERT INTO public.order_items(store_id,order_id,line_no,product_id,variant_id,sku,name_ru,unit_label,quantity,unit_price_minor,line_subtotal_minor,line_discount_minor,line_total_minor)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$11)`,
-        [cart.store_id, orderId, lineNo, item.product_id, variant.rows[0].id, variant.rows[0].sku, item.name_ru, variant.rows[0].size_label, Number(item.quantity), unit, line]
+        [cart.store_id, orderId, lineNo, item.product_id, variant.rows[0].id, variant.rows[0].sku, item.name_ru, variant.rows[0].unit_label || variant.rows[0].size_label, Number(item.quantity), unit, line]
       );
     }
     const reservation = await client.query(

@@ -2804,3 +2804,56 @@ test("product cards stay consistent and usable on mobile 360/390", async () => {
     }
   }
 });
+
+test("product package and sale unit display separately in catalog, search and product page", async () => {
+  const suffix = fx.uid("unit-display");
+  const unitCategory = await fx.createCategory(admin, suffix);
+  const categoryName = `Единицы ${suffix}`;
+  await admin.query(
+    "UPDATE public.category_translations SET name=$1 WHERE category_id=$2 AND locale='ru'",
+    [categoryName, unitCategory.id]
+  );
+  const unitProduct = await fx.createProduct(admin, {
+    categoryId: unitCategory.id,
+    name: `Единицы Товар ${suffix}`,
+    priceMinor: 12000
+  });
+  await admin.query(
+    "UPDATE public.products SET sale_unit='package', package_label='500 г' WHERE id=$1",
+    [unitProduct.id]
+  );
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='упаковка' WHERE product_id=$1 AND is_default",
+    [unitProduct.id]
+  );
+
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru&category=${encodeURIComponent(categoryName)}`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const card = page.locator("[data-products-grid] .product-card").filter({ hasText: unitProduct.name }).first();
+    await card.waitFor({ state: "visible" });
+    const cardText = (await card.innerText()).replace(/\u00a0/g, " ");
+    assert.match(cardText, /500\s*г/);
+    assert.match(cardText, /упаковка/i);
+    assert.equal((await card.locator("[data-product-unit]").innerText()).trim(), "упаковка");
+
+    const search = page.locator("[data-search]");
+    await search.fill(`${unitProduct.name} упаковка`);
+    const suggestion = page.locator(".catalog-search-combobox [data-search-suggestions] [data-search-suggestion]").first();
+    await suggestion.waitFor({ state: "visible" });
+    assert.match((await suggestion.innerText()).replace(/\u00a0/g, " "), /Единицы Товар/i);
+
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(unitProduct.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-pdp-name]").waitFor({ state: "visible" });
+    assert.equal((await page.locator("[data-pdp-unit-value]").innerText()).trim(), "500 г");
+    assert.equal((await page.locator("[data-pdp-sale-unit-value]").innerText()).trim(), "упаковка");
+    assert.match(await page.locator("[data-pdp-sale-unit-label]").innerText(), /Единица продажи/i);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+  }
+});

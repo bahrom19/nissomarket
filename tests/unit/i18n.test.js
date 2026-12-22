@@ -61,3 +61,10 @@ test("unknown text falls back to the source string and no missing marker is pres
   assert.equal(D["Корзина"], "Себет");
   assert.ok(I18n.dateLocale());
 });
+
+test("productUnit prioritizes sale unit while productPackage keeps packaging separate", () => {
+  const product = { unitLabel: "упаковка", color: "500 г" };
+  assert.equal(I18n.productUnit(product), "упаковка");
+  assert.equal(I18n.productPackage(product), "500 г");
+  assert.equal(I18n.productUnit({ color: "500 г" }), "500 г");
+});

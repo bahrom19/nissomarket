@@ -857,7 +857,9 @@
           "</div>" +
           '<div class="admin-product-main">' +
             "<strong>" + esc(product.name) + "</strong>" +
-            "<span>" + esc(I18n.categoryName(product.category)) + (product.color ? " · " + esc(I18n.productUnit ? I18n.productUnit(product) : product.color) : "") + "</span>" +
+            "<span>" + esc(I18n.categoryName(product.category)) +
+            (I18n.productPackage ? (I18n.productPackage(product) ? " · " + esc(I18n.productPackage(product)) : "") : (product.color ? " · " + esc(product.color) : "")) +
+            (product.unitLabel && product.unitLabel !== product.color ? " · " + esc(I18n.productUnit(product)) : "") + "</span>" +
             '<span class="admin-product-status-row">' +
               '<span class="admin-product-status" data-status="' + status + '" data-product-status="' + status + '">' + esc(statusLabel(status)) + "</span>" +
               restore +

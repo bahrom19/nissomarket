@@ -128,7 +128,9 @@ test("cart shows item cards, unit prices, totals, quantity changes, reload and c
     assert.equal(await first.locator(".cart-item-name").innerText(), "Корзина Товар Со Фото");
     assert.equal(await first.locator(".cart-item-media.is-image-missing").count(), 0);
     assert.match(await first.locator(".cart-item-media img").getAttribute("src"), /assets\/img\/eggs\.jpg$/);
-    assert.match(normalize(await first.locator(".cart-item-meta").innerText()), /Фасовка\s*500\s*г/i);
+    const firstMeta = normalize(await first.locator(".cart-item-meta").innerText());
+    assert.match(firstMeta, /Фасовка\s*500\s*г/i);
+    assert.match(firstMeta, /Единица продажи\s*1\s*кг/i);
     assert.match(normalize(await first.locator(".cart-item-unit-price").innerText()), /Цена за единицу\s*10 000 ₸/i);
     assert.equal(await first.locator("[data-cart-qty]").innerText(), "1");
     assert.equal(normalize(await first.locator("[data-cart-line-total]").innerText()), "10 000 ₸");
@@ -137,7 +139,9 @@ test("cart shows item cards, unit prices, totals, quantity changes, reload and c
     assert.equal(await second.locator(".cart-item-media.is-image-missing").count(), 1);
     assert.equal(await second.locator(".cart-item-media .card-photo-fallback").isVisible(), true);
     assert.match(normalize(await second.locator(".cart-item-media .card-photo-fallback").innerText()), /Нет фото/i);
-    assert.match(normalize(await second.locator(".cart-item-meta").innerText()), /Фасовка\s*1\s*л/i);
+    const secondMeta = normalize(await second.locator(".cart-item-meta").innerText());
+    assert.match(secondMeta, /Фасовка\s*1\s*л/i);
+    assert.match(secondMeta, /Единица продажи\s*1\s*кг/i);
     assert.match(normalize(await second.locator(".cart-item-unit-price").innerText()), /Цена за единицу\s*5 000 ₸/i);
     assert.equal(normalize(await second.locator("[data-cart-line-total]").innerText()), "5 000 ₸");
 

@@ -183,6 +183,8 @@ function publicProduct(row) {
     image: row.image_path || (primaryImage && primaryImage.url) || "",
     images,
     color: row.package_label || "",
+    saleUnit: row.sale_unit || "",
+    unitLabel: row.unit_label || "",
     description: row.description_ru || "",
     descriptionKz: row.description_kk || "",
     details: Array.isArray(row.details) ? row.details : [],
@@ -198,9 +200,7 @@ function adminProduct(row) {
     ...publicProduct(row),
     status: row.status,
     categoryCode: row.category_code,
-    updatedAt: row.updated_at,
-    saleUnit: row.sale_unit || "",
-    unitLabel: row.unit_label || ""
+    updatedAt: row.updated_at
   };
 }
 

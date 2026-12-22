@@ -16,7 +16,8 @@
   const t = (value) => (I18n && typeof I18n.t === "function" ? I18n.t(value) : String(value || ""));
   const displayName = (product) => (I18n && typeof I18n.productName === "function" ? I18n.productName(product) : (product.name || ""));
   const displayCategory = (product) => (I18n && typeof I18n.categoryName === "function" ? I18n.categoryName(product.category) : (product.category || ""));
-  const displayUnit = (product) => (I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : (product.color || ""));
+  const displayPackage = (product) => (I18n && typeof I18n.productPackage === "function" ? I18n.productPackage(product) : (product.color || ""));
+  const displayUnit = (product) => (I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : (product.unitLabel || product.color || ""));
   const displayBadge = (product) => (I18n && typeof I18n.productBadge === "function" ? I18n.productBadge(product) : (product.badge || ""));
   const hasValidDiscount = (product) => {
     const store = window.NissoStore;
@@ -128,7 +129,10 @@
         '<p class="product-category">' + esc(displayCategory(product)) + "</p>" +
         '<h3 class="product-name"><button type="button" data-mk-open="' + esc(product.id) + '">' + esc(name) + "</button></h3>" +
         '<div class="product-price-row"><span>' + money(product.price) + "</span>" + old + discount +
-          '<span class="product-color">' + esc(displayUnit(product)) + "</span>" +
+          '<span class="product-color">' + esc(displayPackage(product)) + "</span>" +
+          (product.unitLabel && product.unitLabel !== product.color
+            ? '<span class="product-color product-unit" data-product-unit>' + esc(displayUnit(product)) + "</span>"
+            : "") +
         "</div>" +
         '<span class="card-in-cart" data-card-in-cart="' + esc(product.id) + '" hidden>' + esc(t("В корзине:")) + ' <b data-card-in-cart-count>0</b></span>' +
       "</div>" +

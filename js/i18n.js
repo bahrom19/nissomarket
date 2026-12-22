@@ -105,6 +105,10 @@
     "Оформить заказ": "Тапсырыс беру",
     "Наличные, удалённая оплата или QR": "Қолма-қол, қашықтан төлеу немесе QR",
     "Фасовка": "Қаптама",
+    "Единица продажи": "Сату бірлігі",
+    "шт": "дана",
+    "кг": "кг",
+    "упаковка": "қаптама",
     "Уточнить наличие": "Қолжетімділігін нақтылау",
     "Выберите фасовку": "Қаптаманы таңдаңыз",
     "Добавить в корзину": "Себетке қосу",
@@ -1225,10 +1229,17 @@
     return (Array.isArray(custom) && custom.length ? custom : (lang === "kz" && translated) ? translated : product.details) || [];
   }
 
-  function productUnit(product) {
+  function productPackage(product) {
     if (!product) return "";
     const custom = lang === "kz" ? product.unitKz : "";
     return custom || (lang === "kz" && productTranslation(product).unitKz) || product.color || "";
+  }
+
+  function productUnit(product) {
+    if (!product) return "";
+    const unitLabel = typeof product.unitLabel === "string" ? product.unitLabel.trim() : "";
+    if (unitLabel) return lang === "kz" ? (KZ[unitLabel] || unitLabel) : unitLabel;
+    return productPackage(product);
   }
 
   function productBadge(product) {
@@ -1849,6 +1860,7 @@
     productName,
     productDescription,
     productDetails,
+    productPackage,
     productUnit,
     productBadge,
     categoryName,

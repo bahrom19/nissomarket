@@ -1134,8 +1134,8 @@
         const itemTitle = isKz() && I18n && typeof I18n.productName === "function"
           ? I18n.productName({ id: item.productId, name: item.name })
           : item.name;
-        const itemUnit = isKz() && I18n && typeof I18n.productUnit === "function"
-          ? I18n.productUnit({ id: item.productId, color: item.unitLabel })
+        const itemUnit = I18n && typeof I18n.productUnit === "function"
+          ? I18n.productUnit({ id: item.productId, color: item.unitLabel, unitLabel: item.unitLabel })
           : item.unitLabel;
         const imageMarkup = `<div class="buyer-order-item-media${item.image ? "" : " is-image-missing"}">` +
           (item.image ? `<img src="${escape(item.image)}" alt="${escape(itemTitle)}" loading="lazy" decoding="async">` : "") +

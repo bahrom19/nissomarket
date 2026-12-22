@@ -52,7 +52,8 @@
   const pName = (product) => (I18n ? I18n.productName(product) : (product.name || ""));
   const pDesc = (product) => (I18n ? I18n.productDescription(product) : (product.description || ""));
   const pDetails = (product) => (I18n ? I18n.productDetails(product) : (product.details || []));
-  const pUnit = (product) => (I18n ? I18n.productUnit(product) : (product.color || ""));
+  const pPackage = (product) => (I18n && typeof I18n.productPackage === "function" ? I18n.productPackage(product) : (product.color || ""));
+  const pUnit = (product) => (I18n ? I18n.productUnit(product) : (product.unitLabel || product.color || ""));
   const pCategory = (product, short = false) => (I18n ? I18n.categoryName(product.category, short) : product.category);
   const pBadge = (product) => (I18n ? I18n.productBadge(product) : (product.badge || ""));
   const hasValidDiscount = (product) => {
@@ -464,7 +465,10 @@
           '<p class="product-category">' + esc(pCategory(product)) + "</p>" +
           '<h3 class="product-name"><button type="button" data-quick-view="' + esc(product.id) + '">' + esc(pName(product)) + "</button></h3>" +
           '<div class="product-price-row"><span>' + money(product.price) + "</span>" + oldPrice + discount +
-            '<span class="product-color">' + esc(pUnit(product)) + "</span>" +
+            '<span class="product-color">' + esc(pPackage(product)) + "</span>" +
+            (product.unitLabel && product.unitLabel !== product.color
+              ? '<span class="product-color product-unit" data-product-unit>' + esc(pUnit(product)) + "</span>"
+              : "") +
           "</div>" +
           '<span class="card-in-cart" data-card-in-cart="' + esc(product.id) + '" hidden>' + esc(t("В корзине:")) + ' <b data-card-in-cart-count>0</b></span>' +
         "</div>" +
@@ -1012,9 +1016,13 @@
       const product = getProduct(line.id);
       if (!product) return "";
       const unit = pUnit(product);
+      const packageLabel = pPackage(product);
       const metaParts = [];
       if (line.size) metaParts.push('<span>' + esc(t("Размер")) + '</span> <strong>' + esc(line.size) + "</strong>");
-      if (unit) metaParts.push('<span>' + esc(t("Фасовка")) + '</span> <strong>' + esc(unit) + "</strong>");
+      if (packageLabel) metaParts.push('<span>' + esc(t("Фасовка")) + '</span> <strong>' + esc(packageLabel) + "</strong>");
+      if (product.unitLabel && product.unitLabel !== product.color && unit) {
+        metaParts.push('<span>' + esc(t("Единица продажи")) + '</span> <strong>' + esc(unit) + "</strong>");
+      }
       const meta = metaParts.length ? '<p class="cart-item-meta">' + metaParts.join('<span class="cart-item-meta-sep">·</span>') + "</p>" : "";
       const imageSrc = product.image ? ' src="' + esc(product.image) + '"' : "";
       return (
@@ -1386,7 +1394,9 @@
           '<img src="' + esc(product.image) + '" alt="">' +
           '<div class="summary-item-info"><strong>' + esc(pName(product)) + "</strong><span>" +
             (line.size ? esc(t("Размер")) + " " + esc(line.size) + " · " : "") +
-            (pUnit(product) ? esc(pUnit(product)) + " · " : "") + "× " + line.qty +
+            (pPackage(product) ? esc(pPackage(product)) + " · " : "") +
+            (product.unitLabel && product.unitLabel !== product.color && pUnit(product) ? esc(t("Единица продажи")) + " " + esc(pUnit(product)) + " · " : "") +
+            "× " + line.qty +
           "</span></div>" +
           '<span class="summary-item-price">' + money(product.price * line.qty) + "</span>" +
         "</div>"
@@ -1965,10 +1975,10 @@
           return {
             id: line.id,
             name: product.name,
-            size: line.size,
+            size: line.size || pPackage(product) || null,
             qty: line.qty,
             price: product.price,
-            unit: product.color || "",
+            unit: pUnit(product),
             nameKz: pName(product),
             unitKz: pUnit(product),
             image: product.image

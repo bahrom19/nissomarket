@@ -70,7 +70,11 @@ test("public catalog is returned without authentication", async () => {
   const result = await client.request("/api/products");
   assert.equal(result.status, 200);
   assert.ok(Array.isArray(result.body.products));
-  assert.ok(result.body.products.some((p) => p.id === product.legacyId));
+  const listed = result.body.products.find((p) => p.id === product.legacyId);
+  assert.ok(listed);
+  assert.equal(listed.saleUnit, "piece");
+  assert.equal(listed.unitLabel, "1 кг");
+  assert.equal(listed.color, "1 кг");
 });
 
 test("public catalog exposes ordered image gallery and categoryKz", async () => {
@@ -1068,4 +1072,100 @@ test("legacy create payload without saleUnit fails with a clear error and create
     [fx.STORE_ID, id]
   );
   assert.equal(row.rowCount, 0);
+});
+
+test("public product API exposes saleUnit and unitLabel alongside package color", async () => {
+  const unitProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Public unit contract product",
+    priceMinor: 12000
+  });
+  await admin.query(
+    "UPDATE public.products SET sale_unit='package', package_label='500 г' WHERE id=$1",
+    [unitProduct.id]
+  );
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='упаковка' WHERE product_id=$1 AND is_default",
+    [unitProduct.id]
+  );
+  const result = await new TestHttpClient(app.base).request("/api/products");
+  assert.equal(result.status, 200);
+  const item = result.body.products.find((entry) => entry.id === unitProduct.legacyId);
+  assert.ok(item);
+  assert.equal(item.color, "500 г");
+  assert.equal(item.saleUnit, "package");
+  assert.equal(item.unitLabel, "упаковка");
+});
+
+test("cart payload exposes saleUnit, unitLabel and packageLabel separately", async () => {
+  const unitProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Cart unit contract product",
+    priceMinor: 13000
+  });
+  await admin.query(
+    "UPDATE public.products SET sale_unit='package', package_label='500 г' WHERE id=$1",
+    [unitProduct.id]
+  );
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='упаковка' WHERE product_id=$1 AND is_default",
+    [unitProduct.id]
+  );
+  const client = new TestHttpClient(app.base);
+  const cart = await client.request("/api/cart", { method: "POST", body: {} });
+  assert.equal(cart.status, 201);
+  const added = await client.request("/api/cart/items", {
+    method: "POST",
+    headers: { "X-Cart-Token": cart.body.cartToken },
+    body: { productId: unitProduct.legacyId, quantity: 1 }
+  });
+  assert.equal(added.status, 200, JSON.stringify(added.body));
+  const item = added.body.cart.items.find((entry) => entry.productId === unitProduct.legacyId);
+  assert.ok(item);
+  assert.equal(item.saleUnit, "package");
+  assert.equal(item.unitLabel, "упаковка");
+  assert.equal(item.packageLabel, "500 г");
+});
+
+test("new order snapshots variant.unit_label rather than size_label", async () => {
+  const unitProduct = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: "Order unit snapshot product",
+    priceMinor: 14000
+  });
+  await admin.query(
+    "UPDATE public.products SET sale_unit='package', package_label='500 г' WHERE id=$1",
+    [unitProduct.id]
+  );
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='упаковка' WHERE product_id=$1 AND is_default",
+    [unitProduct.id]
+  );
+  const customer = await fx.createCustomer(admin, { label: "unit-snapshot" });
+  const info = await fx.createOrderViaApi(new TestHttpClient(app.base), admin, {
+    product: unitProduct,
+    customer,
+    quantity: 1,
+    payment: "cash",
+    method: "pickup"
+  });
+  assert.equal(info.response.status, 201, JSON.stringify(info.response.body));
+  assert.ok(info.order);
+  assert.equal(info.order.items[0].unitLabel, "упаковка");
+  const row = (await admin.query(
+    "SELECT unit_label FROM public.order_items WHERE order_id=$1 LIMIT 1",
+    [info.order.id]
+  )).rows[0];
+  assert.ok(row);
+  assert.equal(row.unit_label, "упаковка");
+
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='шт' WHERE product_id=$1 AND is_default",
+    [unitProduct.id]
+  );
+  const historical = (await admin.query(
+    "SELECT unit_label FROM public.order_items WHERE order_id=$1 LIMIT 1",
+    [info.order.id]
+  )).rows[0];
+  assert.equal(historical.unit_label, "упаковка");
 });

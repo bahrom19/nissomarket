@@ -66,8 +66,12 @@
     return I18n && typeof I18n.productDetails === "function" ? I18n.productDetails(product) : (product.details || []);
   }
 
-  function displayUnit(product) {
-    return I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : (product.color || "");
+  function displayPackage(product) {
+    return I18n && typeof I18n.productPackage === "function" ? I18n.productPackage(product) : (product.color || "");
+  }
+
+  function displaySaleUnit(product) {
+    return I18n && typeof I18n.productUnit === "function" ? I18n.productUnit(product) : (product.unitLabel || product.color || "");
   }
 
   function displayCategory(product) {
@@ -330,12 +334,21 @@
 
     const unit = $("[data-pdp-unit]", productPanel);
     if (unit) {
-      const label = displayUnit(product);
+      const label = displayPackage(product);
       unit.hidden = !label;
       const unitLabel = $("[data-pdp-unit-label]", productPanel);
       const unitValue = $("[data-pdp-unit-value]", productPanel);
       if (unitLabel) unitLabel.textContent = t("Фасовка");
       if (unitValue) unitValue.textContent = label;
+    }
+    const saleUnit = $("[data-pdp-sale-unit]", productPanel);
+    if (saleUnit) {
+      const label = product.unitLabel && product.unitLabel !== product.color ? displaySaleUnit(product) : "";
+      saleUnit.hidden = !label;
+      const saleUnitLabel = $("[data-pdp-sale-unit-label]", productPanel);
+      const saleUnitValue = $("[data-pdp-sale-unit-value]", productPanel);
+      if (saleUnitLabel) saleUnitLabel.textContent = t("Единица продажи");
+      if (saleUnitValue) saleUnitValue.textContent = label;
     }
 
     const description = $("[data-pdp-description]", productPanel);
