@@ -940,7 +940,7 @@ test("service worker removes a pre-seeded private v25 cache and keeps offline fa
       }
       return { names, paths };
     });
-    assert.ok(cacheState.names.includes("nissomarket-static-v41"));
+    assert.ok(cacheState.names.includes("nissomarket-static-v42"));
     assert.equal(cacheState.names.includes("nissomarket-static-v25"), false);
     assert.ok(cacheState.paths.includes("/js/favorites-store.js"));
     assert.ok(cacheState.paths.includes("/js/favorites-ui.js"));
