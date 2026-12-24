@@ -34,6 +34,15 @@ async function setCheckoutRaw(client, enabled) {
   });
 }
 
+async function setCheckoutJsonRaw(value) {
+  await admin.query(
+    `UPDATE public.stores
+        SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{checkout_enabled}', $2::jsonb, true)
+      WHERE id=$1`,
+    [STORE_ID, JSON.stringify(value)]
+  );
+}
+
 async function orderCount() {
   const result = await admin.query("SELECT count(*)::int AS n FROM public.orders");
   return result.rows[0].n;
@@ -107,9 +116,21 @@ test("orders INSERT has the DB-level checkout maintenance trigger", async () => 
   );
   assert.equal(trigger.rowCount, 1);
   const privilege = await admin.query(
-    "SELECT has_function_privilege('nissomarket_catalog', 'public.app_guard_checkout_enabled_before_order()', 'EXECUTE') AS ok"
+    `SELECT has_function_privilege('nissomarket_catalog', 'public.app_guard_checkout_enabled_before_order()', 'EXECUTE') AS catalog_ok,
+            has_function_privilege('nissomarket_app', 'public.app_guard_checkout_enabled_before_order()', 'EXECUTE') AS app_ok`
   );
-  assert.equal(privilege.rows[0].ok, true);
+  assert.equal(privilege.rows[0].catalog_ok, true);
+  assert.equal(privilege.rows[0].app_ok, true);
+  const functionState = await admin.query(
+    `SELECT p.prosecdef,
+            pg_get_userbyid(p.proowner) AS owner,
+            p.proconfig
+       FROM pg_proc p
+      WHERE p.oid='public.app_guard_checkout_enabled_before_order()'::regprocedure`
+  );
+  assert.equal(functionState.rows[0].prosecdef, true);
+  assert.equal(functionState.rows[0].owner, "nissomarket_owner");
+  assert.ok((functionState.rows[0].proconfig || []).some((item) => /search_path=pg_catalog, pg_temp/.test(item)));
 });
 
 test("DB guard blocks direct old-app order inserts when checkout is false and when the key is missing", async () => {
@@ -155,6 +176,68 @@ test("DB guard blocks direct old-app order inserts when checkout is false and wh
   assert.equal(resumed.status, 200, JSON.stringify(resumed.body));
   const repaired = await admin.query("SELECT settings->>'checkout_enabled' AS enabled FROM public.stores WHERE id=$1", [STORE_ID]);
   assert.equal(repaired.rows[0].enabled, "true");
+});
+
+test("DB guard allows direct old-app inserts only for JSON boolean true and leaves no rows for every other value", async () => {
+  try {
+    await setCheckoutJsonRaw(true);
+    const beforeAllowed = await orderCount();
+    await catalog.query("BEGIN");
+    try {
+      const inserted = await catalog.query(directOrderSql(), directOrderParams());
+      assert.equal(inserted.rowCount, 1);
+    } finally {
+      await catalog.query("ROLLBACK");
+    }
+    assert.equal(await orderCount(), beforeAllowed);
+
+    const invalid = [
+      ["boolean-false", false],
+      ["string-true", "true"],
+      ["number-one", 1],
+      ["null", null]
+    ];
+    for (const [label, value] of invalid) {
+      await setCheckoutJsonRaw(value);
+      const before = await orderCount();
+      await catalog.query("BEGIN");
+      try {
+        await assert.rejects(
+          catalog.query(directOrderSql(), directOrderParams()),
+          (error) => {
+            assert.equal(error.code, "P0001", label);
+            assert.equal(error.message, "CHECKOUT_PAUSED", label);
+            return true;
+          }
+        );
+      } finally {
+        await catalog.query("ROLLBACK");
+      }
+      assert.equal(await orderCount(), before, label);
+    }
+
+    const beforeMissing = await orderCount();
+    await admin.query(
+      "UPDATE public.stores SET settings = settings - 'checkout_enabled' WHERE id=$1",
+      [STORE_ID]
+    );
+    await catalog.query("BEGIN");
+    try {
+      await assert.rejects(
+        catalog.query(directOrderSql(), directOrderParams()),
+        (error) => {
+          assert.equal(error.code, "P0001");
+          assert.equal(error.message, "CHECKOUT_PAUSED");
+          return true;
+        }
+      );
+    } finally {
+      await catalog.query("ROLLBACK");
+    }
+    assert.equal(await orderCount(), beforeMissing);
+  } finally {
+    await setCheckoutJsonRaw(true);
+  }
 });
 
 test("the migration sets a deterministic true default for new stores", async () => {

@@ -34,6 +34,7 @@
 
   const I18n = window.NissoI18n;
   const t = (text) => (I18n ? I18n.t(text) : text);
+  const CHECKOUT_PAUSED_MESSAGE = "Приём заказов временно приостановлен. Оформление заказа недоступно — попробуйте позже.";
   const ADDRESS_LABEL_ALIASES = {
     "Дом": "Дом",
     "Үй": "Дом",
@@ -147,6 +148,8 @@
   let lastCartSnapshot = null;
   let checkoutSubmitting = false;
   let checkoutOpening = false;
+  let checkoutEnabled = null;
+  let checkoutStatePromise = null;
   let buyerCheckoutIdentity = null;
   let buyerAddresses = [];
   let lastSavedAddressId = "";
@@ -1447,6 +1450,47 @@
     return Boolean(OrderStore && (!OrderStore.isAvailable() || OrderStore.readPending() || revisionInvalid));
   }
 
+  async function refreshCheckoutState() {
+    if (checkoutStatePromise) return checkoutStatePromise;
+    checkoutStatePromise = (async () => {
+      try {
+        const response = await fetch("/api/checkout-state", {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { Accept: "application/json" }
+        });
+        if (!response.ok) return;
+        const data = await response.json().catch(() => null);
+        if (!data || typeof data.checkoutEnabled !== "boolean") return;
+        checkoutEnabled = data.checkoutEnabled;
+        applyReadOnlyState();
+      } catch (error) {
+        /* Keep fail-closed until a successful read; retain the last known state after that. */
+      } finally {
+        checkoutStatePromise = null;
+      }
+    })();
+    return checkoutStatePromise;
+  }
+
+  function applyCheckoutAvailability() {
+    const paused = checkoutEnabled === false;
+    $$("[data-checkout-paused]").forEach((el) => {
+      el.hidden = !paused;
+    });
+    $$("[data-checkout], [data-submit-order]").forEach((el) => {
+      if (checkoutEnabled !== true) {
+        el.disabled = true;
+        el.setAttribute("aria-disabled", "true");
+      }
+      if (paused) el.setAttribute("aria-describedby", "checkoutPausedNotice");
+      else if (el.getAttribute("aria-describedby") === "checkoutPausedNotice") el.removeAttribute("aria-describedby");
+    });
+    if (!paused) return;
+    const modal = $("[data-checkout-modal]");
+    if (modal && modal.classList.contains("is-open")) closeCheckout(false);
+  }
+
   function applyReadOnlyState() {
     const blocked = stateIsBlocked();
     const unconfirmed = pricesUnconfirmed();
@@ -1460,6 +1504,7 @@
         el.disabled = true;
         el.setAttribute("aria-disabled", "true");
       });
+      applyCheckoutAvailability();
       return;
     }
     if (unconfirmed) {
@@ -1468,6 +1513,7 @@
         el.setAttribute("aria-disabled", "true");
       });
     }
+    applyCheckoutAvailability();
   }
 
   function ensureStateNotice() {
@@ -1599,6 +1645,7 @@
 
   function openCart() {
     if ($("[data-checkout-modal]").classList.contains("is-open")) return;
+    void refreshCheckoutState();
     hideToast();
     lastFocusedElement = document.activeElement;
     $("[data-overlay]").hidden = false;
@@ -1892,6 +1939,12 @@
   }
 
   async function openCheckout() {
+    await refreshCheckoutState();
+    if (checkoutEnabled !== true) {
+      applyReadOnlyState();
+      showToast(t(CHECKOUT_PAUSED_MESSAGE));
+      return;
+    }
     if (pricesUnconfirmed()) {
       showToast(t("Цены не подтверждены. Повторите загрузку каталога."));
       return;
@@ -2266,8 +2319,10 @@
   function setSubmitLoading(loading) {
     const button = $("[data-submit-order]");
     if (!button) return;
-    button.disabled = loading;
+    button.disabled = loading || checkoutEnabled !== true;
     button.setAttribute("aria-busy", loading ? "true" : "false");
+    if (button.disabled) button.setAttribute("aria-disabled", "true");
+    else button.removeAttribute("aria-disabled");
     const label = $("[data-submit-label]", button);
     if (label) label.textContent = loading ? t("Подготавливаем заказ...") : t("Отправить заказ в WhatsApp");
   }
@@ -2293,6 +2348,11 @@
 
     async function submitCheckout(options = {}) {
       if (checkoutSubmitting) return;
+      if (checkoutEnabled !== true) {
+        applyReadOnlyState();
+        showToast(t(CHECKOUT_PAUSED_MESSAGE));
+        return;
+      }
       if (pricesUnconfirmed()) {
         showToast(t("Цены не подтверждены. Повторите загрузку каталога."));
         return;
@@ -2403,6 +2463,11 @@
           showToast(t("Сумма заказа изменилась. Проверьте корзину."));
         } else if (error && (error.code === "CART_ITEMS_UNAVAILABLE" || error.code === "INSUFFICIENT_STOCK")) {
           showUnavailableCartError(error.unavailableItems || [], error.code);
+        } else if (error && error.code === "CHECKOUT_PAUSED") {
+          checkoutEnabled = false;
+          applyReadOnlyState();
+          closeCheckout(false);
+          showToast(t(CHECKOUT_PAUSED_MESSAGE));
         } else if (savedOrder) {
           try {
             showSuccess(savedOrder, savedOrder.message || buildOrderMessage(savedOrder));
@@ -2759,6 +2824,8 @@
   /* ---------- Старт ---------- */
   document.addEventListener("DOMContentLoaded", async () => {
     const openCartRequested = new URLSearchParams(window.location.search).get("openCart") === "1";
+    const checkoutStateLoad = refreshCheckoutState();
+    window.addEventListener("pageshow", () => { void refreshCheckoutState(); });
     setupStateAvailability();
     if (OrderStore) {
       try {
@@ -2798,6 +2865,7 @@
     setupReveal();
     setupImageFallbacks();
     setupCrossTabSync();
+    await checkoutStateLoad;
     if (openCartRequested && cart.length) {
       setTimeout(openCart, 250);
     }

@@ -29,7 +29,7 @@ after(async () => {
   }
 });
 
-test("health live and ready include the schema compatibility state on schema 60", async () => {
+test("health live and ready include the schema compatibility state on schema 61", async () => {
   const live = await fetch(app.base + "/api/health/live");
   assert.equal(live.status, 200);
   const ready = await fetch(app.base + "/api/health/ready");

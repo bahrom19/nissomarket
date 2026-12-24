@@ -1931,6 +1931,26 @@ legend { padding: 0; }
   box-shadow: 0 12px 28px rgba(18, 51, 35, 0.2);
 }
 .cart-note { margin-top: 9px; color: var(--muted); font-size: 9.5px; text-align: center; }
+.checkout-paused-message {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid #e7bdae;
+  border-radius: 12px;
+  background: #fff8f5;
+  color: #6b2d22;
+  font-size: 10.5px;
+  line-height: 1.45;
+  text-align: left;
+}
+.checkout-paused-message[hidden] { display: none; }
+.btn[data-checkout]:disabled,
+.btn[data-submit-order]:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+.btn[data-checkout]:disabled:hover,
+.btn[data-submit-order]:disabled:hover { transform: none; }
 
 /* ---------- Модальные окна ---------- */
 .modal {

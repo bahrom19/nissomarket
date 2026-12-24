@@ -6,7 +6,8 @@ const assert = require("node:assert/strict");
 const {
   normalizeBuyerAccessMode,
   passwordAuthReady,
-  accessState
+  accessState,
+  getCheckoutState
 } = require("../../buyer-access-service");
 
 test("buyer access mode accepts only guest and authenticated", () => {
@@ -49,4 +50,19 @@ test("effective buyer mode falls back to guest when password auth is not ready",
   const noService = accessState({ configuredMode: "authenticated", customerAuthService: null });
   assert.equal(noService.mode, "authenticated");
   assert.equal(noService.effectiveMode, "guest");
+});
+
+test("checkout state is enabled only when the store setting is the boolean true", async () => {
+  async function stateFor(settings) {
+    const auth = {
+      query: async () => ({ rows: [{ settings }] })
+    };
+    return getCheckoutState({ auth, storeId: "00000000-0000-0000-0000-000000000001" });
+  }
+
+  assert.deepEqual(await stateFor({ checkout_enabled: true }), { checkoutEnabled: true });
+  assert.deepEqual(await stateFor({ checkout_enabled: false }), { checkoutEnabled: false });
+  assert.deepEqual(await stateFor({}), { checkoutEnabled: false });
+  assert.deepEqual(await stateFor({ checkout_enabled: "true" }), { checkoutEnabled: false });
+  assert.deepEqual(await stateFor(null), { checkoutEnabled: false });
 });

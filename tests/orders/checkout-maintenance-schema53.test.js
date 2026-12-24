@@ -57,7 +57,7 @@ test("app starts and admin API stays safe while the checkout migration function 
 
   const state = await login.request("/api/admin/settings/checkout");
   assert.equal(state.status, 200);
-  assert.equal(state.body.checkoutEnabled, true);
+  assert.equal(state.body.checkoutEnabled, false);
 
   const denied = await login.request("/api/admin/settings/checkout", {
     method: "PUT",

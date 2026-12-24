@@ -167,7 +167,7 @@ after(async () => {
   }
 });
 
-test("admin API defaults checkout to true; missing key is fail-closed by the DB guard and RBAC/CSRF/body validation", async () => {
+test("admin API reports a missing key as paused; missing key is fail-closed by the DB guard and RBAC/CSRF/body validation", async () => {
   await setModeRaw("guest");
   await setCheckoutRaw(null);
   const publicClient = new TestHttpClient(app.base);
@@ -177,12 +177,12 @@ test("admin API defaults checkout to true; missing key is fail-closed by the DB 
   const managerClient = await loginAdmin(manager);
   const ownerRead = await ownerClient.request("/api/admin/settings/checkout");
   assert.equal(ownerRead.status, 200);
-  assert.equal(ownerRead.body.checkoutEnabled, true);
+  assert.equal(ownerRead.body.checkoutEnabled, false);
   assert.equal(ownerRead.body.canWrite, true);
 
   const managerRead = await managerClient.request("/api/admin/settings/checkout");
   assert.equal(managerRead.status, 200);
-  assert.equal(managerRead.body.checkoutEnabled, true);
+  assert.equal(managerRead.body.checkoutEnabled, false);
   assert.equal(managerRead.body.canWrite, false);
   const managerWrite = await ownerSetCheckout(managerClient, false);
   assert.equal(managerWrite.status, 403);
@@ -318,4 +318,33 @@ test("paused authenticated buyer checkout returns 503 CHECKOUT_PAUSED and create
   });
   assert.equal(allowed.response.status, 201, JSON.stringify(allowed.response.body));
   await setModeRaw("guest");
+});
+
+test("guest order fails closed for non-boolean checkout_enabled values", async () => {
+  await setModeRaw("guest");
+  const invalidValues = [
+    ["string-true", "true"],
+    ["number-one", 1],
+    ["null", null]
+  ];
+  try {
+    for (const [label, value] of invalidValues) {
+      await admin.query(
+        `UPDATE public.stores
+            SET settings = jsonb_set(COALESCE(settings, '{}'::jsonb), '{checkout_enabled}', $2::jsonb, true)
+          WHERE id=$1`,
+        [STORE_ID, JSON.stringify(value)]
+      );
+      const before = await checkoutCounts();
+      const inventoryBefore = await reservedFor(product.id);
+      const attempt = await guestOrder();
+      assert.equal(attempt.response.status, 503, `${label}: ${JSON.stringify(attempt.response.body)}`);
+      assert.equal(attempt.response.body.code, "CHECKOUT_PAUSED", label);
+      assert.equal(attempt.order, null, label);
+      assert.deepEqual(await checkoutCounts(), before, label);
+      assert.deepEqual(await reservedFor(product.id), inventoryBefore, label);
+    }
+  } finally {
+    await setCheckoutRaw(true);
+  }
 });

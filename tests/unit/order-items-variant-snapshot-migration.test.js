@@ -14,11 +14,12 @@ function sha256(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-test("order snapshot SQL is folded into the latest atomic migration and checksummed", () => {
+test("order snapshot SQL is folded into the atomic migration and checksummed", () => {
   const files = fs.readdirSync(MIGRATIONS)
     .filter((name) => name.endsWith(".sql") && !name.endsWith(".down.sql"))
     .sort();
-  assert.equal(files.at(-1), FILE, "the combined variant migration must be latest");
+  const later = files.filter((name) => name > FILE);
+  assert.deepEqual(later, ["20261224100000__strict_checkout_enabled_guard.sql"], "only the strict checkout guard migration may follow the atomic variant migration");
   assert.equal(files.includes(RETIRED_FILE), false, "former Migration 61 must not remain separate");
   const manifest = fs.readFileSync(path.join(MIGRATIONS, "SHA256SUMS.txt"), "utf8");
   assert.ok(manifest.includes(`${sha256(path.join(MIGRATIONS, FILE))}  ${FILE}`));

@@ -2,7 +2,7 @@
 "use strict";
 
 const CACHE_PREFIX = "nissomarket-static-";
-const CACHE_VERSION = "v40";
+const CACHE_VERSION = "v41";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const OFFLINE_URL = "/offline.html";
 
@@ -146,8 +146,8 @@ self.addEventListener("install", function (event) {
     caches.open(CACHE_NAME).then(function (cache) {
       return cache.addAll(PRECACHE);
     }).then(function () {
-      /* Activate immediately so an open v39 tab cannot keep using the old
-         variantless cart frontend after the new worker has been installed. */
+      /* Activate immediately so an open v40 tab cannot keep using the old
+         storefront frontend after the new worker has been installed. */
       return self.skipWaiting();
     })
   );

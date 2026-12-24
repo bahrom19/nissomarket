@@ -1,9 +1,9 @@
 "use strict";
 
 const EXPECTED_SCHEMA = Object.freeze({
-  version: "20261223100000",
-  migrationCount: 60,
-  checksum: "baa160754a3b5532b926a724a86138b97cbae36ed3e65cf02acd700b467820b2"
+  version: "20261224100000",
+  migrationCount: 61,
+  checksum: "c3e4a25c4b82a19aa29874ae02836798fb79ccfe6ab6a299a291d610878d5f2c"
 });
 
 class SchemaCompatibilityError extends Error {

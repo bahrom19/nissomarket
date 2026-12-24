@@ -19,7 +19,7 @@ function state(overrides = {}) {
   };
 }
 
-test("schema 60 with the atomic Migration 60 row is compatible", () => {
+test("schema 61 with the strict checkout guard migration row is compatible", () => {
   const result = validateSchemaState(state());
   assert.deepEqual(result, {
     compatible: true,
@@ -29,14 +29,19 @@ test("schema 60 with the atomic Migration 60 row is compatible", () => {
   });
 });
 
-test("schema 59 is rejected", () => {
-  assert.throws(
-    () => validateSchemaState(state({
-      migration_count: 59,
-      latest_version: "20261222100000"
-    })),
-    (error) => error.code === "SCHEMA_VERSION_MISMATCH"
-  );
+test("schema 59 and schema 60 are rejected", () => {
+  for (const [version, count] of [
+    ["20261222100000", 59],
+    ["20261223100000", 60]
+  ]) {
+    assert.throws(
+      () => validateSchemaState(state({
+        migration_count: count,
+        latest_version: version
+      })),
+      (error) => error.code === "SCHEMA_VERSION_MISMATCH"
+    );
+  }
 });
 
 test("an unknown migration version is rejected", () => {
@@ -51,7 +56,7 @@ test("an unknown migration version is rejected", () => {
 test("a malformed or missing schema migration state is rejected", () => {
   assert.throws(() => validateSchemaState(null), (error) => error.code === "SCHEMA_STATE_INVALID");
   assert.throws(
-    () => validateSchemaState(state({ migration_count: 60, latest_version: "", latest_checksum: "" })),
+    () => validateSchemaState(state({ migration_count: 61, latest_version: "", latest_checksum: "" })),
     (error) => error.code === "SCHEMA_STATE_INVALID"
   );
   assert.throws(
@@ -69,7 +74,7 @@ test("a different checksum for the expected version is rejected", () => {
 
 test("an extra or missing migration count is rejected", () => {
   assert.throws(
-    () => validateSchemaState(state({ migration_count: 61 })),
+    () => validateSchemaState(state({ migration_count: 62 })),
     (error) => error.code === "SCHEMA_MIGRATION_COUNT_MISMATCH"
   );
 });
@@ -85,7 +90,7 @@ test("database read failure is fail-closed", async () => {
 
 test("a malformed compatibility query result is fail-closed", async () => {
   await assert.rejects(
-    assertCompatibleSchema(async () => ({ migration_count: 60 })),
+    assertCompatibleSchema(async () => ({ migration_count: 61 })),
     (error) => error.code === "SCHEMA_STATE_INVALID"
   );
 });

@@ -610,7 +610,7 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     const cart = await cartByToken(client, token, true);
     const store = await client.query("SELECT currency, settings FROM public.stores WHERE id=$1", [cart.store_id]);
     const settings = store.rows[0] && store.rows[0].settings || {};
-    if (settings.checkout_enabled === false) throw checkoutPausedError();
+    if (settings.checkout_enabled !== true) throw checkoutPausedError();
     if (buyer) customerPhone = buyer.phoneNormalized;
     const hashCustomer = {
       name,

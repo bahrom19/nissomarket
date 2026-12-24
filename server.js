@@ -1091,6 +1091,11 @@ async function handleApi(req, res, url) {
     });
   }
 
+  if (pathname === "/api/checkout-state" && method === "GET") {
+    const state = await buyerAccessService.getCheckoutState({ auth, storeId: STORE_ID });
+    return sendJson(res, 200, { checkoutEnabled: state.checkoutEnabled });
+  }
+
   if (pathname.startsWith("/api/customer-auth/")) {
     return handleCustomerAuthApi(req, res, url);
   }

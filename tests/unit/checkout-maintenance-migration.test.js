@@ -79,3 +79,30 @@ test("migration checksums include the new migration and the published 54-57 chec
     assert.ok([...entries.keys()].some((name) => name.startsWith(`${published}__`)));
   }
 });
+
+test("strict checkout guard migration is latest and preserves the function security contract", () => {
+  const file = "20261224100000__strict_checkout_enabled_guard.sql";
+  const files = fs.readdirSync(MIGRATIONS)
+    .filter((name) => name.endsWith(".sql") && !name.endsWith(".down.sql"))
+    .sort();
+  assert.equal(files.at(-1), file, "strict checkout guard migration must be latest");
+
+  const sql = fs.readFileSync(path.join(MIGRATIONS, file), "utf8");
+  const dml = sql.replace(/--.*$/gm, "");
+  for (const needle of [
+    "SECURITY DEFINER",
+    "SET search_path = pg_catalog, pg_temp",
+    "pg_advisory_xact_lock_shared",
+    "jsonb_typeof(v_settings -> 'checkout_enabled') IS DISTINCT FROM 'boolean'",
+    "(v_settings ->> 'checkout_enabled') IS DISTINCT FROM 'true'",
+    "RAISE EXCEPTION 'CHECKOUT_PAUSED' USING ERRCODE = 'P0001'",
+    "ALTER FUNCTION public.app_guard_checkout_enabled_before_order() OWNER TO nissomarket_owner",
+    "REVOKE ALL ON FUNCTION public.app_guard_checkout_enabled_before_order() FROM PUBLIC",
+    "GRANT EXECUTE ON FUNCTION public.app_guard_checkout_enabled_before_order()",
+    "TO nissomarket_catalog, nissomarket_app"
+  ]) {
+    assert.ok(sql.includes(needle), `missing ${needle}`);
+  }
+  assert.doesNotMatch(dml, /CREATE\s+TRIGGER|DROP\s+TRIGGER|ALTER\s+TABLE|CREATE\s+TABLE|DROP\s+FUNCTION/i);
+  assert.doesNotMatch(dml, /\b(UPDATE|DELETE|INSERT)\b/i, "strict guard migration must not change data");
+});

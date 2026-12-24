@@ -4,10 +4,11 @@ These are the Phase 1 production migrations. They are separate from `validation/
 
 ## Phase 42.7 mandatory maintenance warning
 
-**Migration 60 is the single atomic migration for this release and is not backward-compatible with the current cart backend. It must not be deployed as a rolling migration.**
+**Migration 60 is the single atomic migration for the original Phase 42.7 variant-cart release and is not backward-compatible with the current cart backend. It must not be deployed as a rolling migration.**
 
 - `20261223100000__cart_items_variant_schema.sql` (Migration 60) now contains both the cart variant schema changes and the former Migration 61 order-item snapshot changes. It changes `cart_items` to variant identity by `variant_id`, replaces the product-based primary key and adds the historical order snapshot columns/composite FK. It is incompatible with the old cart backend.
-- The former separate Migration 61 (`20261223110000__order_items_variant_snapshot.sql`) was retired before first application. At consolidation both files were untracked, no commit contained either one, and the persistent Staging/local test databases were at migration 59. There is no separate Migration 61 and no schema-60-only migration boundary.
+- The former separate Migration 61 (`20261223110000__order_items_variant_snapshot.sql`) was retired before first application. At consolidation both files were untracked, no commit contained either one, and the persistent Staging/local test databases were at migration 59. There is no separate Migration 61 in that original release and no schema-60-only migration boundary.
+- The later `20261224100000__strict_checkout_enabled_guard.sql` is a separate forward Migration 61 for checkout guard hardening. It replaces only the order-guard function, does not alter tables or data, and keeps the existing trigger binding, advisory lock, owner and grants.
 - The old and new backends must not serve traffic at the same time on the target schema. Stop all application/cart/checkout traffic before Migration 60; disabling checkout alone is not enough.
 - The required order is: **stop traffic → Migration 60 → verify cart and order constraints → deploy the new application and Service Worker v40 → smoke checks → resume traffic**.
 - Migration 60 must be applied as one migration file. Any failure inside it rolls back the whole transaction to schema 59 and writes no `schema_migrations` row.
@@ -15,6 +16,12 @@ These are the Phase 1 production migrations. They are separate from `validation/
 - Do not enable checkout as part of this migration. Enabling checkout requires a separate decision after the release is verified.
 - There are no down migrations. Rollback requires restoring from a restore-verified backup (accepting data loss after the backup point) and redeploying a compatible application version, or applying a forward-fix.
 - See the [Phase 42.7 variant-cart maintenance runbook](../docs/release/phase-42-7-variant-cart-maintenance.md) for the full sequence, pass/block criteria, restore procedure and PWA rollback limits.
+
+## Phase 42.7.44 strict checkout guard (Migration 61)
+
+Added `20261224100000__strict_checkout_enabled_guard.sql`. It is a separate forward migration after Migration 60. It replaces only `public.app_guard_checkout_enabled_before_order()` and keeps the existing trigger binding, shared advisory lock, `SECURITY DEFINER`, `search_path`, owner and grants.
+
+The order guard allows `public.orders` INSERT only when `stores.settings.checkout_enabled` is a JSON boolean `true`. `false`, `"true"`, `1`, JSON `null`, missing and every other type/value fail closed with `P0001 CHECKOUT_PAUSED`. No table or data shape is changed. Target schema count becomes `61`, latest version `20261224100000`.
 
 ## Run
 

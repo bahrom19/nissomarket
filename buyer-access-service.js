@@ -73,7 +73,7 @@ async function getCheckoutState({ auth, storeId }) {
   );
   const settings = result.rows[0] && result.rows[0].settings;
   return {
-    checkoutEnabled: !(settings && settings.checkout_enabled === false)
+    checkoutEnabled: settings?.checkout_enabled === true
   };
 }
 
