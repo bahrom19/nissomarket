@@ -23,7 +23,19 @@ if [ ! -d "$MIGRATIONS_DIR" ]; then
 fi
 
 FILES=()
-while IFS= read -r f; do FILES+=("$f"); done < <(find "$MIGRATIONS_DIR" -maxdepth 1 -type f -name '*.sql' ! -name '*.down.sql' | sort)
+while IFS= read -r f; do
+  base="$(basename "$f")"
+  # macOS AppleDouble/resource-fork files (._*.sql) and other hidden files
+  # are archive metadata, not migrations. They must never enter the ledger.
+  case "$base" in
+    .*) continue ;;
+  esac
+  if [[ ! "$base" =~ ^[0-9]{14}__[A-Za-z0-9._-]+\.sql$ ]]; then
+    echo "Unrecognized migration filename: $base" >&2
+    exit 2
+  fi
+  FILES+=("$f")
+done < <(find "$MIGRATIONS_DIR" -maxdepth 1 -type f -name '*.sql' ! -name '*.down.sql' ! -name '.*' | LC_ALL=C sort)
 if [ "${#FILES[@]}" -eq 0 ]; then
   echo "No migrations found" >&2
   exit 2

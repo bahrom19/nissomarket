@@ -293,11 +293,8 @@ test("v39 stale cart frontend upgrades to v41, clears only its cache and preserv
     await page.waitForFunction((variantId) => (
       window.NissoOrderStore.readCart().some((line) => line.variantId === variantId)
     ), alt.id, { timeout: 15000 });
-    await waitForServerVariant(page, alt.id);
-
-    const serverBefore = await readServerCart(page);
-    assert.equal(serverBefore.some((item) => item.variantId === alt.id), true);
-    assert.equal(serverBefore.some((item) => item.variantId === product.defaultVariantId), false);
+    assert.equal(await page.evaluate(() => localStorage.getItem("nissomarket_cart_token_v1")), null,
+      "a reload with a local-only cart must not create a server cart");
 
     const addRequest = page.waitForRequest((request) => {
       if (request.method() !== "POST" || new URL(request.url()).pathname !== "/api/cart/items") return false;
@@ -316,6 +313,11 @@ test("v39 stale cart frontend upgrades to v41, clears only its cache and preserv
       window.NissoOrderStore.readCart().some((line) => line.variantId === variantId)
     ), product.defaultVariantId, { timeout: 15000 });
     await waitForServerVariant(page, product.defaultVariantId);
+    await waitForServerVariant(page, alt.id);
+    const serverAfterAdd = await readServerCart(page);
+    assert.equal(serverAfterAdd.some((item) => item.variantId === alt.id), true,
+      "the first add must seed the preserved local variant into the new server cart");
+    assert.equal(serverAfterAdd.some((item) => item.variantId === product.defaultVariantId), true);
 
     const afterAdd = await page.evaluate(() => ({
       localCart: window.NissoOrderStore.readCart(),

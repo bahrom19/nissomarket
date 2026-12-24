@@ -56,6 +56,23 @@ Do not connect as `nissomarket_migrator` directly: it is `NOLOGIN`. Do not
 grant `nissomarket_migrator_login`, `nissomarket_migrator` or
 `nissomarket_owner` to the app role.
 
+## Packaging a migration-runner archive
+
+Do not tar a macOS checkout with a broad glob: AppleDouble `._*` resource-fork
+entries can be extracted alongside the SQL files and were previously treated as
+migrations. Use the dedicated packager:
+
+```bash
+scripts/package-migration-runner.sh /tmp/nissomarket-migration-runner.tar
+```
+
+The packager copies only `scripts/migrate.sh` and canonical
+`[0-9]{14}__*.sql` migration files, disables AppleDouble/extended-attribute
+metadata, verifies the resulting archive and refuses to publish it if hidden
+metadata is present. `scripts/migrate.sh` also ignores hidden `._*` files when
+scanning a directory and rejects unexpected non-hidden `.sql` names instead of
+recording them in `schema_migrations`.
+
 ## Rules
 
 - Never edit an applied migration. Add a new forward migration.

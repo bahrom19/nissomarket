@@ -168,25 +168,30 @@
     return { cart, changed: true };
   }
 
-  async function getServerCart() {
-    if (!getToken()) {
-      const created = await createCart();
-      await seedNewCart(created);
-      return await refreshCart();
-    }
+  async function readServerCart() {
+    // Read-only lookup used by page hydration. A missing token or missing cart
+    // must be represented as "no server cart" without creating a record.
+    if (!getToken()) return null;
     const { response, data } = await api("/api/cart");
     if (response.status === 404 || response.status === 401) {
       setToken("");
-      const created = await createCart();
-      await seedNewCart(created);
-      return await refreshCart();
+      return null;
     }
     if (!response.ok) throw new Error("CART_READ_FAILED");
-    if (data.cart.status !== "active") {
+    if (!data.cart || data.cart.status !== "active") {
       setToken("");
-      return createCart();
+      return null;
     }
     return data.cart;
+  }
+  async function getServerCart() {
+    // Mutations call this only when the cart actually needs persistence. Reads
+    // use readServerCart() and never create an empty server cart.
+    const existing = await readServerCart();
+    if (existing) return existing;
+    const created = await createCart();
+    await seedNewCart(created);
+    return await refreshCart();
   }
   async function refreshCart() {
     const { response, data } = await api("/api/cart");
@@ -210,7 +215,8 @@
     try { window.dispatchEvent(new StorageEvent("storage", { key: CART_KEY, newValue: value })); } catch {}
   }
   async function pullServerToLocal() {
-    const cart = await getServerCart();
+    const cart = await readServerCart();
+    if (!cart) return;
     const next = serverItems(cart);
     const current = localCart();
     if (JSON.stringify(next) !== JSON.stringify(current)) {
