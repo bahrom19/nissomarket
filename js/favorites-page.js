@@ -152,30 +152,44 @@
     if (add) {
       event.preventDefault();
       const product = findProduct(add.dataset.quickAdd);
-      if (product && product.sizes && product.sizes.length) {
+      if (!product) return;
+      if (api.productNeedsChoice && api.productNeedsChoice(product)) {
         window.location.href = productUrl(product.id);
         return;
       }
-      await api.addToCart(add.dataset.quickAdd, null, 1);
+      const variant = api.quickAddVariant ? api.quickAddVariant(product) : null;
+      if (!variant) return;
+      await api.addToCart(add.dataset.quickAdd, null, 1, variant.id);
       return;
     }
     const plus = event.target.closest("[data-card-plus]");
     if (plus) {
       event.preventDefault();
       const product = findProduct(plus.dataset.cardPlus);
-      if (product && product.sizes && product.sizes.length) {
+      if (!product) return;
+      if (api.productNeedsChoice && api.productNeedsChoice(product)) {
         window.location.href = productUrl(product.id);
         return;
       }
-      await api.addToCart(plus.dataset.cardPlus, null, 1);
+      const variant = api.quickAddVariant ? api.quickAddVariant(product) : null;
+      if (!variant) return;
+      await api.addToCart(plus.dataset.cardPlus, null, 1, variant.id);
       return;
     }
     const minus = event.target.closest("[data-card-minus]");
     if (minus) {
       event.preventDefault();
-      const line = typeof api.getCartLine === "function" ? api.getCartLine(minus.dataset.cardMinus, null) : null;
+      const product = findProduct(minus.dataset.cardMinus);
+      if (!product) return;
+      if (api.productNeedsChoice && api.productNeedsChoice(product)) {
+        window.location.href = productUrl(product.id);
+        return;
+      }
+      const variant = api.quickAddVariant ? api.quickAddVariant(product) : null;
+      if (!variant) return;
+      const line = typeof api.getCartLine === "function" ? api.getCartLine(minus.dataset.cardMinus, null, variant.id) : null;
       if (line && typeof api.setLineQty === "function") {
-        await api.setLineQty(minus.dataset.cardMinus, null, Math.max(0, line.qty - 1));
+        await api.setLineQty(minus.dataset.cardMinus, null, Math.max(0, line.qty - 1), variant.id);
       }
     }
   }

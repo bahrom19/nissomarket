@@ -33,10 +33,17 @@ async function cartWithProduct(productLegacyId, quantity = 1) {
   assert.equal(cart.status, 201);
   const cartToken = cart.body.cartToken;
   createdCartTokens.push(cartToken);
+  const variant = await admin.query(
+    `SELECT v.id FROM public.product_variants v
+       JOIN public.products p ON p.id=v.product_id AND p.store_id=v.store_id
+      WHERE p.legacy_id=$1 AND v.is_default LIMIT 1`,
+    [productLegacyId]
+  );
+  assert.ok(variant.rows[0], "cart fixture must have a default variant");
   const added = await client.request("/api/cart/items", {
     method: "POST",
     headers: { "X-Cart-Token": cartToken },
-    body: { productId: productLegacyId, quantity }
+    body: { productId: productLegacyId, variantId: variant.rows[0].id, quantity }
   });
   assert.equal(added.status, 200, JSON.stringify(added.body));
   return { client, cartToken };
@@ -205,7 +212,7 @@ test("invalid order requests are rejected", async () => {
   const missingProduct = await client2.request("/api/cart/items", {
     method: "POST",
     headers: { "X-Cart-Token": cart2.body.cartToken },
-    body: { productId: "not-a-product", quantity: 1 }
+    body: { productId: "not-a-product", variantId: product.defaultVariantId, quantity: 1 }
   });
   assert.equal(missingProduct.status, 404);
 });
@@ -353,7 +360,7 @@ test("cart and checkout input validation rejects SQL-injection-like identifiers"
   const result = await client.request("/api/cart/items", {
     method: "POST",
     headers: { "X-Cart-Token": cart.body.cartToken },
-    body: { productId: "' OR 1=1 --", quantity: 1 }
+    body: { productId: "' OR 1=1 --", variantId: product.defaultVariantId, quantity: 1 }
   });
   assert.equal(result.status, 404);
 });
@@ -431,7 +438,8 @@ test("delivery requires an approved scheduled window and pickup does not", async
       customer: { ...orderBody().customer, method: "pickup", address: "" },
       deliveryDate: "",
       deliveryWindowStart: "",
-      deliveryWindowEnd: ""
+      deliveryWindowEnd: "",
+      expectedTotalMinor: product.priceMinor
     })
   });
   assert.equal(pickup.status, 201, JSON.stringify(pickup.body));
@@ -449,7 +457,8 @@ test("delivery accepts Satpayev, rejects other cities and leaves pickup unchange
         city,
         address: "мкр. 4, дом 1",
         method: "delivery"
-      }
+      },
+      expectedTotalMinor: product.priceMinor + 99000
     })
   });
   assert.equal(accepted.status, 201, JSON.stringify(accepted.body));
@@ -480,7 +489,8 @@ test("delivery accepts Satpayev, rejects other cities and leaves pickup unchange
         city: "Алматы",
         address: "Абая, 1",
         method: "pickup"
-      }
+      },
+      expectedTotalMinor: product.priceMinor
     })
   });
   assert.equal(pickup.status, 201, JSON.stringify(pickup.body));

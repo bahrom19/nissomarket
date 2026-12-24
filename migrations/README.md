@@ -2,6 +2,20 @@
 
 These are the Phase 1 production migrations. They are separate from `validation/postgres/migrations/`, which is disposable test DDL.
 
+## Phase 42.7 mandatory maintenance warning
+
+**Migration 60 is the single atomic migration for this release and is not backward-compatible with the current cart backend. It must not be deployed as a rolling migration.**
+
+- `20261223100000__cart_items_variant_schema.sql` (Migration 60) now contains both the cart variant schema changes and the former Migration 61 order-item snapshot changes. It changes `cart_items` to variant identity by `variant_id`, replaces the product-based primary key and adds the historical order snapshot columns/composite FK. It is incompatible with the old cart backend.
+- The former separate Migration 61 (`20261223110000__order_items_variant_snapshot.sql`) was retired before first application. At consolidation both files were untracked, no commit contained either one, and the persistent Staging/local test databases were at migration 59. There is no separate Migration 61 and no schema-60-only migration boundary.
+- The old and new backends must not serve traffic at the same time on the target schema. Stop all application/cart/checkout traffic before Migration 60; disabling checkout alone is not enough.
+- The required order is: **stop traffic → Migration 60 → verify cart and order constraints → deploy the new application and Service Worker v40 → smoke checks → resume traffic**.
+- Migration 60 must be applied as one migration file. Any failure inside it rolls back the whole transaction to schema 59 and writes no `schema_migrations` row.
+- After Migration 60 commits, do not resume the old backend.
+- Do not enable checkout as part of this migration. Enabling checkout requires a separate decision after the release is verified.
+- There are no down migrations. Rollback requires restoring from a restore-verified backup (accepting data loss after the backup point) and redeploying a compatible application version, or applying a forward-fix.
+- See the [Phase 42.7 variant-cart maintenance runbook](../docs/release/phase-42-7-variant-cart-maintenance.md) for the full sequence, pass/block criteria, restore procedure and PWA rollback limits.
+
 ## Run
 
 One-time DBA bootstrap (provisioning role with `CREATEROLE`; not the app role):
@@ -81,3 +95,19 @@ grant `nissomarket_migrator_login`, `nissomarket_migrator` or
 ## Phase 16 additions
 
 Added `20261212100000` plus grant migrations for cart/order catalog role. Existing 31 migrations are unchanged.
+
+## Phase 42.7.3 additions
+
+Added `20261223100000__cart_items_variant_schema.sql`. It expands `cart_items` to use `variant_id`, backfills the default variant, adds the composite variant/product/store FK, and replaces the product-based cart item PK. Cart API, checkout, order logic and frontend are not changed by this migration; deploy the schema only after the variant-aware cart backend/frontend phases are ready.
+
+## Phase 42.7.6B additions
+
+The former `20261223110000__order_items_variant_snapshot.sql` added nullable historical order-item snapshot columns `size_label` and `package_label` and the composite variant/product/store FK. Existing order rows are not rewritten; preflight stops on historical variant/product/store mismatches.
+
+## Phase 42.7.15 atomic consolidation
+
+The former Migration 61 was folded into `20261223100000__cart_items_variant_schema.sql` before first application. The original files were untracked, no commit contained them, and no persistent environment had applied 60 or 61. Migration 60 therefore commits the cart variant schema, historical cart backfill, order snapshot columns, both composite constraints and the final order-item FK in one transaction. There is no separate Migration 61 and a failed Migration 60 must leave schema 59 with no migration record.
+
+## Phase 42.7.18 backend schema guard support
+
+Migration 60 now also grants `SELECT` on `public.schema_migrations` to `nissomarket_catalog`. The new backend startup guard needs to read the migration ledger as its catalog role; before this grant the app roles could not query that table. The grant is inside atomic Migration 60, so the schema version remains 60 and a failed Migration 60 rolls the grant back with everything else. Schema 59 has no such grant and cannot satisfy the guard. This change was made before first application against any persistent environment; Staging remained at 59.

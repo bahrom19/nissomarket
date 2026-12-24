@@ -374,6 +374,14 @@
           <div class="size-options" data-size-options></div>
           <p class="field-error" data-size-error hidden>Выберите фасовку</p>
         </div>
+        <p class="product-quick-variant-line" data-product-quick-package hidden>
+          <span class="product-quick-variant-label" data-product-quick-package-label>Фасовка</span>
+          <strong data-product-quick-package-value></strong>
+        </p>
+        <p class="product-quick-variant-line" data-product-quick-unit hidden>
+          <span class="product-quick-variant-label" data-product-quick-unit-label>Единица продажи</span>
+          <strong data-product-quick-unit-value></strong>
+        </p>
 
         <div class="product-buy">
           <div class="qty-stepper" aria-label="Количество">
@@ -501,6 +509,7 @@
 
             <p class="checkout-error" data-checkout-error role="alert" hidden></p>
             <div class="checkout-unavailable" data-checkout-unavailable hidden></div>
+            <div class="checkout-unavailable price-change" data-checkout-price-change role="alert" hidden></div>
 
             <button class="btn btn-whatsapp btn-full btn-lg" type="submit" data-submit-order>
               <svg class="icon"><use href="#i-whatsapp"/></svg>

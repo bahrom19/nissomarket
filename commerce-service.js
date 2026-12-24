@@ -53,6 +53,26 @@ function orderToken(orderId) {
 }
 function int(value) { const n = Number(value); return Number.isInteger(n) ? n : null; }
 function text(value, max) { return String(value == null ? "" : value).replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max); }
+const CART_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function cartError(message, status, code) {
+  return Object.assign(new Error(message), { status, code });
+}
+function cartProductId(value) {
+  const raw = text(value, 120);
+  if (!raw) throw cartError("Некорректный товар", 400, "PRODUCT_REQUIRED");
+  return raw;
+}
+function cartVariantId(value) {
+  const raw = String(value == null ? "" : value).trim();
+  if (!raw) throw cartError("Требуется вариант товара", 400, "VARIANT_REQUIRED");
+  if (!CART_UUID_RE.test(raw)) throw cartError("Некорректный вариант товара", 400, "VARIANT_INVALID");
+  return raw.toLowerCase();
+}
+function cartQuantity(value) {
+  const qty = int(value);
+  if (!qty || qty < 1 || qty > 99) throw cartError("Некорректное количество", 400, "QUANTITY_INVALID");
+  return qty;
+}
 function normalizePaymentMethod(value) {
   const raw = text(value, 40).toLowerCase().replace(/ё/g, "е");
   if (raw === "cash" || raw === "наличные") return "cash";
@@ -78,6 +98,9 @@ function publicCart(row, items, priceChanged) {
     version: Number(row.version || 0),
     items: items.map((item) => ({
       productId: item.legacy_id,
+      variantId: item.variant_id,
+      variantKey: item.variant_key || "",
+      sku: item.sku || "",
       name: item.name_ru,
       image: item.image_path || "",
       quantity: Number(item.quantity),
@@ -85,6 +108,7 @@ function publicCart(row, items, priceChanged) {
       lineTotalMinor: Number(item.unit_price_minor) * Number(item.quantity),
       priceChanged: Number(item.unit_price_minor) !== Number(item.current_price_minor),
       saleUnit: item.sale_unit || "",
+      sizeLabel: item.size_label || "",
       unitLabel: item.unit_label || "",
       packageLabel: item.package_label || ""
     })),
@@ -94,10 +118,10 @@ function publicCart(row, items, priceChanged) {
   };
 }
 
-async function cartByToken(client, token) {
+async function cartByToken(client, token, forUpdate = false) {
   if (!token) throw Object.assign(new Error("Корзина не найдена"), { status: 404 });
   const result = await client.query(
-    "SELECT id, store_id, status, currency, expires_at, version FROM public.carts WHERE token_hash=$1 AND expires_at > now() LIMIT 1",
+    "SELECT id, store_id, status, currency, expires_at, version FROM public.carts WHERE token_hash=$1 AND expires_at > now() LIMIT 1" + (forUpdate ? " FOR UPDATE" : ""),
     [sha256(token)]
   );
   if (!result.rows[0]) throw Object.assign(new Error("Корзина не найдена"), { status: 404 });
@@ -106,27 +130,120 @@ async function cartByToken(client, token) {
 
 async function cartItems(client, cartId) {
   const result = await client.query(
-    `SELECT ci.product_id, p.legacy_id, p.base_price_minor AS current_price_minor,
-            ci.quantity, ci.unit_price_minor, pt.name AS name_ru, pi.storage_key AS image_path,
-            p.sale_unit, p.package_label, v.unit_label
+    `SELECT ci.product_id, ci.variant_id, p.legacy_id,
+            v.price_minor AS current_price_minor,
+            ci.quantity, ci.unit_price_minor, pt.name AS name_ru, ptk.name AS name_kk, pi.storage_key AS image_path,
+            p.sale_unit, v.unit_label, v.size_label, v.variant_key, v.sku,
+            COALESCE(NULLIF(v.size_label, ''), p.package_label) AS package_label
        FROM public.cart_items ci
        JOIN public.products p ON p.id=ci.product_id AND p.store_id=ci.store_id
+       JOIN public.product_variants v ON v.id=ci.variant_id AND v.product_id=ci.product_id AND v.store_id=ci.store_id
        JOIN public.product_translations pt ON pt.product_id=p.id AND pt.store_id=p.store_id AND pt.locale='ru'
-       LEFT JOIN public.product_variants v ON v.product_id=p.id AND v.store_id=p.store_id AND v.is_default
+       LEFT JOIN public.product_translations ptk ON ptk.product_id=p.id AND ptk.store_id=p.store_id AND ptk.locale='kk'
        LEFT JOIN public.product_images pi ON pi.product_id=p.id AND pi.is_primary
-      WHERE ci.cart_id=$1 ORDER BY ci.created_at, p.legacy_id`,
+      WHERE ci.cart_id=$1 ORDER BY ci.created_at, p.legacy_id, v.variant_key, ci.variant_id`,
     [cartId]
   );
   return result.rows;
 }
 
+async function resolveCartVariant(client, cart, productLegacyId, variantId) {
+  const product = await client.query(
+    "SELECT id, status FROM public.products WHERE store_id=$1 AND legacy_id=$2 LIMIT 1",
+    [cart.store_id, productLegacyId]
+  );
+  if (!product.rows[0] || product.rows[0].status !== "active") {
+    throw cartError("Товар недоступен", 404, "PRODUCT_UNAVAILABLE");
+  }
+  const variant = await client.query(
+    `SELECT id, product_id, store_id, price_minor, is_active
+       FROM public.product_variants
+      WHERE id=$1 AND product_id=$2 AND store_id=$3
+      LIMIT 1`,
+    [variantId, product.rows[0].id, cart.store_id]
+  );
+  if (!variant.rows[0]) throw cartError("Вариант товара недоступен", 404, "VARIANT_UNAVAILABLE");
+  if (!variant.rows[0].is_active) throw cartError("Вариант товара недоступен", 409, "VARIANT_INACTIVE");
+  if (variant.rows[0].price_minor == null) {
+    throw cartError("Цена варианта товара недоступна", 409, "VARIANT_PRICE_MISSING");
+  }
+  return {
+    productId: product.rows[0].id,
+    variantId: variant.rows[0].id,
+    priceMinor: variant.rows[0].price_minor
+  };
+}
+
 function unavailableCheckoutItem(item, reason) {
   return {
     productId: item.legacy_id,
+    variantId: item.variant_id,
+    sku: item.sku || "",
     name: item.name_ru || item.legacy_id,
+    nameKz: item.name_kk || "",
+    sizeLabel: item.size_label || "",
+    packageLabel: item.package_label || "",
+    unitLabel: item.unit_label || "",
     quantity: Number(item.quantity),
     reason
   };
+}
+
+function priceChangedQuote(items, variantsById, subtotalMinor, deliveryMinor, totalMinor, code) {
+  return {
+    code,
+    currentSubtotalMinor: subtotalMinor,
+    currentDeliveryMinor: deliveryMinor,
+    currentTotalMinor: totalMinor,
+    items: items.map((item) => {
+      const variant = variantsById.get(item.variant_id) || {};
+      return {
+        productId: item.legacy_id,
+        variantId: item.variant_id,
+        sku: item.sku || variant.sku || "",
+        name: item.name_ru || "",
+        nameKz: item.name_kk || "",
+        sizeLabel: item.size_label || variant.size_label || "",
+        packageLabel: item.package_label || "",
+        unitLabel: item.unit_label || variant.unit_label || "",
+        quantity: Number(item.quantity),
+        previousUnitPriceMinor: Number(item.unit_price_minor),
+        currentUnitPriceMinor: Number(variant.price_minor)
+      };
+    })
+  };
+}
+
+async function enrichOrderUnavailableItems(client, orderId, rawItems) {
+  const source = Array.isArray(rawItems) ? rawItems : [];
+  const ids = [...new Set(source.map((item) => item && item.orderItemId).filter(Boolean))];
+  if (!ids.length) return source;
+  const rows = await client.query(
+    `SELECT oi.id, oi.product_id, p.legacy_id, oi.variant_id, oi.sku, oi.name_ru, oi.name_kk,
+            oi.size_label, oi.package_label, oi.unit_label, oi.quantity
+       FROM public.order_items oi
+       JOIN public.products p ON p.id=oi.product_id
+      WHERE oi.order_id=$1 AND oi.id = ANY($2::uuid[])
+      ORDER BY oi.line_no`,
+    [orderId, ids]
+  );
+  const byId = new Map(rows.rows.map((row) => [row.id, row]));
+  return source.map((item) => {
+    const row = byId.get(item && item.orderItemId);
+    if (!row) return item;
+    return {
+      ...item,
+      productId: row.legacy_id,
+      variantId: row.variant_id,
+      sku: row.sku,
+      name: row.name_ru,
+      nameKz: row.name_kk || "",
+      sizeLabel: row.size_label || "",
+      packageLabel: row.package_label || "",
+      unitLabel: row.unit_label || "",
+      quantity: Number(row.quantity)
+    };
+  });
 }
 
 // Checkout revalidation runs inside the order transaction. FOR SHARE prevents a
@@ -135,7 +252,7 @@ function unavailableCheckoutItem(item, reason) {
 // a separate concern.
 async function validateCheckoutItems(client, cart, items) {
   const productIds = [...new Set(items.map((item) => item.product_id))];
-  if (!productIds.length) return [];
+  if (!productIds.length) return { unavailable: [], variantsById: new Map() };
   const products = await client.query(
     `SELECT id, store_id, status, category_id
        FROM public.products
@@ -157,19 +274,16 @@ async function validateCheckoutItems(client, cart, items) {
     )
     : { rows: [] };
   const categoryById = new Map(categories.rows.map((row) => [row.id, row]));
+  const variantIds = [...new Set(items.map((item) => item.variant_id))];
   const variants = await client.query(
-    `SELECT id, product_id, store_id, is_active
+    `SELECT id, product_id, store_id, is_active, price_minor, sku, size_label, unit_label
        FROM public.product_variants
-      WHERE product_id = ANY($1::uuid[]) AND is_default
-      ORDER BY product_id, id
+      WHERE id = ANY($1::uuid[])
+      ORDER BY id
       FOR SHARE`,
-    [productIds]
+    [variantIds]
   );
-  const variantsByProduct = new Map();
-  for (const variant of variants.rows) {
-    if (!variantsByProduct.has(variant.product_id)) variantsByProduct.set(variant.product_id, []);
-    variantsByProduct.get(variant.product_id).push(variant);
-  }
+  const variantsById = new Map(variants.rows.map((row) => [row.id, row]));
 
   const unavailable = [];
   for (const item of items) {
@@ -187,14 +301,30 @@ async function validateCheckoutItems(client, cart, items) {
       unavailable.push(unavailableCheckoutItem(item, "CATEGORY_INACTIVE"));
       continue;
     }
-    const defaultVariants = variantsByProduct.get(product.id) || [];
-    if (!defaultVariants.some((variant) => variant.store_id === cart.store_id && variant.is_active)) {
+    const variant = variantsById.get(item.variant_id);
+    if (!variant) {
+      unavailable.push(unavailableCheckoutItem(item, "VARIANT_UNAVAILABLE"));
+      continue;
+    }
+    if (variant.product_id !== item.product_id || variant.store_id !== cart.store_id) {
+      unavailable.push(unavailableCheckoutItem(item, "VARIANT_PRODUCT_MISMATCH"));
+      continue;
+    }
+    if (!variant.is_active) {
       unavailable.push(unavailableCheckoutItem(item, "VARIANT_INACTIVE"));
+      continue;
+    }
+    if (variant.price_minor == null) {
+      unavailable.push(unavailableCheckoutItem(item, "VARIANT_PRICE_MISSING"));
+      continue;
+    }
+    const quantity = Number(item.quantity);
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) {
+      unavailable.push(unavailableCheckoutItem(item, "QUANTITY_INVALID"));
     }
   }
-  return unavailable;
+  return { unavailable, variantsById };
 }
-
 async function getCart(token) {
   const client = await getPool().connect();
   try {
@@ -220,10 +350,16 @@ async function mutateCart(token, fn) {
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
-    const cart = await cartByToken(client, token);
+    const cart = await cartByToken(client, token, true);
     if (cart.status !== "active") throw Object.assign(new Error("Корзина недоступна"), { status: 409 });
     const result = await fn(client, cart);
-    await client.query("UPDATE public.carts SET updated_at=now() WHERE id=$1", [cart.id]);
+    const updated = await client.query(
+      "UPDATE public.carts SET version=version+1, updated_at=now() WHERE id=$1 RETURNING version",
+      [cart.id]
+    );
+    if (result && typeof result === "object" && result.version != null) {
+      result.version = Number(updated.rows[0].version);
+    }
     await client.query("COMMIT");
     return result;
   } catch (error) {
@@ -232,24 +368,24 @@ async function mutateCart(token, fn) {
   } finally { client.release(); }
 }
 
-async function addItem(token, legacyId, quantity) {
-  const qty = int(quantity);
-  if (!legacyId || !qty || qty < 1 || qty > 99) throw Object.assign(new Error("Некорректное количество"), { status: 400 });
+async function addItem(token, legacyId, variantId, quantity) {
+  const productLegacyId = cartProductId(legacyId);
+  const selectedVariantId = cartVariantId(variantId);
+  const qty = cartQuantity(quantity);
   return mutateCart(token, async (client, cart) => {
-    const product = await client.query(
-      `SELECT p.id, p.base_price_minor FROM public.products p
-        WHERE p.store_id=$1 AND p.legacy_id=$2 AND p.status='active' LIMIT 1`,
-      [cart.store_id, legacyId]
+    const selected = await resolveCartVariant(client, cart, productLegacyId, selectedVariantId);
+    const result = await client.query(
+      `INSERT INTO public.cart_items AS ci
+         (cart_id, store_id, product_id, variant_id, quantity, unit_price_minor)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       ON CONFLICT (cart_id, variant_id) DO UPDATE
+         SET quantity = ci.quantity + EXCLUDED.quantity,
+             updated_at = now()
+       WHERE ci.quantity + EXCLUDED.quantity <= 99
+       RETURNING quantity`,
+      [cart.id, cart.store_id, selected.productId, selected.variantId, qty, selected.priceMinor]
     );
-    if (!product.rows[0]) throw Object.assign(new Error("Товар недоступен"), { status: 404 });
-    const current = await client.query("SELECT quantity FROM public.cart_items WHERE cart_id=$1 AND product_id=$2", [cart.id, product.rows[0].id]);
-    const next = Math.min(99, qty + (current.rows[0] ? Number(current.rows[0].quantity) : 0));
-    await client.query(
-      `INSERT INTO public.cart_items(cart_id,store_id,product_id,quantity,unit_price_minor)
-       VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (cart_id,product_id) DO UPDATE SET quantity=EXCLUDED.quantity, unit_price_minor=EXCLUDED.unit_price_minor, updated_at=now()`,
-      [cart.id, cart.store_id, product.rows[0].id, next, product.rows[0].base_price_minor]
-    );
+    if (!result.rowCount) throw cartError("Количество превышает лимит", 400, "QUANTITY_LIMIT");
     return getCartInClient(client, cart);
   });
 }
@@ -259,27 +395,30 @@ async function getCartInClient(client, cart) {
   return publicCart(cart, items, items.some((item) => Number(item.unit_price_minor) !== Number(item.current_price_minor)));
 }
 
-async function updateItem(token, legacyId, quantity) {
-  const qty = int(quantity);
-  if (!qty || qty < 1 || qty > 99) throw Object.assign(new Error("Некорректное количество"), { status: 400 });
+async function updateItem(token, variantId, quantity) {
+  const selectedVariantId = cartVariantId(variantId);
+  const qty = cartQuantity(quantity);
   return mutateCart(token, async (client, cart) => {
     const result = await client.query(
-      `UPDATE public.cart_items ci SET quantity=$3, unit_price_minor=p.base_price_minor, updated_at=now()
-         FROM public.products p
-        WHERE ci.cart_id=$1 AND ci.product_id=p.id AND p.store_id=$2 AND p.legacy_id=$4 AND p.status='active'
-        RETURNING ci.product_id`,
-      [cart.id, cart.store_id, qty, legacyId]
+      `UPDATE public.cart_items ci SET quantity=$3, updated_at=now()
+         FROM public.product_variants v, public.products p
+        WHERE ci.cart_id=$1 AND ci.variant_id=$2 AND ci.store_id=$4
+          AND v.id=ci.variant_id AND v.product_id=ci.product_id AND v.store_id=ci.store_id AND v.is_active
+          AND p.id=ci.product_id AND p.store_id=ci.store_id AND p.status='active'
+        RETURNING ci.variant_id`,
+      [cart.id, selectedVariantId, qty, cart.store_id]
     );
-    if (!result.rowCount) throw Object.assign(new Error("Товар недоступен"), { status: 404 });
+    if (!result.rowCount) throw cartError("Вариант товара недоступен", 404, "VARIANT_UNAVAILABLE");
     return getCartInClient(client, cart);
   });
 }
 
-async function removeItem(token, legacyId) {
+async function removeItem(token, variantId) {
+  const selectedVariantId = cartVariantId(variantId);
   return mutateCart(token, async (client, cart) => {
     await client.query(
-      "DELETE FROM public.cart_items ci USING public.products p WHERE ci.cart_id=$1 AND ci.product_id=p.id AND p.store_id=$2 AND p.legacy_id=$3",
-      [cart.id, cart.store_id, legacyId]
+      "DELETE FROM public.cart_items WHERE cart_id=$1 AND store_id=$2 AND variant_id=$3",
+      [cart.id, cart.store_id, selectedVariantId]
     );
     return getCartInClient(client, cart);
   });
@@ -292,8 +431,27 @@ async function clearCart(token) {
   });
 }
 
-function requestHash(cartId, customer, method, expectedTotalMinor) {
-  return sha256(JSON.stringify({ cartId, customer, method, expectedTotalMinor: expectedTotalMinor == null ? null : Number(expectedTotalMinor) }));
+function requestHash(cartId, customer, method, expectedTotalMinor, cartVersion, items) {
+  const canonicalItems = (Array.isArray(items) ? items : [])
+    .map((item) => ({
+      productId: item.product_id,
+      variantId: item.variant_id,
+      quantity: Number(item.quantity),
+      snapshotUnitPriceMinor: Number(item.unit_price_minor),
+      currentUnitPriceMinor: Number(item.current_price_minor)
+    }))
+    .sort((left, right) =>
+      String(left.productId).localeCompare(String(right.productId)) ||
+      String(left.variantId).localeCompare(String(right.variantId))
+    );
+  return sha256(JSON.stringify({
+    cartId,
+    cartVersion: Number(cartVersion || 0),
+    customer,
+    method,
+    expectedTotalMinor: expectedTotalMinor == null ? null : Number(expectedTotalMinor),
+    items: canonicalItems
+  }));
 }
 
 let buyerAuthService = null;
@@ -332,8 +490,9 @@ async function orderByToken(client, orderId, token) {
 async function serializeOrder(client, order) {
   const items = await client.query(
     `SELECT oi.id AS order_item_id, oi.line_no, oi.product_id, oi.variant_id,
-            p.legacy_id, oi.name_ru, oi.quantity,
+            p.legacy_id, oi.name_ru, oi.name_kk, oi.quantity,
             oi.unit_price_minor, oi.line_total_minor, oi.sku, oi.unit_label,
+            oi.size_label, oi.package_label,
             pi.storage_key AS image_path
        FROM public.order_items oi JOIN public.products p ON p.id=oi.product_id
        LEFT JOIN public.product_images pi ON pi.product_id=p.id AND pi.is_primary
@@ -368,11 +527,14 @@ async function serializeOrder(client, order) {
       productId: item.legacy_id,
       variantId: item.variant_id,
       name: item.name_ru,
+      nameKz: item.name_kk || "",
       image: item.image_path || "",
       quantity: Number(item.quantity),
       unitPriceMinor: Number(item.unit_price_minor),
       lineTotalMinor: Number(item.line_total_minor),
       sku: item.sku,
+      sizeLabel: item.size_label || "",
+      packageLabel: item.package_label || "",
       unitLabel: item.unit_label
     }))
   };
@@ -445,7 +607,7 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     // that start afterwards until the pause is committed.
     await client.query("SELECT pg_advisory_xact_lock_shared(hashtext('nissomarket:checkout:maintenance'), 1)");
     await client.query("SELECT pg_advisory_xact_lock(hashtext($1))", [String(body.cartToken || token)]);
-    const cart = await cartByToken(client, token);
+    const cart = await cartByToken(client, token, true);
     const store = await client.query("SELECT currency, settings FROM public.stores WHERE id=$1", [cart.store_id]);
     const settings = store.rows[0] && store.rows[0].settings || {};
     if (settings.checkout_enabled === false) throw checkoutPausedError();
@@ -463,7 +625,34 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
       deliveryWindowEnd: deliveryWindow ? deliveryWindow.end : null,
       ...(buyer ? { buyerCustomerId: buyer.id } : {})
     };
-    const reqHash = requestHash(cart.id, hashCustomer, method, expectedTotalMinor);
+    const items = await cartItems(client, cart.id);
+    const checkoutProductIds = [...new Set(items.map((item) => item.product_id))];
+    const checkoutProducts = checkoutProductIds.length
+      ? await client.query(
+        "SELECT id, category_id FROM public.products WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE",
+        [checkoutProductIds]
+      )
+      : { rows: [] };
+    const checkoutCategoryIds = [...new Set(checkoutProducts.rows.map((row) => row.category_id).filter(Boolean))];
+    if (checkoutCategoryIds.length) {
+      await client.query(
+        "SELECT id FROM public.categories WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE",
+        [checkoutCategoryIds]
+      );
+    }
+    const checkoutVariantIds = [...new Set(items.map((item) => item.variant_id))];
+    const lockedPrices = checkoutVariantIds.length
+      ? await client.query(
+        "SELECT id, price_minor FROM public.product_variants WHERE id = ANY($1::uuid[]) ORDER BY id FOR SHARE",
+        [checkoutVariantIds]
+      )
+      : { rows: [] };
+    const lockedPriceById = new Map(lockedPrices.rows.map((row) => [row.id, row.price_minor]));
+    const hashItems = items.map((item) => ({
+      ...item,
+      current_price_minor: lockedPriceById.has(item.variant_id) ? lockedPriceById.get(item.variant_id) : item.current_price_minor
+    }));
+    const reqHash = requestHash(cart.id, hashCustomer, method, expectedTotalMinor, cart.version, hashItems);
     const prior = await client.query(
       "SELECT request_hash, order_id, response FROM public.order_idempotency WHERE store_id=$1 AND idempotency_key=$2 FOR UPDATE",
       [cart.store_id, idempotencyKey]
@@ -476,30 +665,45 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
       return { order: existingOrder, accessToken: orderToken(existingId), replayed: true };
     }
     if (cart.status !== "active") throw Object.assign(new Error("Корзина уже использована"), { status: 409 });
-    const items = await cartItems(client, cart.id);
     if (!items.length) throw Object.assign(new Error("Корзина пуста"), { status: 400 });
-    const unavailableItems = await validateCheckoutItems(client, cart, items);
-    if (unavailableItems.length) {
+    const validation = await validateCheckoutItems(client, cart, items);
+    if (validation.unavailable.length) {
       throw Object.assign(new Error("Некоторые товары в корзине недоступны"), {
         status: 409,
         code: "CART_ITEMS_UNAVAILABLE",
-        unavailableItems
+        unavailableItems: validation.unavailable
       });
     }
-    const changed = items.some((item) => Number(item.unit_price_minor) !== Number(item.current_price_minor));
-    const subtotalMinor = items.reduce((sum, item) => sum + Number(item.current_price_minor) * Number(item.quantity), 0);
+    const variantsById = validation.variantsById;
+    for (const item of items) {
+      const variant = variantsById.get(item.variant_id);
+      const unit = Number(variant && variant.price_minor);
+      const quantity = Number(item.quantity);
+      if (!variant || variant.price_minor == null || !Number.isSafeInteger(unit) || unit < 0 || !Number.isInteger(quantity) || quantity < 1) {
+        throw Object.assign(new Error("Некорректная цена или количество товара"), { status: 409 });
+      }
+    }
+    const changed = items.some((item) => {
+      const variant = variantsById.get(item.variant_id);
+      return Number(item.unit_price_minor) !== Number(variant.price_minor);
+    });
+    const subtotalMinor = items.reduce((sum, item) => {
+      const variant = variantsById.get(item.variant_id);
+      return sum + Number(variant.price_minor) * Number(item.quantity);
+    }, 0);
     const deliveryMinor = method === "pickup" ? 0 : (subtotalMinor >= Number(settings.free_delivery_from_minor || 0) ? 0 : Number(settings.delivery_fee_minor || 0));
     const totalMinor = subtotalMinor + deliveryMinor;
-    if (changed) {
-      if (body.confirmPrice !== true || expectedTotalMinor !== totalMinor) {
-        const quote = {
-          code: "PRICE_CHANGED",
-          currentSubtotalMinor: subtotalMinor,
-          currentTotalMinor: totalMinor,
-          items: items.map((item) => ({ productId: item.legacy_id, previousUnitPriceMinor: Number(item.unit_price_minor), currentUnitPriceMinor: Number(item.current_price_minor), quantity: Number(item.quantity) }))
-        };
-        throw Object.assign(new Error("Цена изменилась"), { status: 409, quote });
-      }
+    if (!Number.isSafeInteger(subtotalMinor) || !Number.isSafeInteger(deliveryMinor) || !Number.isSafeInteger(totalMinor)) {
+      throw Object.assign(new Error("Некорректная сумма заказа"), { status: 400 });
+    }
+    const expectedMismatch = expectedTotalMinor === null || expectedTotalMinor !== totalMinor;
+    if (expectedMismatch) {
+      const quote = priceChangedQuote(items, variantsById, subtotalMinor, deliveryMinor, totalMinor, changed ? "PRICE_CHANGED" : "ORDER_TOTAL_MISMATCH");
+      throw Object.assign(new Error(changed ? "Цена изменилась" : "Сумма заказа изменилась"), { status: 409, quote });
+    }
+    if (changed && body.confirmPrice !== true) {
+      const quote = priceChangedQuote(items, variantsById, subtotalMinor, deliveryMinor, totalMinor, "PRICE_CHANGED");
+      throw Object.assign(new Error("Цена изменилась"), { status: 409, quote });
     }
     let customerId;
     if (buyer) {
@@ -573,17 +777,22 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     let lineNo = 0;
     for (const item of items) {
       lineNo += 1;
-      const variant = await client.query(
-        "SELECT id, sku, size_label, unit_label FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default AND is_active LIMIT 1",
-        [item.product_id, cart.store_id]
-      );
-      if (!variant.rows[0]) throw Object.assign(new Error("Вариант товара недоступен"), { status: 409 });
-      const unit = Number(item.current_price_minor);
+      const variant = variantsById.get(item.variant_id);
+      if (!variant || !variant.is_active || variant.price_minor == null) {
+        throw Object.assign(new Error("Вариант товара недоступен"), { status: 409 });
+      }
+      const unit = Number(variant.price_minor);
       const line = unit * Number(item.quantity);
+      if (!Number.isSafeInteger(line)) throw Object.assign(new Error("Некорректная сумма заказа"), { status: 400 });
       await client.query(
-        `INSERT INTO public.order_items(store_id,order_id,line_no,product_id,variant_id,sku,name_ru,unit_label,quantity,unit_price_minor,line_subtotal_minor,line_discount_minor,line_total_minor)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,0,$11)`,
-        [cart.store_id, orderId, lineNo, item.product_id, variant.rows[0].id, variant.rows[0].sku, item.name_ru, variant.rows[0].unit_label || variant.rows[0].size_label, Number(item.quantity), unit, line]
+        `INSERT INTO public.order_items(store_id,order_id,line_no,product_id,variant_id,sku,name_ru,name_kk,size_label,package_label,unit_label,quantity,unit_price_minor,line_subtotal_minor,line_discount_minor,line_total_minor)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,0,$14)`,
+        [
+          cart.store_id, orderId, lineNo, item.product_id, variant.id, variant.sku,
+          item.name_ru, item.name_kk || null, variant.size_label || item.size_label || null,
+          item.package_label || null, variant.unit_label || variant.size_label || null,
+          Number(item.quantity), unit, line
+        ]
       );
     }
     const reservation = await client.query(
@@ -592,12 +801,14 @@ async function createOrderInternal(token, body, idempotencyKey, buyer = null) {
     );
     const reservationResult = reservation.rows[0] && reservation.rows[0].result;
     if (!reservationResult || reservationResult.ok !== true) {
+      const rawUnavailable = reservationResult && Array.isArray(reservationResult.unavailableItems)
+        ? reservationResult.unavailableItems
+        : [];
+      const unavailableItems = await enrichOrderUnavailableItems(client, orderId, rawUnavailable);
       throw Object.assign(new Error("Недостаточно товара на складе"), {
         status: 409,
         code: "INSUFFICIENT_STOCK",
-        unavailableItems: reservationResult && Array.isArray(reservationResult.unavailableItems)
-          ? reservationResult.unavailableItems
-          : []
+        unavailableItems
       });
     }
     await client.query("UPDATE public.carts SET status='converted', updated_at=now() WHERE id=$1", [cart.id]);
@@ -833,44 +1044,47 @@ async function replaceCart(token, items, baseVersion) {
   const clean = [];
   const seen = new Set();
   for (const raw of items.slice(0, 50)) {
-    const id = text(raw && raw.productId, 120);
-    const qty = Number(raw && raw.quantity);
-    if (!id || !Number.isInteger(qty) || qty < 1 || qty > 99 || seen.has(id)) {
-      throw Object.assign(new Error("Некорректная позиция корзины"), { status: 400 });
+    const id = cartProductId(raw && raw.productId);
+    const variantId = cartVariantId(raw && raw.variantId);
+    const qty = cartQuantity(raw && raw.quantity);
+    if (seen.has(variantId)) {
+      throw cartError("Дублирующийся вариант в корзине", 400, "VARIANT_DUPLICATE");
     }
-    seen.add(id);
-    clean.push({ id, qty });
+    seen.add(variantId);
+    clean.push({ id, variantId, qty });
   }
   const client = await getPool().connect();
   try {
     await client.query("BEGIN");
-    const cart = await cartByToken(client, token);
+    const cart = await cartByToken(client, token, true);
     if (cart.status !== "active") throw Object.assign(new Error("Корзина недоступна"), { status: 409 });
     if (baseVersion != null && Number(baseVersion) !== Number(cart.version)) {
       throw Object.assign(new Error("Версия корзины устарела"), { status: 409, code: "CART_STALE" });
     }
     const rows = [];
     for (const item of clean) {
-      const product = await client.query(
-        "SELECT id, base_price_minor FROM public.products WHERE store_id=$1 AND legacy_id=$2 AND status='active' LIMIT 1",
-        [cart.store_id, item.id]
-      );
-      if (!product.rows[0]) throw Object.assign(new Error("Товар недоступен"), { status: 404 });
-      rows.push({ ...item, productId: product.rows[0].id, price: product.rows[0].base_price_minor });
+      const selected = await resolveCartVariant(client, cart, item.id, item.variantId);
+      rows.push({ ...item, productId: selected.productId, variantId: selected.variantId, price: selected.priceMinor });
     }
     await client.query("DELETE FROM public.cart_items WHERE cart_id=$1", [cart.id]);
     for (const row of rows) {
       await client.query(
-        "INSERT INTO public.cart_items(cart_id,store_id,product_id,quantity,unit_price_minor) VALUES ($1,$2,$3,$4,$5)",
-        [cart.id, cart.store_id, row.productId, row.qty, row.price]
+        "INSERT INTO public.cart_items(cart_id,store_id,product_id,variant_id,quantity,unit_price_minor) VALUES ($1,$2,$3,$4,$5,$6)",
+        [cart.id, cart.store_id, row.productId, row.variantId, row.qty, row.price]
       );
     }
     const updated = await client.query(
       "UPDATE public.carts SET version=version+1, updated_at=now() WHERE id=$1 RETURNING id,store_id,status,currency,expires_at,version",
       [cart.id]
     );
+    const responseItems = await cartItems(client, cart.id);
+    const cartResponse = publicCart(
+      updated.rows[0],
+      responseItems,
+      responseItems.some((item) => Number(item.unit_price_minor) !== Number(item.current_price_minor))
+    );
     await client.query("COMMIT");
-    return publicCart(updated.rows[0], await cartItems(client, cart.id), false);
+    return cartResponse;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;

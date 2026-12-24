@@ -61,7 +61,7 @@ async function addOldOrder(customerId, phone) {
 
 async function newCart() {
   const cart = await commerce.createCart(fx.STORE_ID);
-  await commerce.addItem(cart.cartToken, product.legacyId, 1);
+  await commerce.addItem(cart.cartToken, product.legacyId, product.defaultVariantId, 1);
   return cart.cartToken;
 }
 
@@ -441,10 +441,9 @@ test("concurrent guest checkout and registration share one customer identity", a
 });
 
 test("guest checkout rolls back a newly created customer when order creation fails", async () => {
-  const brokenProduct = await fx.createProduct(admin, { categoryId: category.id, name: "No Variant Product" });
-  await admin.query("DELETE FROM public.product_variants WHERE product_id=$1", [brokenProduct.id]);
+  const brokenProduct = await fx.createProduct(admin, { categoryId: category.id, name: "No Inventory Product" });
   const cart = await commerce.createCart(fx.STORE_ID);
-  await commerce.addItem(cart.cartToken, brokenProduct.legacyId, 1);
+  await commerce.addItem(cart.cartToken, brokenProduct.legacyId, brokenProduct.defaultVariantId, 1);
   const phone = syntheticPhone();
   await assert.rejects(
     commerce.createOrder(cart.cartToken, {

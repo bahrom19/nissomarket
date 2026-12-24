@@ -15,6 +15,7 @@ test("Dockerfile copies all buyer-auth runtime modules required by server.js", (
     .join("\n");
   const required = [
     "server.js",
+    "schema-compatibility.js",
     "customer-auth.js",
     "customer-identity.js",
     "customer-otp-provider.js",
@@ -27,6 +28,7 @@ test("Dockerfile copies all buyer-auth runtime modules required by server.js", (
 
   const server = fs.readFileSync(path.join(ROOT, "server.js"), "utf8");
   const auth = fs.readFileSync(path.join(ROOT, "customer-auth.js"), "utf8");
+  assert.match(server, /require\("\.\/schema-compatibility"\)/);
   assert.match(server, /require\("\.\/customer-auth"\)/);
   assert.match(auth, /require\("\.\/phone-utils"\)/);
   assert.match(auth, /require\("\.\/customer-otp-provider"\)/);

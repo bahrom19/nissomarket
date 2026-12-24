@@ -40,8 +40,11 @@ class TestHttpClient {
     this.jar = new CookieJar();
   }
 
-  async request(pathname, { method = "GET", body, headers = {}, withCookies = true, includeOrigin = true } = {}) {
+  async request(pathname, { method = "GET", body, headers = {}, withCookies = true, includeOrigin = true, cartContract = true } = {}) {
     const finalHeaders = { Accept: "application/json" };
+    if (cartContract && (pathname === "/api/cart" || pathname.startsWith("/api/cart/"))) {
+      finalHeaders["X-Cart-Contract-Version"] = "2";
+    }
     const hasExplicitOrigin = Object.keys(headers).some((name) => name.toLowerCase() === "origin");
     if (includeOrigin && method !== "GET" && method !== "HEAD" && !hasExplicitOrigin) {
       finalHeaders.Origin = this.baseUrl;

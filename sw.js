@@ -2,7 +2,7 @@
 "use strict";
 
 const CACHE_PREFIX = "nissomarket-static-";
-const CACHE_VERSION = "v39";
+const CACHE_VERSION = "v40";
 const CACHE_NAME = CACHE_PREFIX + CACHE_VERSION;
 const OFFLINE_URL = "/offline.html";
 
@@ -145,20 +145,44 @@ self.addEventListener("install", function (event) {
   event.waitUntil(
     caches.open(CACHE_NAME).then(function (cache) {
       return cache.addAll(PRECACHE);
+    }).then(function () {
+      /* Activate immediately so an open v39 tab cannot keep using the old
+         variantless cart frontend after the new worker has been installed. */
+      return self.skipWaiting();
     })
   );
 });
 
 self.addEventListener("activate", function (event) {
-  event.waitUntil(
-    caches.keys()
-      .then(function (keys) {
-        return Promise.all(keys
-          .filter(function (key) { return key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME; })
-          .map(function (key) { return caches.delete(key); }));
-      })
-      .then(function () { return self.clients.claim(); })
-  );
+  event.waitUntil((async function () {
+    const oldKeys = (await caches.keys()).filter(function (key) {
+      return key.startsWith(CACHE_PREFIX) && key !== CACHE_NAME;
+    });
+
+    await Promise.all(oldKeys.map(function (key) {
+      return caches.delete(key);
+    }));
+    await self.clients.claim();
+
+    if (oldKeys.length === 0) return;
+
+    /* This activation replaces an older frontend cache. Reload its open
+       windows once so pages already running the old JS switch to the new
+       variant-aware shell. Activation runs once per worker version, which
+       makes this navigation bounded; unrelated caches are never touched. */
+    const windows = await self.clients.matchAll({
+      type: "window",
+      includeUncontrolled: true
+    });
+    windows.forEach(function (client) {
+      if (typeof client.navigate !== "function") return;
+      /* Start the navigation without awaiting its completion. Awaiting it
+         inside activate can deadlock until this worker becomes active. */
+      Promise.resolve()
+        .then(function () { return client.navigate(client.url); })
+        .catch(function () { return null; });
+    });
+  })());
 });
 
 self.addEventListener("message", function (event) {

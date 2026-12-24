@@ -197,6 +197,10 @@
             <label for="productName">Название</label>
             <input type="text" id="productName" name="name" placeholder="Например, Томаты «Черри»" required>
           </div>
+          <div class="field field-full">
+            <label for="productNameKz">Название (KZ)</label>
+            <input type="text" id="productNameKz" name="nameKz" maxlength="200" placeholder="Қазақша атауы">
+          </div>
           <div class="field">
             <label for="productCategory">Категория</label>
             <select id="productCategory" name="category"></select>
@@ -254,13 +258,35 @@
             </div>
             <p class="admin-hint">Меньшее значение показывается раньше. Для товаров без сохранённых настроек на главной пока действуют прежние правила. Сохранение формы фиксирует выбранные блоки; пустой выбор исключает товар из всех четырёх блоков.</p>
           </div>
+          <div class="field field-full admin-variants-section" data-variants-section hidden>
+            <div class="admin-variants-head">
+              <div>
+                <label>Варианты товара</label>
+                <p class="admin-hint">Основной вариант используется в витрине и заказе по умолчанию. Остальные варианты доступны в админке.</p>
+              </div>
+              <button class="btn btn-ghost btn-sm" type="button" data-variant-add>
+                <svg class="icon"><use href="#i-plus"/></svg>
+                Добавить вариант
+              </button>
+            </div>
+            <div class="admin-variants-empty" data-variants-empty hidden>Нет вариантов.</div>
+            <div class="admin-variants-list" data-variants-list></div>
+          </div>
           <div class="field field-full">
             <label for="productDescription">Описание</label>
             <textarea id="productDescription" name="description" rows="3" placeholder="Коротко о продукте, вкусе и происхождении"></textarea>
           </div>
           <div class="field field-full">
+            <label for="productDescriptionKz">Описание (KZ)</label>
+            <textarea id="productDescriptionKz" name="descriptionKz" rows="3" placeholder="Қазақша сипаттама"></textarea>
+          </div>
+          <div class="field field-full">
             <label for="productDetails">Детали <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">— по одному пункту на строку</span></label>
             <textarea id="productDetails" name="details" rows="3" placeholder="Сорт черри&#10;Казахстан, Алматинская область&#10;Хранить в прохладном месте"></textarea>
+          </div>
+          <div class="field field-full">
+            <label for="productDetailsKz">Детали (KZ) <span style="text-transform:none;letter-spacing:0;font-weight:500;color:var(--muted)">— по одному пункту на строку</span></label>
+            <textarea id="productDetailsKz" name="detailsKz" rows="3" placeholder="Қазақша мәліметтер&#10;Әр жолға бір тармақ"></textarea>
           </div>
         </div>
 
@@ -333,6 +359,65 @@
             Сохранить товар
             <span class="btn-icon"><svg class="icon"><use href="#i-check"/></svg></span>
           </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ВАРИАНТ ТОВАРА -->
+  <div class="admin-modal" data-variant-modal aria-hidden="true">
+    <div class="admin-modal-backdrop" data-close-variant-modal></div>
+    <div class="admin-form-panel" role="dialog" aria-modal="true" aria-labelledby="variantTitle">
+      <div class="admin-form-head">
+        <div>
+          <p class="eyebrow">Товар</p>
+          <h2 id="variantTitle" data-variant-title>Добавить вариант</h2>
+        </div>
+        <button class="admin-close" type="button" data-close-variant-modal aria-label="Закрыть">
+          <svg class="icon"><use href="#i-close"/></svg>
+        </button>
+      </div>
+      <form class="admin-form" data-variant-form novalidate>
+        <input type="hidden" name="id">
+        <div class="admin-form-grid">
+          <div class="field">
+            <label for="variantKey">Ключ варианта</label>
+            <input id="variantKey" name="variantKey" type="text" maxlength="80" placeholder="500g" required>
+          </div>
+          <div class="field">
+            <label for="variantSku">SKU</label>
+            <input id="variantSku" name="sku" type="text" maxlength="120" placeholder="SKU-500" required>
+          </div>
+          <div class="field">
+            <label for="variantSizeLabel">Фасовка</label>
+            <input id="variantSizeLabel" name="sizeLabel" type="text" maxlength="80" placeholder="500 г">
+          </div>
+          <div class="field">
+            <label for="variantUnitLabel">Единица учёта</label>
+            <select id="variantUnitLabel" name="unitLabel" required>
+              <option value="шт">шт</option>
+              <option value="кг">кг</option>
+              <option value="л">л</option>
+              <option value="упаковка">упаковка</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="variantPrice">Цена, ₸</label>
+            <input id="variantPrice" name="price" type="number" min="0" step="1" placeholder="1290" required>
+          </div>
+          <div class="field">
+            <label for="variantComparePrice">Старая цена, ₸</label>
+            <input id="variantComparePrice" name="compareAtPrice" type="number" min="0" step="1" placeholder="Необязательно">
+          </div>
+          <div class="field field-full admin-variant-checks">
+            <label class="admin-variant-check"><input type="checkbox" name="isActive" checked><span>Активен</span></label>
+            <label class="admin-variant-check"><input type="checkbox" name="isDefault"><span>По умолчанию</span></label>
+          </div>
+        </div>
+        <p class="admin-form-error" data-variant-error hidden></p>
+        <div class="admin-form-actions">
+          <button class="btn btn-ghost" type="button" data-close-variant-modal>Отмена</button>
+          <button class="btn btn-dark" type="submit" data-variant-submit>Сохранить вариант</button>
         </div>
       </form>
     </div>

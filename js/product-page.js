@@ -28,6 +28,7 @@
     inCart: false,
     cartReady: false,
     busy: false,
+    selectedVariantId: null,
     requestId: 0,
     relatedBusy: new Set(),
     galleryImages: [],
@@ -83,6 +84,74 @@
 
   function displayBadge(product) {
     return I18n && typeof I18n.productBadge === "function" ? I18n.productBadge(product) : (product.badge || "");
+  }
+
+  function activeVariants(product) {
+    return (Array.isArray(product && product.variants) ? product.variants : [])
+      .filter((variant) => variant && variant.id && variant.isActive !== false);
+  }
+
+  function variantDisplayProduct(product, variant) {
+    if (!variant) return product;
+    return {
+      ...product,
+      price: variant.price == null ? product.price : variant.price,
+      oldPrice: variant.oldPrice === undefined ? product.oldPrice : variant.oldPrice,
+      color: variant.sizeLabel || product.color || "",
+      unitLabel: variant.unitLabel || product.unitLabel || ""
+    };
+  }
+
+  function variantOptionLabels(variants) {
+    const counts = new Map();
+    variants.forEach((variant) => {
+      const size = variant.sizeLabel || "";
+      counts.set(size, (counts.get(size) || 0) + 1);
+    });
+    return variants.map((variant) => {
+      const size = variant.sizeLabel || "";
+      const unit = variant.unitLabel || "";
+      if (size && counts.get(size) === 1) return size;
+      return [size, unit].filter(Boolean).join(" · ") || variant.variantKey || "";
+    });
+  }
+
+  function initializeVariantSelection(product) {
+    const variants = activeVariants(product);
+    const selected = variants.find((variant) => variant.isDefault) || variants[0] || null;
+    state.selectedVariantId = selected ? selected.id : null;
+  }
+
+  function selectedVariantFor(product) {
+    const variants = activeVariants(product);
+    const selected = variants.find((variant) => variant.id === state.selectedVariantId) ||
+      variants.find((variant) => variant.isDefault) ||
+      variants[0] ||
+      null;
+    if (selected && state.selectedVariantId !== selected.id) state.selectedVariantId = selected.id;
+    return selected;
+  }
+
+  function renderVariantSelector(product, variants, selected) {
+    const wrap = $("[data-pdp-variants]", productPanel);
+    const options = $("[data-pdp-variant-options]", productPanel);
+    if (!wrap || !options) return;
+    const show = variants.length > 1;
+    wrap.hidden = !show;
+    if (show) {
+      const labels = variantOptionLabels(variants);
+      options.innerHTML = variants.map((variant, index) => {
+        const isSelected = Boolean(selected && selected.id === variant.id);
+        const aria = [variant.sizeLabel || "", variant.unitLabel || ""].filter(Boolean).join(" · ") || variant.variantKey || "";
+        return '<button type="button" class="size-option' + (isSelected ? " is-active" : "") +
+          '" data-pdp-variant="' + esc(variant.id) + '" aria-pressed="' + String(isSelected) +
+          '" aria-label="' + esc(aria) + '">' + esc(labels[index]) + "</button>";
+      }).join("");
+    } else {
+      options.innerHTML = "";
+    }
+    if (selected) productPanel.dataset.selectedVariantId = selected.id;
+    else delete productPanel.dataset.selectedVariantId;
   }
 
   function setPageState(value) {
@@ -284,6 +353,12 @@
     if (!product) return;
     if (!productPanel) return;
 
+    const variants = activeVariants(product);
+    const selectedVariant = selectedVariantFor(product);
+    const useVariantFields = variants.length > 1 || Boolean(selectedVariant && !selectedVariant.isDefault);
+    const viewProduct = useVariantFields ? variantDisplayProduct(product, selectedVariant) : product;
+    renderVariantSelector(product, variants, selectedVariant);
+
     setPageState("product");
     loadingPanel.hidden = true;
     notFoundPanel.hidden = true;
@@ -316,17 +391,17 @@
     if (name) name.textContent = displayName(product);
 
     const currentPrice = $("[data-pdp-price]", productPanel);
-    if (currentPrice) currentPrice.textContent = money(product.price);
+    if (currentPrice) currentPrice.textContent = money(viewProduct.price);
 
     const oldPrice = $("[data-pdp-old-price]", productPanel);
     if (oldPrice) {
-      oldPrice.hidden = !hasValidDiscount(product);
-      oldPrice.textContent = hasValidDiscount(product) ? money(product.oldPrice) : "";
+      oldPrice.hidden = !hasValidDiscount(viewProduct);
+      oldPrice.textContent = hasValidDiscount(viewProduct) ? money(viewProduct.oldPrice) : "";
     }
 
     const discount = $("[data-pdp-discount]", productPanel);
     if (discount) {
-      const percent = discountPercent(product);
+      const percent = discountPercent(viewProduct);
       discount.hidden = !percent;
       discount.textContent = percent ? "−" + percent + "%" : "";
       if (percent) discount.dataset.productDiscount = String(percent);
@@ -334,7 +409,7 @@
 
     const unit = $("[data-pdp-unit]", productPanel);
     if (unit) {
-      const label = displayPackage(product);
+      const label = displayPackage(viewProduct);
       unit.hidden = !label;
       const unitLabel = $("[data-pdp-unit-label]", productPanel);
       const unitValue = $("[data-pdp-unit-value]", productPanel);
@@ -343,7 +418,7 @@
     }
     const saleUnit = $("[data-pdp-sale-unit]", productPanel);
     if (saleUnit) {
-      const label = product.unitLabel && product.unitLabel !== product.color ? displaySaleUnit(product) : "";
+      const label = viewProduct.unitLabel && viewProduct.unitLabel !== viewProduct.color ? displaySaleUnit(viewProduct) : "";
       saleUnit.hidden = !label;
       const saleUnitLabel = $("[data-pdp-sale-unit-label]", productPanel);
       const saleUnitValue = $("[data-pdp-sale-unit-value]", productPanel);
@@ -408,22 +483,36 @@
     return state.products.find((item) => item.id === id) || null;
   }
 
+  function relatedVariant(item) {
+    const variants = activeVariants(item);
+    return variants.length === 1 ? variants[0] : null;
+  }
+
+  function relatedNeedsChoice(item) {
+    const variants = activeVariants(item);
+    if (variants.length > 1) return true;
+    if (variants.length === 1) return false;
+    return Boolean(item && Array.isArray(item.sizes) && item.sizes.length);
+  }
+
   async function addRelatedProduct(id, button) {
     if (state.relatedBusy.has(id)) return;
     const item = relatedProduct(id);
     const store = window.NissoStore;
     if (!item || !store || !state.cartReady || typeof store.addToCart !== "function") return;
-    if (item.sizes && item.sizes.length) {
+    if (relatedNeedsChoice(item)) {
       window.location.href = productPageUrl(item.id);
       return;
     }
+    const variant = relatedVariant(item);
+    if (!variant) return;
     state.relatedBusy.add(id);
     if (button) {
       button.disabled = true;
       button.setAttribute("aria-busy", "true");
     }
     try {
-      await store.addToCart(item.id, null, 1);
+      await store.addToCart(item.id, null, 1, variant.id);
     } finally {
       state.relatedBusy.delete(id);
       if (button && button.isConnected) {
@@ -438,18 +527,20 @@
     const item = relatedProduct(id);
     const store = window.NissoStore;
     if (!item || !store || !state.cartReady) return;
-    if (item.sizes && item.sizes.length) {
+    if (relatedNeedsChoice(item)) {
       window.location.href = productPageUrl(item.id);
       return;
     }
+    const variant = relatedVariant(item);
+    if (!variant) return;
     state.relatedBusy.add(id);
     try {
-      const line = typeof store.getCartLine === "function" ? store.getCartLine(id, null) : null;
+      const line = typeof store.getCartLine === "function" ? store.getCartLine(id, null, variant.id) : null;
       if (delta > 0) {
-        if (line && typeof store.setLineQty === "function") await store.setLineQty(id, null, Math.min(99, line.qty + 1));
-        else if (typeof store.addToCart === "function") await store.addToCart(id, null, 1);
+        if (line && typeof store.setLineQty === "function") await store.setLineQty(id, null, Math.min(99, line.qty + 1), variant.id);
+        else if (typeof store.addToCart === "function") await store.addToCart(id, null, 1, variant.id);
       } else if (line && typeof store.setLineQty === "function") {
-        await store.setLineQty(id, null, Math.max(0, line.qty - 1));
+        await store.setLineQty(id, null, Math.max(0, line.qty - 1), variant.id);
       }
     } finally {
       state.relatedBusy.delete(id);
@@ -499,7 +590,7 @@
   function getCartLine() {
     const store = window.NissoStore;
     if (!state.product || !store || typeof store.getCartLine !== "function") return null;
-    return store.getCartLine(state.product.id, null);
+    return store.getCartLine(state.product.id, null, state.selectedVariantId);
   }
 
   function storeHasProduct() {
@@ -541,7 +632,7 @@
     if (buy) buy.querySelector(".pdp-qty")?.setAttribute("aria-label", t("Количество"));
 
     if (add) {
-      add.disabled = Boolean(line) || !state.cartReady || state.busy || !storeHasProduct();
+      add.disabled = Boolean(line) || !state.cartReady || state.busy || !storeHasProduct() || !state.selectedVariantId;
       add.setAttribute("aria-busy", state.busy ? "true" : "false");
     }
     if (addLabel) {
@@ -558,7 +649,7 @@
       if (next === line.qty) return;
       const store = window.NissoStore;
       if (!store || typeof store.setLineQty !== "function") return;
-      await store.setLineQty(state.product.id, null, next);
+      await store.setLineQty(state.product.id, null, next, state.selectedVariantId);
     } else {
       state.selectedQty = Math.max(1, Math.min(99, state.selectedQty + delta));
     }
@@ -566,13 +657,13 @@
   }
 
   async function addCurrentProduct() {
-    if (!state.product || state.busy || !state.cartReady || getCartLine()) return;
+    if (!state.product || state.busy || !state.cartReady || !state.selectedVariantId || getCartLine()) return;
     const store = window.NissoStore;
     if (!store || typeof store.addToCart !== "function" || !storeHasProduct()) return;
     state.busy = true;
     syncCartState();
     try {
-      await store.addToCart(state.product.id, null, state.selectedQty);
+      await store.addToCart(state.product.id, null, state.selectedQty, state.selectedVariantId);
     } finally {
       state.busy = false;
       syncCartState();
@@ -617,6 +708,7 @@
     state.inCart = false;
     state.cartReady = false;
     state.selectedQty = 1;
+    state.selectedVariantId = null;
     state.galleryImages = [];
     state.galleryIndex = 0;
     state.galleryFailed = new Set();
@@ -645,6 +737,7 @@
         return;
       }
       state.product = product;
+      initializeVariantSelection(product);
       initializeGallery(product);
       renderProduct();
       const ready = await waitForStore();
@@ -660,6 +753,15 @@
   }
 
   function bind() {
+    productPanel.addEventListener("click", (event) => {
+      const variantButton = event.target.closest("[data-pdp-variant]");
+      if (!variantButton || !state.product) return;
+      const variants = activeVariants(state.product);
+      const next = variants.find((variant) => variant.id === variantButton.dataset.pdpVariant);
+      if (!next) return;
+      state.selectedVariantId = next.id;
+      renderProduct();
+    });
     const minus = $("[data-pdp-minus]", productPanel);
     const plus = $("[data-pdp-plus]", productPanel);
     const add = $("[data-pdp-add]", productPanel);

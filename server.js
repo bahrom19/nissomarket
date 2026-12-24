@@ -9,6 +9,7 @@ const customerAuthModule = require("./customer-auth");
 const customerAdminModule = require("./customer-admin-service");
 const buyerAccessService = require("./buyer-access-service");
 const productService = require("./product-service");
+const schemaCompatibility = require("./schema-compatibility");
 const commerceService = require("./commerce-service");
 const inventoryService = require("./inventory-service");
 const stocktakeService = require("./stocktake-service");
@@ -37,6 +38,8 @@ const PORT = Number(process.env.PORT) || 4173;
 const HOST = process.env.HOST || "0.0.0.0";
 const STORE_ID = process.env.STORE_ID || "00000000-0000-0000-0000-000000000001";
 const METRICS_TOKEN = process.env.METRICS_TOKEN || "";
+const CART_CONTRACT_HEADER = "x-cart-contract-version";
+const CART_CONTRACT_VERSION = "2";
 const alertEvaluator = new AlertEvaluator();
 const publicRateBuckets = new Map();
 const PUBLIC_ORIGIN = parseConfiguredOrigin(process.env.PUBLIC_ORIGIN);
@@ -113,9 +116,17 @@ function withTimeout(promise, ms) {
   ]).finally(() => clearTimeout(timer));
 }
 
+function readSchemaMigrationState() {
+  return productService.schemaMigrationState(schemaCompatibility.EXPECTED_SCHEMA.version);
+}
+
+async function checkSchemaCompatibility() {
+  return schemaCompatibility.assertCompatibleSchema(readSchemaMigrationState);
+}
+
 async function healthResult() {
   if (Date.now() < healthBackoffUntil) {
-    return { ok: false, db: false, catalog: false, storage: false, auth: Boolean(auth.ready), backoff: true };
+    return { ok: false, db: false, catalog: false, storage: false, schema: false, auth: Boolean(auth.ready), backoff: true };
   }
   let storageOk = false;
   try {
@@ -124,21 +135,27 @@ async function healthResult() {
   } catch { storageOk = false; }
   const dbPromise = auth.ready ? withTimeout(auth.ping(DB_HEALTH_TIMEOUT_MS), DB_HEALTH_TIMEOUT_MS + 250) : Promise.reject(Object.assign(new Error("AUTH_NOT_CONFIGURED"), { status: 503 }));
   const catalogPromise = withTimeout(productService.ping(DB_HEALTH_TIMEOUT_MS), DB_HEALTH_TIMEOUT_MS + 250);
-  const [dbResult, catalogResult] = await Promise.allSettled([dbPromise, catalogPromise]);
+  const schemaPromise = withTimeout(checkSchemaCompatibility(), DB_HEALTH_TIMEOUT_MS);
+  const [dbResult, catalogResult, schemaResult] = await Promise.allSettled([dbPromise, catalogPromise, schemaPromise]);
   const db = dbResult.status === "fulfilled";
   const catalog = catalogResult.status === "fulfilled";
+  const schema = schemaResult.status === "fulfilled";
   setDbHealth(db);
   setStorageHealth(storageOk);
-  if (db && catalog) {
+  if (db && catalog && schema) {
     healthFailures = 0;
     healthBackoffUntil = 0;
   } else {
     healthFailures = Math.min(healthFailures + 1, 6);
     healthBackoffUntil = Date.now() + Math.min(30000, 1000 * Math.pow(2, healthFailures - 1));
-    const error = dbResult.status === "rejected" ? dbResult.reason : catalogResult.reason;
+    const error = dbResult.status === "rejected"
+      ? dbResult.reason
+      : catalogResult.status === "rejected"
+        ? catalogResult.reason
+        : schemaResult.reason;
     logDb("db_health_error", "health", error);
   }
-  return { ok: Boolean(auth.ready && db && storageOk && catalog), db, catalog, storage: storageOk, auth: Boolean(auth.ready), backoff: false };
+  return { ok: Boolean(auth.ready && db && storageOk && catalog && schema), db, catalog, schema, storage: storageOk, auth: Boolean(auth.ready), backoff: false };
 }
 
 async function checkHealth() {
@@ -1032,9 +1049,35 @@ async function handleCustomerAuthApi(req, res, url) {
   }
 }
 
+function isCartApiPath(pathname) {
+  return pathname === "/api/cart" || pathname.startsWith("/api/cart/");
+}
+
+function rejectUnsupportedCartContract(req, res, pathname) {
+  if (!isCartApiPath(pathname)) return false;
+  const rawHeader = req.headers[CART_CONTRACT_HEADER];
+  const supplied = Array.isArray(rawHeader) ? rawHeader.join(",").trim() : String(rawHeader || "").trim();
+  if (supplied === CART_CONTRACT_VERSION) return false;
+  const missing = !supplied;
+  sendJson(res, 426, {
+    error: missing
+      ? "Требуется обновить приложение для работы с корзиной"
+      : "Версия контракта корзины не поддерживается",
+    code: missing ? "CART_CONTRACT_REQUIRED" : "CART_CONTRACT_UNSUPPORTED",
+    supportedContractVersion: CART_CONTRACT_VERSION
+  }, {
+    Vary: "X-Cart-Contract-Version",
+    Upgrade: "nissomarket-cart-contract/2",
+    "X-Cart-Contract-Version": CART_CONTRACT_VERSION
+  });
+  return true;
+}
+
 async function handleApi(req, res, url) {
   const pathname = url.pathname;
   const method = req.method;
+
+  if (rejectUnsupportedCartContract(req, res, pathname)) return;
 
   if (pathname === "/api/buyer-access-mode" && method === "GET") {
     const access = await buyerAccessState();
@@ -1061,7 +1104,7 @@ async function handleApi(req, res, url) {
     return sendJson(res, health.ok ? 200 : 503, {
       ok: health.ok,
       name: "Nissomarket",
-      checks: { auth: health.auth, db: health.db, storage: health.storage, catalog: health.catalog },
+      checks: { auth: health.auth, db: health.db, storage: health.storage, catalog: health.catalog, schema: health.schema },
       authConcurrency: auth.metrics ? auth.metrics() : null
     });
   }
@@ -1076,7 +1119,7 @@ async function handleApi(req, res, url) {
       ok: health.ok,
       service: "nissomarket-web",
       status: health.ok ? "ready" : "not_ready",
-      checks: { auth: health.auth, db: health.db, storage: health.storage, catalog: health.catalog }
+      checks: { auth: health.auth, db: health.db, storage: health.storage, catalog: health.catalog, schema: health.schema }
     });
   }
 
@@ -1145,24 +1188,24 @@ async function handleApi(req, res, url) {
     if (rl.blocked) return rateLimitResponse(res, rl);
     let body;
     try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
-    try { return sendJson(res, 200, { cart: await commerceService.addItem(req.headers["x-cart-token"] || "", body.productId, body.quantity) }); }
-    catch (error) { return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 400, { error: error.status ? error.message : "Не удалось добавить товар" }); }
+    try { return sendJson(res, 200, { cart: await commerceService.addItem(req.headers["x-cart-token"] || "", body.productId, body.variantId, body.quantity) }); }
+    catch (error) { return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 400, { error: error.status ? error.message : "Не удалось добавить товар", code: error.code || undefined }); }
   }
 
   const cartItemMatch = pathname.match(/^\/api\/cart\/items\/([^/]+)$/);
   if (cartItemMatch && (method === "PATCH" || method === "DELETE")) {
     const rl = await publicRateLimit(req, "cart-mutate", Number(process.env.PUBLIC_CART_MUTATE_LIMIT || 240), 60000, req.headers["x-cart-token"] || "");
     if (rl.blocked) return rateLimitResponse(res, rl);
-    const productId = decodeURIComponent(cartItemMatch[1]);
+    const variantId = decodeURIComponent(cartItemMatch[1]);
     try {
       if (method === "DELETE") {
-        return sendJson(res, 200, { cart: await commerceService.removeItem(req.headers["x-cart-token"] || "", productId) });
+        return sendJson(res, 200, { cart: await commerceService.removeItem(req.headers["x-cart-token"] || "", variantId) });
       }
       let body;
       try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
-      return sendJson(res, 200, { cart: await commerceService.updateItem(req.headers["x-cart-token"] || "", productId, body.quantity) });
+      return sendJson(res, 200, { cart: await commerceService.updateItem(req.headers["x-cart-token"] || "", variantId, body.quantity) });
     } catch (error) {
-      return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 400, { error: error.status ? error.message : "Не удалось изменить корзину" });
+      return isDbUnavailable(error) ? sendApiError(res, error) : sendJson(res, error.status || 400, { error: error.status ? error.message : "Не удалось изменить корзину", code: error.code || undefined });
     }
   }
 
@@ -1202,7 +1245,7 @@ async function handleApi(req, res, url) {
       return sendJson(res, 201, result);
     } catch (error) {
       metrics.checkoutFailure();
-      if (error.status === 409 && error.quote) return sendJson(res, 409, { error: "Цена изменилась", ...error.quote });
+      if (error.status === 409 && error.quote) return sendJson(res, 409, { error: error.message || "Цена изменилась", ...error.quote });
       if (error.status === 409 && (error.code === "CART_ITEMS_UNAVAILABLE" || error.code === "INSUFFICIENT_STOCK")) {
         return sendJson(res, 409, {
           error: error.message,
@@ -2051,6 +2094,84 @@ async function handleApi(req, res, url) {
     }
   }
 
+  const productVariantsMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/variants$/);
+  if (productVariantsMatch && (method === "GET" || method === "POST")) {
+    const session = await requireAdmin(req, res, { csrf: method !== "GET" });
+    if (!session) return;
+    if (method !== "GET" && req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, method === "GET" ? "products.read" : "products.write"))) {
+      return sendJson(res, 403, { error: "Недостаточно прав" });
+    }
+    const productId = decodeURIComponent(productVariantsMatch[1]);
+    if (method === "GET") {
+      try {
+        return sendJson(res, 200, await productService.listProductVariants(session.storeId, productId));
+      } catch (error) {
+        if (isDbUnavailable(error)) return sendApiError(res, error);
+        return sendJson(res, error.status || 500, {
+          error: error.status ? error.message : "Не удалось загрузить варианты",
+          ...(error.code ? { code: error.code } : {})
+        });
+      }
+    }
+    try {
+      const body = await readJson(req);
+      const result = await productService.createProductVariant(session.storeId, productId, body);
+      await auth.query(
+        "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'variant.create','product_variant',$3,$4::jsonb)",
+        [session.storeId, session.actorId, result.variant.id, JSON.stringify({ product_id: productId, variant_key: result.variant.variant_key })]
+      ).catch(() => {});
+      return sendJson(res, 201, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : "Не удалось создать вариант",
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
+  const productVariantMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/variants\/([0-9a-f-]+)$/i);
+  if (productVariantMatch && (method === "PATCH" || method === "PUT" || method === "DELETE")) {
+    const session = await requireAdmin(req, res, { csrf: true });
+    if (!session) return;
+    if (req.headers["x-requested-with"] !== "nissomarket-admin") {
+      return sendJson(res, 403, { error: "Запрос отклонён" });
+    }
+    if (!(await requirePermission(session, "products.write"))) return sendJson(res, 403, { error: "Недостаточно прав" });
+    const productId = decodeURIComponent(productVariantMatch[1]);
+    const variantId = productVariantMatch[2];
+    try {
+      let result;
+      if (method === "DELETE") {
+        result = await productService.deactivateProductVariant(session.storeId, productId, variantId);
+      } else {
+        const body = await readJson(req);
+        result = await productService.updateProductVariant(session.storeId, productId, variantId, body);
+      }
+      if (method === "DELETE") {
+        await auth.query(
+          "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'variant.deactivate','product_variant',$3,$4::jsonb)",
+          [session.storeId, session.actorId, variantId, JSON.stringify({ product_id: productId })]
+        ).catch(() => {});
+      } else {
+        await auth.query(
+          "INSERT INTO public.audit_logs(store_id,actor_user_id,action,entity_type,entity_id,after) VALUES ($1,$2,'variant.update','product_variant',$3,$4::jsonb)",
+          [session.storeId, session.actorId, variantId, JSON.stringify({ product_id: productId })]
+        ).catch(() => {});
+      }
+      return sendJson(res, 200, result);
+    } catch (error) {
+      if (isDbUnavailable(error)) return sendApiError(res, error);
+      return sendJson(res, error.status || 500, {
+        error: error.status ? error.message : (method === "DELETE" ? "Не удалось деактивировать вариант" : "Не удалось сохранить вариант"),
+        ...(error.code ? { code: error.code } : {})
+      });
+    }
+  }
+
   const productImagesMatch = pathname.match(/^\/api\/admin\/products\/([^/]+)\/images$/);
   if (productImagesMatch && method === "POST") {
     const session = await requireAdmin(req, res, { csrf: true });
@@ -2444,8 +2565,26 @@ async function ensureAuthInit() {
   }
 }
 
-startHttpServer();
-ensureAuthInit();
+async function startApplication() {
+  try {
+    const schema = await checkSchemaCompatibility();
+    log("info", "schema_compatible", {
+      version: schema.version,
+      migrations: schema.migrationCount
+    });
+  } catch (error) {
+    log("error", "startup_schema_guard_failed", {
+      error_code: error.code || "SCHEMA_CHECK_FAILED",
+      expected_version: schemaCompatibility.EXPECTED_SCHEMA.version,
+      cause_code: error.cause && error.cause.code ? error.cause.code : undefined
+    });
+    process.exit(1);
+  }
+  startHttpServer();
+  ensureAuthInit();
+}
+
+startApplication();
 const alertTimer = setInterval(() => {
   try { evaluateAlerts(); } catch (error) { log("error", "alert_evaluation_failed", { error_code: error.code || "ALERT_EVALUATION" }); }
 }, 10000);

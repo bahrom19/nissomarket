@@ -77,6 +77,10 @@ before(async () => {
     ["500 г", product.id]
   );
   await admin.query(
+    "UPDATE public.product_variants SET size_label=$1 WHERE product_id=$2 AND is_default",
+    ["500 г", product.id]
+  );
+  await admin.query(
     "UPDATE public.product_translations SET name=$1 WHERE product_id=$2 AND locale='kk'",
     ["Себет Тауары Фото", product.id]
   );
@@ -88,6 +92,10 @@ before(async () => {
   });
   await admin.query(
     "UPDATE public.products SET package_label=$1 WHERE id=$2",
+    ["1 л", noPhotoProduct.id]
+  );
+  await admin.query(
+    "UPDATE public.product_variants SET size_label=$1 WHERE product_id=$2 AND is_default",
     ["1 л", noPhotoProduct.id]
   );
   await admin.query(

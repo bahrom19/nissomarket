@@ -90,10 +90,20 @@
     return cartModulesPromise;
   }
 
+  function variantFor(product, item) {
+    const variants = Array.isArray(product && product.variants)
+      ? product.variants.filter((variant) => variant && variant.id && variant.isActive !== false)
+      : [];
+    if (item && item.variantId) {
+      return variants.find((variant) => variant.id === item.variantId) || null;
+    }
+    return variants.length === 1 ? variants[0] : null;
+  }
+
   async function addToCart(available) {
     const storefront = window.NissoStore;
     if (storefront && typeof storefront.addToCart === "function") {
-      for (const item of available) await storefront.addToCart(item.id, null, item.qty);
+      for (const item of available) await storefront.addToCart(item.id, null, item.qty, item.variantId);
       return;
     }
     await ensureCartModules();
@@ -106,9 +116,9 @@
     await store.mutateCart((current) => {
       const next = (Array.isArray(current) ? current : []).map((line) => ({ ...line }));
       available.forEach((item) => {
-        const line = next.find((entry) => entry.id === item.id && !entry.size);
+        const line = next.find((entry) => entry.id === item.id && entry.variantId === item.variantId);
         if (line) line.qty = Math.min(99, Number(line.qty) + item.qty);
-        else next.push({ id: item.id, size: null, qty: item.qty });
+        else next.push({ id: item.id, variantId: item.variantId, size: null, qty: item.qty });
       });
       return next;
     });
@@ -136,9 +146,23 @@
         unavailable.set(key, entry);
         return;
       }
-      const entry = available.get(productId) || { id: productId, product, qty: 0 };
+      const variant = variantFor(product, item);
+      if (!variant) {
+        const key = productId + "::" + String(item.variantId || "variant-unavailable");
+        const entry = unavailable.get(key) || {
+          productId,
+          name: item.name || product.name || "",
+          nameKz: item.nameKz || product.nameKz || "",
+          qty: 0
+        };
+        entry.qty += qty;
+        unavailable.set(key, entry);
+        return;
+      }
+      const key = productId + "::" + variant.id;
+      const entry = available.get(key) || { id: productId, product, variantId: variant.id, qty: 0 };
       entry.qty = Math.min(99, entry.qty + qty);
-      available.set(productId, entry);
+      available.set(key, entry);
     });
 
     return {

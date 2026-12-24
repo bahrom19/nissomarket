@@ -15,6 +15,7 @@
     litre: "л",
     package: "упаковка"
   };
+  const SALE_UNIT_BY_LABEL = Object.fromEntries(Object.entries(SALE_UNIT_LABELS).map(([unit, label]) => [label, unit]));
 
   const state = {
     products: [],
@@ -26,6 +27,7 @@
     inventoryAccess: false,
     inventoryAdjustAccess: false,
     editingId: null,
+    editingProduct: null,
     uploading: false,
     galleryImages: [],
     pendingImages: [],
@@ -95,7 +97,10 @@
   }
 
   function categoryOptionLabel(category) {
-    return category.name + (category.isActive ? "" : " (" + t("неактивна") + ")");
+    const translatedName = I18n && typeof I18n.isKz === "function" && I18n.isKz() && category.nameKz
+      ? category.nameKz
+      : category.name;
+    return translatedName + (category.isActive ? "" : " (" + t("неактивна") + ")");
   }
 
   function populateProductCategoryOptions(includeCode = "") {
@@ -151,6 +156,13 @@
   const inventoryAdjustmentModal = $("[data-inventory-adjustment-modal]");
   const inventoryAdjustmentForm = $("[data-inventory-adjustment-form]");
   const inventoryAdjustmentError = $("[data-inventory-adjustment-error]");
+  const variantsSection = $("[data-variants-section]");
+  const variantsList = $("[data-variants-list]");
+  const variantsEmpty = $("[data-variants-empty]");
+  const variantModal = $("[data-variant-modal]");
+  const variantForm = $("[data-variant-form]");
+  const variantError = $("[data-variant-error]");
+  const variantSubmit = $("[data-variant-submit]");
   let lastFocused = null;
   let bulkLastFocused = null;
   let bulkApplying = false;
@@ -175,6 +187,9 @@
   let inventoryWasteSubmitting = false;
   let inventoryAdjustmentProduct = null;
   let inventoryAdjustmentLastFocused = null;
+  let variantEditingId = null;
+  let variantSubmitting = false;
+  let variantLastFocused = null;
   let inventoryAdjustmentKey = "";
   let inventoryAdjustmentSubmitting = false;
   let toastTimer;
@@ -331,7 +346,14 @@
     return state.products.filter((product) => {
       const categoryMatch = state.filter === "all" || product.categoryCode === state.filter;
       const statusMatch = state.statusFilter === "all" || product.status === state.statusFilter;
-      const haystack = (product.name + " " + product.category + " " + (product.description || "")).toLowerCase();
+      const haystack = [
+        product.name,
+        product.nameKz,
+        product.category,
+        product.categoryKz,
+        product.description,
+        product.descriptionKz
+      ].filter(Boolean).join(" ").toLowerCase();
       return categoryMatch && statusMatch && (!query || haystack.includes(query));
     });
   }
@@ -827,6 +849,10 @@
 
     empty.hidden = true;
     list.innerHTML = products.map((product) => {
+      const displayName = I18n && typeof I18n.productName === "function" ? I18n.productName(product) : product.name;
+      const displayCategory = I18n && typeof I18n.isKz === "function" && I18n.isKz() && product.categoryKz
+        ? product.categoryKz
+        : I18n.categoryName(product.category);
       const greenBadge = ["New", "Сезон", "Свежее"].includes(product.badge);
       const badge = product.badge
         ? '<span class="' + (greenBadge ? "is-green" : "") + '">' + esc(I18n.productBadge(product)) + "</span>"
@@ -835,17 +861,17 @@
       const status = ["active", "draft", "archived"].includes(product.status) ? product.status : "active";
       const selected = state.selectedIds.has(product.id);
       const select = '<label class="admin-product-select-cell" title="' + esc(t("Выбрать товар")) + '">' +
-        '<input class="admin-product-select" type="checkbox" data-select-product="' + esc(product.id) + '"' + (selected ? " checked" : "") + ' aria-label="' + esc(t("Выбрать товар") + ": " + product.name) + '">' +
+        '<input class="admin-product-select" type="checkbox" data-select-product="' + esc(product.id) + '"' + (selected ? " checked" : "") + ' aria-label="' + esc(t("Выбрать товар") + ": " + displayName) + '">' +
       "</label>";
       const restore = status === "archived"
         ? '<span class="admin-restore">' +
             '<span class="admin-restore-label">' + esc(t("Восстановить")) + ":</span>" +
-            '<button class="admin-restore-button" type="button" data-restore="' + esc(product.id) + '" data-restore-status="active" aria-label="' + esc(t("Восстановить") + " " + t("Активен") + ": " + product.name) + '">' + esc(t("Активен")) + "</button>" +
-            '<button class="admin-restore-button" type="button" data-restore="' + esc(product.id) + '" data-restore-status="draft" aria-label="' + esc(t("Восстановить") + " " + t("Черновик") + ": " + product.name) + '">' + esc(t("Черновик")) + "</button>" +
+            '<button class="admin-restore-button" type="button" data-restore="' + esc(product.id) + '" data-restore-status="active" aria-label="' + esc(t("Восстановить") + " " + t("Активен") + ": " + displayName) + '">' + esc(t("Активен")) + "</button>" +
+            '<button class="admin-restore-button" type="button" data-restore="' + esc(product.id) + '" data-restore-status="draft" aria-label="' + esc(t("Восстановить") + " " + t("Черновик") + ": " + displayName) + '">' + esc(t("Черновик")) + "</button>" +
           "</span>"
         : "";
       const archiveButton = status !== "archived"
-        ? '<button class="admin-icon-button is-danger" type="button" data-delete="' + esc(product.id) + '" aria-label="' + esc(t("Архивировать товар") + " " + product.name) + '" title="' + esc(t("Архивировать товар")) + '">' +
+        ? '<button class="admin-icon-button is-danger" type="button" data-delete="' + esc(product.id) + '" aria-label="' + esc(t("Архивировать товар") + " " + displayName) + '" title="' + esc(t("Архивировать товар")) + '">' +
             '<svg class="icon"><use href="#i-archive"/></svg>' +
           "</button>"
         : "";
@@ -856,8 +882,8 @@
             (product.image ? '<img src="' + esc(product.image) + '" alt="' + esc(product.name) + '">' : "") +
           "</div>" +
           '<div class="admin-product-main">' +
-            "<strong>" + esc(product.name) + "</strong>" +
-            "<span>" + esc(I18n.categoryName(product.category)) +
+            "<strong>" + esc(displayName) + "</strong>" +
+            "<span>" + esc(displayCategory) +
             (I18n.productPackage ? (I18n.productPackage(product) ? " · " + esc(I18n.productPackage(product)) : "") : (product.color ? " · " + esc(product.color) : "")) +
             (product.unitLabel && product.unitLabel !== product.color ? " · " + esc(I18n.productUnit(product)) : "") + "</span>" +
             '<span class="admin-product-status-row">' +
@@ -869,7 +895,7 @@
           '<div class="admin-product-price">' + money(product.price) + oldPrice + "</div>" +
           '<div class="admin-product-badge">' + badge + "</div>" +
           '<div class="admin-product-actions">' +
-            '<button class="admin-icon-button" type="button" data-edit="' + esc(product.id) + '" aria-label="' + esc(t("Редактировать")) + ' ' + esc(product.name) + '">' +
+            '<button class="admin-icon-button" type="button" data-edit="' + esc(product.id) + '" aria-label="' + esc(t("Редактировать")) + ' ' + esc(displayName) + '">' +
               '<svg class="icon"><use href="#i-edit"/></svg>' +
             "</button>" +
             archiveButton +
@@ -1148,10 +1174,148 @@
     }
   }
 
+  function variantPrice(value) {
+    return value == null ? "—" : money(Number(value) / 100);
+  }
+
+  function renderVariants(product) {
+    if (!variantsSection || !variantsList) return;
+    variantsSection.hidden = !product;
+    if (!product) {
+      variantsList.innerHTML = "";
+      if (variantsEmpty) variantsEmpty.hidden = true;
+      return;
+    }
+    const variants = Array.isArray(product.variants) ? product.variants : [];
+    if (variantsEmpty) variantsEmpty.hidden = variants.length > 0;
+    variantsList.innerHTML = variants.map((variant) => {
+      const defaultBadge = variant.is_default
+        ? '<span class="admin-variant-badge is-default">' + esc(t("Основной")) + "</span>"
+        : "";
+      const inactiveBadge = !variant.is_active
+        ? '<span class="admin-variant-badge is-inactive">' + esc(t("Неактивен")) + "</span>"
+        : "";
+      const oldPrice = variant.compare_at_price_minor == null
+        ? ""
+        : '<span class="admin-variant-meta">' + esc(t("Старая цена")) + ": " + esc(variantPrice(variant.compare_at_price_minor)) + "</span>";
+      const actions = [];
+      actions.push('<button class="btn btn-ghost btn-sm" type="button" data-variant-edit="' + esc(variant.id) + '">' + esc(t("Редактировать")) + "</button>");
+      if (variant.is_active && !variant.is_default) {
+        actions.push('<button class="btn btn-ghost btn-sm" type="button" data-variant-default="' + esc(variant.id) + '">' + esc(t("Сделать основным")) + "</button>");
+        actions.push('<button class="btn btn-ghost btn-sm" type="button" data-variant-deactivate="' + esc(variant.id) + '">' + esc(t("Деактивировать")) + "</button>");
+      }
+      return (
+        '<div class="admin-variant-row" data-variant-row="' + esc(variant.id) + '">' +
+          '<div class="admin-variant-main">' +
+            "<strong>" + esc(variant.variant_key) + "</strong>" +
+            defaultBadge + inactiveBadge +
+            '<span class="admin-variant-price">' + esc(variantPrice(variant.price_minor)) + "</span>" +
+            oldPrice +
+          "</div>" +
+          '<div class="admin-variant-meta">' +
+            "<span>SKU: " + esc(variant.sku) + "</span>" +
+            "<span>" + esc(t("Фасовка")) + ": " + esc(variant.size_label || "—") + "</span>" +
+            "<span>" + esc(t("Единица учёта")) + ": " + esc(variant.unit_label || "—") + "</span>" +
+          "</div>" +
+          '<div class="admin-variant-actions">' + actions.join("") + "</div>" +
+        "</div>"
+      );
+    }).join("");
+  }
+
+  function applyVariantResult(data) {
+    const product = state.editingProduct;
+    if (!product) return;
+    const variants = Array.isArray(data && data.variants) ? data.variants : (product.variants || []);
+    product.variants = variants;
+    const listProduct = state.products.find((item) => item.id === product.id);
+    if (listProduct) listProduct.variants = variants;
+    const variant = data && data.variant;
+    if (variant && variant.is_default) {
+      const saleUnit = SALE_UNIT_BY_LABEL[variant.unit_label] || product.saleUnit;
+      const updated = {
+        price: Number(variant.price_minor) / 100,
+        oldPrice: variant.compare_at_price_minor == null ? null : Number(variant.compare_at_price_minor) / 100,
+        color: variant.size_label || "",
+        saleUnit,
+        unitLabel: variant.unit_label || ""
+      };
+      Object.assign(product, updated);
+      if (listProduct) Object.assign(listProduct, updated);
+      if (productForm) {
+        productForm.elements.price.value = updated.price;
+        productForm.elements.oldPrice.value = updated.oldPrice == null ? "" : updated.oldPrice;
+        productForm.elements.unit.value = updated.color;
+        productForm.elements.saleUnit.value = updated.saleUnit || "";
+        productForm.elements.unitLabel.value = updated.unitLabel;
+        state.unitBaselineSaleUnit = updated.saleUnit || null;
+        state.unitBaselineUnitLabel = updated.unitLabel;
+      }
+    }
+    renderVariants(product);
+    render();
+  }
+
+  function setVariantError(message) {
+    if (!variantError) return;
+    variantError.textContent = message || "";
+    variantError.hidden = !message;
+  }
+
+  function openVariantModal(variant = null) {
+    if (!state.editingProduct || !variantModal || !variantForm) return;
+    variantEditingId = variant ? variant.id : null;
+    variantLastFocused = document.activeElement;
+    variantForm.reset();
+    setVariantError("");
+    const form = variantForm.elements;
+    const title = $("[data-variant-title]");
+    if (title) title.textContent = t(variant ? "Редактировать вариант" : "Добавить вариант");
+    form.variantKey.value = variant ? variant.variant_key : "";
+    form.sku.value = variant ? variant.sku : "";
+    form.sizeLabel.value = variant ? (variant.size_label || "") : "";
+    form.unitLabel.value = variant
+      ? (variant.unit_label || SALE_UNIT_LABELS[state.editingProduct.saleUnit] || "упаковка")
+      : (SALE_UNIT_LABELS[state.editingProduct.saleUnit] || "упаковка");
+    form.price.value = variant && variant.price_minor != null ? String(Number(variant.price_minor) / 100) : "";
+    form.compareAtPrice.value = variant && variant.compare_at_price_minor != null
+      ? String(Number(variant.compare_at_price_minor) / 100)
+      : "";
+    form.isActive.checked = variant ? Boolean(variant.is_active) : true;
+    form.isDefault.checked = variant ? Boolean(variant.is_default) : false;
+    form.isActive.disabled = Boolean(variant && variant.is_default);
+    form.isDefault.disabled = Boolean(variant && variant.is_default);
+    variantModal.classList.add("is-open");
+    variantModal.setAttribute("aria-hidden", "false");
+    document.body.classList.add("has-dialog");
+    setTimeout(() => form.variantKey.focus(), 80);
+  }
+
+  function closeVariantModal(force = false) {
+    if (!variantModal || !variantModal.classList.contains("is-open")) return;
+    if (variantSubmitting && !force) return;
+    variantModal.classList.remove("is-open");
+    variantModal.setAttribute("aria-hidden", "true");
+    variantEditingId = null;
+    variantSubmitting = false;
+    setVariantError("");
+    if (!formModal.classList.contains("is-open") &&
+        !(inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) &&
+        !(inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) &&
+        !(inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open"))) {
+      document.body.classList.remove("has-dialog");
+    }
+    if (variantLastFocused && document.contains(variantLastFocused) && formModal.classList.contains("is-open")) {
+      variantLastFocused.focus({ preventScroll: true });
+    }
+    variantLastFocused = null;
+  }
+
   function openForm(product = null) {
     const historyRequest = ++inventoryHistoryRequest;
     productForm.reset();
     state.editingId = product ? product.id : null;
+    state.editingProduct = product || null;
     state.uploading = false;
     state.galleryImages = product && Array.isArray(product.images) ? product.images.slice() : [];
     state.pendingImages = [];
@@ -1174,6 +1338,7 @@
 
     if (product) {
       productForm.elements.name.value = product.name || "";
+      productForm.elements.nameKz.value = product.nameKz || "";
       productForm.elements.category.value = categoryValue;
       productForm.elements.unit.value = product.color || "";
       productForm.elements.price.value = product.price || "";
@@ -1183,7 +1348,9 @@
         ? product.status
         : "active";
       productForm.elements.description.value = product.description || "";
+      productForm.elements.descriptionKz.value = product.descriptionKz || "";
       productForm.elements.details.value = (product.details || []).join("\n");
+      productForm.elements.detailsKz.value = (product.detailsKz || []).join("\n");
       productForm.elements.image.value = product.image || "";
       setPreview(product.image || "");
       const homeSections = Array.isArray(product.homeSections) ? product.homeSections : [];
@@ -1208,11 +1375,13 @@
     formModal.setAttribute("aria-hidden", "false");
     document.body.classList.add("has-dialog");
     renderGallery();
+    renderVariants(product);
     if (inventoryVisible) loadInventoryHistory(product, historyRequest);
     setTimeout(() => $("#productName").focus(), 80);
   }
 
   function closeForm() {
+    closeVariantModal(true);
     if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) closeInventoryAdjustmentModal(true);
     if (inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) closeInventoryWasteModal(true);
     if (inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) closeInventoryReceiptModal(true);
@@ -1222,6 +1391,7 @@
     formModal.setAttribute("aria-hidden", "true");
     document.body.classList.remove("has-dialog");
     state.editingId = null;
+    state.editingProduct = null;
     state.uploading = false;
     state.galleryImages = [];
     state.pendingImages = [];
@@ -1232,6 +1402,101 @@
 
   $$("[data-add-product]").forEach((button) => button.addEventListener("click", () => openForm()));
   $$("[data-close-form]").forEach((el) => el.addEventListener("click", closeForm));
+
+  const variantAddButton = $("[data-variant-add]");
+  if (variantAddButton) {
+    variantAddButton.addEventListener("click", () => openVariantModal());
+  }
+  if (variantsList) {
+    variantsList.addEventListener("click", async (event) => {
+      const editButton = event.target.closest("[data-variant-edit]");
+      if (editButton) {
+        const variant = (state.editingProduct && Array.isArray(state.editingProduct.variants) ? state.editingProduct.variants : [])
+          .find((item) => item.id === editButton.dataset.variantEdit);
+        if (variant) openVariantModal(variant);
+        return;
+      }
+      const defaultButton = event.target.closest("[data-variant-default]");
+      if (defaultButton) {
+        if (!state.editingProduct) return;
+        defaultButton.disabled = true;
+        try {
+          const data = await api(
+            "/api/admin/products/" + encodeURIComponent(state.editingProduct.id) + "/variants/" + encodeURIComponent(defaultButton.dataset.variantDefault),
+            { method: "PATCH", body: JSON.stringify({ is_default: true, is_active: true }) }
+          );
+          applyVariantResult(data);
+          showToast("Вариант назначен основным");
+        } catch (error) {
+          showToast(error.message || "Не удалось назначить основной вариант");
+          defaultButton.disabled = false;
+        }
+        return;
+      }
+      const deactivateButton = event.target.closest("[data-variant-deactivate]");
+      if (deactivateButton) {
+        if (!state.editingProduct) return;
+        deactivateButton.disabled = true;
+        try {
+          const data = await api(
+            "/api/admin/products/" + encodeURIComponent(state.editingProduct.id) + "/variants/" + encodeURIComponent(deactivateButton.dataset.variantDeactivate),
+            { method: "DELETE" }
+          );
+          applyVariantResult(data);
+          showToast("Вариант деактивирован");
+        } catch (error) {
+          showToast(error.message || "Не удалось деактивировать вариант");
+          deactivateButton.disabled = false;
+        }
+      }
+    });
+  }
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-close-variant-modal]")) closeVariantModal();
+  });
+  if (variantForm) {
+    variantForm.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (variantSubmitting || !state.editingProduct) return;
+      const form = variantForm.elements;
+      const variantKey = form.variantKey.value.trim();
+      const sku = form.sku.value.trim();
+      const priceRaw = form.price.value.trim();
+      const compareRaw = form.compareAtPrice.value.trim();
+      const price = Number(priceRaw);
+      const compare = compareRaw === "" ? null : Number(compareRaw);
+      if (!variantKey) return setVariantError("Укажите ключ варианта");
+      if (!sku) return setVariantError("Укажите SKU варианта");
+      if (priceRaw === "" || !Number.isFinite(price) || price < 0) return setVariantError("Укажите цену варианта");
+      if (compareRaw !== "" && (!Number.isFinite(compare) || compare < 0)) return setVariantError("Укажите корректную старую цену");
+      const body = {
+        variant_key: variantKey,
+        sku,
+        size_label: form.sizeLabel.value.trim(),
+        unit_label: form.unitLabel.value,
+        price_minor: Math.round(price * 100),
+        compare_at_price_minor: compare === null ? null : Math.round(compare * 100),
+        is_active: form.isActive.checked,
+        is_default: form.isDefault.checked
+      };
+      variantSubmitting = true;
+      if (variantSubmit) variantSubmit.disabled = true;
+      setVariantError("");
+      try {
+        const path = "/api/admin/products/" + encodeURIComponent(state.editingProduct.id) + "/variants" +
+          (variantEditingId ? "/" + encodeURIComponent(variantEditingId) : "");
+        const data = await api(path, { method: variantEditingId ? "PATCH" : "POST", body: JSON.stringify(body) });
+        applyVariantResult(data);
+        closeVariantModal(true);
+        showToast("Вариант сохранён");
+      } catch (error) {
+        setVariantError(error.message || "Не удалось сохранить вариант");
+      } finally {
+        variantSubmitting = false;
+        if (variantSubmit) variantSubmit.disabled = false;
+      }
+    });
+  }
 
   const inventoryReceiptButton = $("[data-inventory-receipt]");
   if (inventoryReceiptButton) {
@@ -1515,7 +1780,8 @@
 
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
-    if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) closeInventoryAdjustmentModal();
+    if (variantModal && variantModal.classList.contains("is-open")) closeVariantModal();
+    else if (inventoryAdjustmentModal && inventoryAdjustmentModal.classList.contains("is-open")) closeInventoryAdjustmentModal();
     else if (inventoryWasteModal && inventoryWasteModal.classList.contains("is-open")) closeInventoryWasteModal();
     else if (inventoryReceiptModal && inventoryReceiptModal.classList.contains("is-open")) closeInventoryReceiptModal();
     else if (bulkStatusModal && bulkStatusModal.classList.contains("is-open")) closeBulkStatusModal();
@@ -1623,6 +1889,7 @@
       form.unitLabel.value !== state.unitBaselineUnitLabel;
     const payload = {
       name: form.name.value.trim(),
+      nameKz: form.nameKz.value.trim(),
       category: form.category.value,
       unit: form.unit.value.trim(),
       ...(includeUnit ? { saleUnit: form.saleUnit.value, unitLabel: form.unitLabel.value } : {}),
@@ -1630,7 +1897,9 @@
       oldPrice: form.oldPrice.value,
       badge: form.badge.value.trim(),
       description: form.description.value.trim(),
+      descriptionKz: form.descriptionKz.value.trim(),
       details: form.details.value.split("\n").map((line) => line.trim()).filter(Boolean),
+      detailsKz: form.detailsKz.value.split("\n").map((line) => line.trim()).filter(Boolean),
       image: primaryImage,
       ...(state.editingId ? {} : { images: state.pendingImages.slice() }),
       status: form.status.value,

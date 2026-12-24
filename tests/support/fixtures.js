@@ -95,10 +95,11 @@ async function createProduct(client, { categoryId, name, priceMinor = 12345, ima
      VALUES ($1,$2,'kk',$3,$4,$5,'[]'::jsonb)`,
     [id, STORE_ID, `${productName} (KK)`, `${legacyId}-kk`, `Synthetic KZ test description for ${productName}`]
   );
-  await client.query(
+  const variant = await client.query(
     `INSERT INTO public.product_variants(store_id, product_id, variant_key, size_label, sku, price_minor,
        compare_at_price_minor, unit_label, is_default, is_active)
-     VALUES ($1,$2,'default',$3,$4,$5,NULL,'1 кг',true,true)`,
+     VALUES ($1,$2,'default',$3,$4,$5,NULL,'1 кг',true,true)
+     RETURNING id`,
     [STORE_ID, id, "1 кг", `LEGACY-${legacyId}`, priceMinor]
   );
   if (image) {
@@ -109,7 +110,27 @@ async function createProduct(client, { categoryId, name, priceMinor = 12345, ima
       [id, image, productName, crypto.createHash("sha256").update(image).digest("hex")]
     );
   }
-  return { id, legacyId, name: productName, priceMinor, image, categoryId: categoryId, storeId: STORE_ID };
+  return {
+    id,
+    legacyId,
+    name: productName,
+    priceMinor,
+    image,
+    categoryId: categoryId,
+    storeId: STORE_ID,
+    defaultVariantId: variant.rows[0].id
+  };
+}
+
+async function defaultVariantId(client, product) {
+  if (product && product.defaultVariantId) return product.defaultVariantId;
+  if (!product || !product.id) throw new Error("defaultVariantId requires a product");
+  const result = await client.query(
+    "SELECT id FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default LIMIT 1",
+    [product.id, product.storeId || STORE_ID]
+  );
+  if (!result.rows[0]) throw new Error("defaultVariantId requires a default variant");
+  return result.rows[0].id;
 }
 
 async function deleteProduct(client, productId) {
@@ -175,10 +196,11 @@ async function createOrderViaApi(http, client, { product, customer, quantity = 1
   const cart = await http.request("/api/cart", { method: "POST", body: {} });
   if (cart.status !== 201 || !cart.body || !cart.body.cartToken) throw new Error(`cart create failed: ${cart.status}`);
   const cartToken = cart.body.cartToken;
+  const variantId = await defaultVariantId(client, product);
   const add = await http.request("/api/cart/items", {
     method: "POST",
     headers: { "X-Cart-Token": cartToken },
-    body: { productId: product.legacyId, quantity }
+    body: { productId: product.legacyId, variantId, quantity }
   });
   if (add.status !== 200) throw new Error(`cart add failed: ${add.status} ${JSON.stringify(add.body)}`);
   const key = idempotencyKey || uid("order-key");
@@ -278,6 +300,7 @@ module.exports = {
   createCustomer,
   deleteCustomer,
   createOrderViaApi,
+  defaultVariantId,
   deleteOrder,
   deleteCartByToken,
   clearTestTransientAuthState,

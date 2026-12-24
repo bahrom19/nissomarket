@@ -68,6 +68,10 @@
         '<span>Название</span>' +
         '<input type="text" data-category-name value="' + esc(category.name) + '" maxlength="120" autocomplete="off">' +
       "</label>" +
+      '<label class="admin-category-field admin-category-field-wide">' +
+        '<span>Название (KZ)</span>' +
+        '<input type="text" data-category-name-kz value="' + esc(category.nameKz || "") + '" maxlength="120" autocomplete="off">' +
+      "</label>" +
       '<div class="admin-category-count"><span>Активных товаров</span><b>' + esc(Number(category.activeProducts) || 0) + "</b></div>" +
       '<label class="admin-category-field">' +
         '<span>Порядок</span>' +
@@ -124,6 +128,7 @@
     const fields = createForm.elements;
     const body = {
       name: fields.name.value.trim(),
+      nameKz: fields.nameKz.value.trim(),
       showOnHome: fields.showOnHome.checked,
       isActive: fields.isActive.checked
     };
@@ -149,6 +154,7 @@
     const row = button.closest("[data-category-row]");
     if (!row) return;
     const name = row.querySelector("[data-category-name]").value.trim();
+    const nameKz = row.querySelector("[data-category-name-kz]").value.trim();
     const sortOrder = row.querySelector("[data-category-sort]").value;
     const showOnHome = row.querySelector("[data-category-show-home]").checked;
     const isActive = row.querySelector("[data-category-active]").checked;
@@ -156,7 +162,7 @@
     try {
       const result = await api("/api/admin/categories/" + encodeURIComponent(row.dataset.categoryRow), {
         method: "PATCH",
-        body: JSON.stringify({ name, sortOrder, showOnHome, isActive })
+        body: JSON.stringify({ name, nameKz, sortOrder, showOnHome, isActive })
       });
       state.categories = Array.isArray(result.categories) ? result.categories : state.categories;
       render();

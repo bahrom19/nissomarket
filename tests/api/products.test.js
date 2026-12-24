@@ -1108,7 +1108,7 @@ test("cart payload exposes saleUnit, unitLabel and packageLabel separately", asy
     [unitProduct.id]
   );
   await admin.query(
-    "UPDATE public.product_variants SET unit_label='упаковка' WHERE product_id=$1 AND is_default",
+    "UPDATE public.product_variants SET unit_label='упаковка', size_label='500 г' WHERE product_id=$1 AND is_default",
     [unitProduct.id]
   );
   const client = new TestHttpClient(app.base);
@@ -1117,7 +1117,7 @@ test("cart payload exposes saleUnit, unitLabel and packageLabel separately", asy
   const added = await client.request("/api/cart/items", {
     method: "POST",
     headers: { "X-Cart-Token": cart.body.cartToken },
-    body: { productId: unitProduct.legacyId, quantity: 1 }
+    body: { productId: unitProduct.legacyId, variantId: unitProduct.defaultVariantId, quantity: 1 }
   });
   assert.equal(added.status, 200, JSON.stringify(added.body));
   const item = added.body.cart.items.find((entry) => entry.productId === unitProduct.legacyId);
@@ -1168,4 +1168,114 @@ test("new order snapshots variant.unit_label rather than size_label", async () =
     [info.order.id]
   )).rows[0];
   assert.equal(historical.unit_label, "упаковка");
+});
+
+test("admin product KZ content is created, read back and updated independently of RU", async () => {
+  const client = await loginAs(manager);
+  const id = fx.uid("kz-product");
+  const createBody = {
+    id,
+    name: "KZ contract product RU",
+    nameKz: "KZ contract product KZ",
+    category: category.code,
+    unit: "500 г",
+    saleUnit: "package",
+    price: 100,
+    description: "RU description",
+    descriptionKz: "KZ description",
+    details: ["RU detail"],
+    detailsKz: ["KZ detail"]
+  };
+  const created = await client.request("/api/admin/products", {
+    method: "POST",
+    headers: adminMutation(client),
+    body: createBody
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const internalId = created.body.product.internalId;
+
+  let kz = (await admin.query(
+    "SELECT name, description, details FROM public.product_translations WHERE product_id=$1 AND locale='kk'",
+    [internalId]
+  )).rows[0];
+  assert.ok(kz, "KZ translation row is created");
+  assert.equal(kz.name, "KZ contract product KZ");
+  assert.equal(kz.description, "KZ description");
+  assert.deepEqual(kz.details, ["KZ detail"]);
+
+  const listed = await client.request("/api/admin/products");
+  const adminItem = listed.body.products.find((entry) => entry.id === id);
+  assert.ok(adminItem);
+  assert.equal(adminItem.nameKz, "KZ contract product KZ");
+  assert.equal(adminItem.descriptionKz, "KZ description");
+  assert.deepEqual(adminItem.detailsKz, ["KZ detail"]);
+
+  // Clearing KZ inputs while editing RU must keep the stored KZ translation.
+  const ruOnly = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+    method: "PUT",
+    headers: adminMutation(client),
+    body: {
+      ...createBody,
+      name: "KZ contract product RU updated",
+      nameKz: "",
+      descriptionKz: "",
+      detailsKz: []
+    }
+  });
+  assert.equal(ruOnly.status, 200, JSON.stringify(ruOnly.body));
+  kz = (await admin.query(
+    "SELECT name, description, details FROM public.product_translations WHERE product_id=$1 AND locale='kk'",
+    [internalId]
+  )).rows[0];
+  assert.equal(kz.name, "KZ contract product KZ");
+  assert.equal(kz.description, "KZ description");
+  assert.deepEqual(kz.details, ["KZ detail"]);
+
+  // Editing only KZ name preserves the existing KZ description and RU content.
+  const kzOnly = await client.request("/api/admin/products/" + encodeURIComponent(id), {
+    method: "PUT",
+    headers: adminMutation(client),
+    body: {
+      ...createBody,
+      name: "KZ contract product RU updated",
+      nameKz: "KZ contract product KZ updated",
+      descriptionKz: "",
+      detailsKz: []
+    }
+  });
+  assert.equal(kzOnly.status, 200, JSON.stringify(kzOnly.body));
+  const productRow = (await admin.query(
+    "SELECT p.id, p.legacy_id, pt.name AS name_ru, pt.description AS description_ru, pt.details AS details_ru, ptk.name AS name_kk, ptk.description AS description_kk, ptk.details AS details_kk FROM public.products p JOIN public.product_translations pt ON pt.product_id=p.id AND pt.locale='ru' JOIN public.product_translations ptk ON ptk.product_id=p.id AND ptk.locale='kk' WHERE p.id=$1",
+    [internalId]
+  )).rows[0];
+  assert.equal(productRow.name_ru, "KZ contract product RU updated");
+  assert.equal(productRow.description_ru, "RU description");
+  assert.deepEqual(productRow.details_ru, ["RU detail"]);
+  assert.equal(productRow.name_kk, "KZ contract product KZ updated");
+  assert.equal(productRow.description_kk, "KZ description");
+  assert.deepEqual(productRow.details_kk, ["KZ detail"]);
+});
+
+test("admin product create without KZ content does not fabricate a KZ translation", async () => {
+  const client = await loginAs(manager);
+  const id = fx.uid("ru-only-product");
+  const created = await client.request("/api/admin/products", {
+    method: "POST",
+    headers: adminMutation(client),
+    body: {
+      id,
+      name: "RU only contract product",
+      category: category.code,
+      unit: "500 г",
+      saleUnit: "package",
+      price: 100
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const internalId = created.body.product.internalId;
+  const kzCount = (await admin.query(
+    "SELECT count(*)::int AS n FROM public.product_translations WHERE product_id=$1 AND locale='kk'",
+    [internalId]
+  )).rows[0].n;
+  assert.equal(kzCount, 0);
 });

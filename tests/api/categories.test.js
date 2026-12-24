@@ -171,3 +171,67 @@ test("category names must be unique and invalid payloads are rejected", async ()
   });
   assert.equal(invalid.status, 400);
 });
+
+test("category KZ name is optional and updated independently of RU", async () => {
+  const client = await loginAs(manager);
+  const suffix = fx.uid("category-kz");
+  const created = await adminRequest(client, "/api/admin/categories", "POST", {
+    name: `Category KZ RU ${suffix}`,
+    nameKz: `Category KZ KK ${suffix}`,
+    sortOrder: 40,
+    showOnHome: true,
+    isActive: true
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const id = created.body.category.id;
+  assert.equal(created.body.category.nameKz, `Category KZ KK ${suffix}`);
+
+  const ruOnly = await adminRequest(client, "/api/admin/categories/" + id, "PATCH", {
+    name: `Category KZ RU renamed ${suffix}`
+  });
+  assert.equal(ruOnly.status, 200, JSON.stringify(ruOnly.body));
+  let row = (await admin.query(
+    "SELECT locale, name FROM public.category_translations WHERE category_id=$1 ORDER BY locale",
+    [id]
+  )).rows;
+  assert.equal(row.find((entry) => entry.locale === "ru").name, `Category KZ RU renamed ${suffix}`);
+  assert.equal(row.find((entry) => entry.locale === "kk").name, `Category KZ KK ${suffix}`);
+
+  const kzOnly = await adminRequest(client, "/api/admin/categories/" + id, "PATCH", {
+    nameKz: `Category KZ KK renamed ${suffix}`
+  });
+  assert.equal(kzOnly.status, 200, JSON.stringify(kzOnly.body));
+  row = (await admin.query(
+    "SELECT locale, name FROM public.category_translations WHERE category_id=$1 ORDER BY locale",
+    [id]
+  )).rows;
+  assert.equal(row.find((entry) => entry.locale === "ru").name, `Category KZ RU renamed ${suffix}`);
+  assert.equal(row.find((entry) => entry.locale === "kk").name, `Category KZ KK renamed ${suffix}`);
+
+  const emptyKz = await adminRequest(client, "/api/admin/categories/" + id, "PATCH", {
+    nameKz: ""
+  });
+  assert.equal(emptyKz.status, 200, JSON.stringify(emptyKz.body));
+  row = (await admin.query(
+    "SELECT locale, name FROM public.category_translations WHERE category_id=$1 ORDER BY locale",
+    [id]
+  )).rows;
+  assert.equal(row.find((entry) => entry.locale === "kk").name, `Category KZ KK renamed ${suffix}`);
+});
+
+test("category create without KZ name does not fabricate a KZ translation", async () => {
+  const client = await loginAs(manager);
+  const created = await adminRequest(client, "/api/admin/categories", "POST", {
+    name: `Category RU only ${fx.uid("category-kz-empty")}`,
+    sortOrder: 41,
+    showOnHome: true,
+    isActive: true
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const count = (await admin.query(
+    "SELECT count(*)::int AS n FROM public.category_translations WHERE category_id=$1 AND locale='kk'",
+    [created.body.category.id]
+  )).rows[0].n;
+  assert.equal(count, 0);
+  assert.equal(created.body.category.nameKz, "");
+});

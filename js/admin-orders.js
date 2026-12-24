@@ -115,10 +115,13 @@
       const image = item.image
         ? '<img class="admin-order-detail__item-image" src="' + esc(item.image) + '" alt="" loading="lazy">'
         : '<span class="admin-order-detail__item-placeholder" aria-hidden="true">·</span>';
+      const packageLabel = item.packageLabel || item.sizeLabel || "";
       const meta = [
         "× " + esc(Number(item.quantity) || 0),
-        esc(money(item.unitPriceMinor)),
-        item.unitLabel ? esc(item.unitLabel) : ""
+        packageLabel ? esc(t("Фасовка")) + ": " + esc(packageLabel) : "",
+        item.unitLabel && item.unitLabel !== packageLabel ? esc(t("Единица продажи")) + ": " + esc(item.unitLabel) : "",
+        item.sku ? "SKU: " + esc(item.sku) : "",
+        esc(money(item.unitPriceMinor))
       ].filter(Boolean).join(" · ");
       const consumed = Number(item.consumedQuantity || 0);
       const returned = Number(item.returnedQuantity || 0);

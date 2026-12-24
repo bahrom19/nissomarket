@@ -32,12 +32,30 @@
     }
   }
 
+  function normalizeCartLine(line) {
+    if (!line || !line.id || Number(line.qty) <= 0) return null;
+    const normalized = {
+      id: String(line.id),
+      size: line.size || null,
+      qty: Math.min(99, Math.max(1, Number(line.qty) || 1))
+    };
+    if (typeof line.variantId === "string" && line.variantId.trim()) {
+      normalized.variantId = line.variantId.trim();
+    }
+    if (line.unitPriceMinor != null && Number.isFinite(Number(line.unitPriceMinor))) {
+      normalized.unitPriceMinor = Math.max(0, Math.round(Number(line.unitPriceMinor)));
+    }
+    for (const key of ["sizeLabel", "unitLabel", "packageLabel", "variantKey", "sku"]) {
+      if (typeof line[key] === "string" && line[key]) normalized[key] = line[key];
+    }
+    if (line.priceChanged === true) normalized.priceChanged = true;
+    return normalized;
+  }
+
   function readCart() {
     const cart = readJson(CART_KEY, []);
     return Array.isArray(cart)
-      ? cart
-        .filter((line) => line && line.id && Number(line.qty) > 0)
-        .map((line) => ({ id: line.id, size: line.size || null, qty: Math.min(99, Math.max(1, Number(line.qty) || 1)) }))
+      ? cart.map(normalizeCartLine).filter(Boolean)
       : [];
   }
 
@@ -64,9 +82,7 @@
     try {
       const value = JSON.parse(raw);
       if (!Array.isArray(value)) return { valid: false, cart: [] };
-      const cart = value
-        .filter((line) => line && line.id && Number(line.qty) > 0)
-        .map((line) => ({ id: line.id, size: line.size || null, qty: Math.min(99, Math.max(1, Number(line.qty) || 1)) }));
+      const cart = value.map(normalizeCartLine).filter(Boolean);
       return { valid: true, cart };
     } catch (error) {
       return { valid: false, cart: [] };
@@ -171,13 +187,13 @@
   function cartFingerprint(cart) {
     return (Array.isArray(cart) ? cart : [])
       .filter((line) => line && line.id && Number(line.qty) > 0)
-      .map((line) => line.id + "::" + (line.size || "") + "::" + (Number(line.qty) || 0))
+      .map((line) => line.id + "::" + (line.variantId || "") + "::" + (line.size || "") + "::" + (Number(line.qty) || 0))
       .sort()
       .join("|");
   }
 
   function itemFingerprint(item) {
-    return (item.id || "") + "::" + (item.size || "") + "::" +
+    return (item.id || "") + "::" + (item.variantId || "") + "::" + (item.size || "") + "::" +
       (Number(item.qty) || 0) + "::" + moneyValue(item.price);
   }
 
@@ -190,7 +206,7 @@
 
   function compositionFingerprint(items) {
     return (Array.isArray(items) ? items : [])
-      .map((item) => (item.id || "") + "::" + (item.size || "") + "::" + (Number(item.qty) || 0))
+      .map((item) => (item.id || "") + "::" + (item.variantId || "") + "::" + (item.size || "") + "::" + (Number(item.qty) || 0))
       .sort()
       .join("|");
   }
@@ -213,9 +229,11 @@
     const next = (Array.isArray(currentCart) ? currentCart : readCart()).map((line) => ({ ...line }));
     if (!order || !Array.isArray(order.items)) return next;
     order.items.forEach((item) => {
-      const index = next.findIndex((line) =>
-        line.id === item.id && (line.size || null) === (item.size || null)
-      );
+      const index = next.findIndex((line) => {
+        if (line.id !== item.id) return false;
+        if (item.variantId) return line.variantId === item.variantId;
+        return !line.variantId && (line.size || null) === (item.size || null);
+      });
       if (index < 0) return;
       const remaining = Math.max(0, Number(next[index].qty || 0) - Number(item.qty || 0));
       if (remaining <= 0) next.splice(index, 1);

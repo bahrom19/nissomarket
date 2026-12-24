@@ -2368,3 +2368,22 @@
   padding-bottom: 14px;
 }
 .admin-settings-hint { margin: 0 0 8px; color: var(--muted); font-size: 10px; line-height: 1.5; }
+
+/* Phase 42.4: product variant management */
+.admin-variants-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.admin-variants-head label { display: block; font-weight: 700; margin-bottom: 4px; }
+.admin-variants-head .admin-hint { margin: 0; }
+.admin-variants-empty { color: var(--muted); font-size: 13px; padding: 12px; border: 1px dashed var(--line); border-radius: 12px; }
+.admin-variants-list { display: grid; gap: 8px; }
+.admin-variant-row { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--line); border-radius: 12px; }
+.admin-variant-main { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.admin-variant-main strong { font-size: 14px; }
+.admin-variant-price { font-weight: 700; }
+.admin-variant-meta { display: flex; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
+.admin-variant-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.admin-variant-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700; background: #eef7ed; color: #27632a; }
+.admin-variant-badge.is-default { background: #eef4ff; color: #3158a6; }
+.admin-variant-badge.is-inactive { background: #f2f2f2; color: #666; }
+.admin-variant-checks { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; }
+.admin-variant-check { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.admin-variant-check input { width: 18px; height: 18px; }

@@ -1132,17 +1132,20 @@
       const isPickup = order.fulfillmentType === "pickup";
       const itemHtml = items.map((item) => {
         const itemTitle = isKz() && I18n && typeof I18n.productName === "function"
-          ? I18n.productName({ id: item.productId, name: item.name })
+          ? I18n.productName({ id: item.productId, name: item.name, nameKz: item.nameKz })
           : item.name;
         const itemUnit = I18n && typeof I18n.productUnit === "function"
           ? I18n.productUnit({ id: item.productId, color: item.unitLabel, unitLabel: item.unitLabel })
           : item.unitLabel;
+        const packageLabel = item.packageLabel || item.sizeLabel || itemUnit || "";
         const imageMarkup = `<div class="buyer-order-item-media${item.image ? "" : " is-image-missing"}">` +
           (item.image ? `<img src="${escape(item.image)}" alt="${escape(itemTitle)}" loading="lazy" decoding="async">` : "") +
           `<span class="card-photo-fallback">${escape(t("Нет фото"))}</span></div>`;
         const lines = [];
         lines.push(`<span class="buyer-order-item-quantity">${escape(t("Количество"))}: ${Number(item.quantity) || 0}</span>`);
-        if (itemUnit) lines.push(`<span class="buyer-order-item-unit">${escape(t("Фасовка"))}: ${escape(itemUnit)}</span>`);
+        if (packageLabel) lines.push(`<span class="buyer-order-item-unit">${escape(t("Фасовка"))}: ${escape(packageLabel)}</span>`);
+        if (itemUnit && itemUnit !== packageLabel) lines.push(`<span class="buyer-order-item-unit">${escape(t("Единица продажи"))}: ${escape(itemUnit)}</span>`);
+        if (item.sku) lines.push(`<span class="buyer-order-item-sku">SKU: ${escape(item.sku)}</span>`);
         if (item.unitPriceMinor != null) lines.push(`<span class="buyer-order-item-unit-price">${escape(t("Цена за единицу"))}: ${escape(money(item.unitPriceMinor))}</span>`);
         return `<div class="buyer-order-item" data-order-item>${imageMarkup}` +
           `<div class="buyer-order-item-main"><strong>${escape(itemTitle)}</strong>${lines.join("")}</div>` +

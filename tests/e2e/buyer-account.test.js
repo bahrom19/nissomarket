@@ -193,7 +193,7 @@ async function readServerCart(page) {
   return page.evaluate(async () => {
     const token = localStorage.getItem("nissomarket_cart_token_v1");
     if (!token) return [];
-    const response = await fetch("/api/cart", { headers: { "X-Cart-Token": token } });
+    const response = await fetch("/api/cart", { headers: { "X-Cart-Token": token, "X-Cart-Contract-Version": "2" } });
     if (!response.ok) return [];
     const data = await response.json();
     return ((data.cart && data.cart.items) || []).map((item) => [item.productId, Number(item.quantity)]).sort();
@@ -940,7 +940,7 @@ test("service worker removes a pre-seeded private v25 cache and keeps offline fa
       }
       return { names, paths };
     });
-    assert.ok(cacheState.names.includes("nissomarket-static-v39"));
+    assert.ok(cacheState.names.includes("nissomarket-static-v40"));
     assert.equal(cacheState.names.includes("nissomarket-static-v25"), false);
     assert.ok(cacheState.paths.includes("/js/favorites-store.js"));
     assert.ok(cacheState.paths.includes("/js/favorites-ui.js"));
@@ -2356,7 +2356,7 @@ test("cart restores API-only and mixed catalog products after login and reload",
     ].sort());
     const serverCart = await page.evaluate(async () => {
       const token = localStorage.getItem("nissomarket_cart_token_v1");
-      const response = await fetch("/api/cart", { headers: { "X-Cart-Token": token } });
+      const response = await fetch("/api/cart", { headers: { "X-Cart-Token": token, "X-Cart-Contract-Version": "2" } });
       return response.json();
     });
     assert.deepEqual(serverCart.cart.items.map((item) => [item.productId, Number(item.quantity)]).sort(), [

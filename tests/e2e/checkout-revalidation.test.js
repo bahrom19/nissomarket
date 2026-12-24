@@ -57,7 +57,11 @@ async function submitAndExpectUnavailable(page, expectedCode = "CART_ITEMS_UNAVA
 
 async function removeUnavailableAndVerify(page) {
   const [removeResponse] = await Promise.all([
-    page.waitForResponse((r) => new URL(r.url()).pathname === "/api/cart" && r.request().method() === "PUT"),
+    page.waitForResponse((r) => {
+      const path = new URL(r.url()).pathname;
+      return (path === "/api/cart" && r.request().method() === "PUT") ||
+        (path.startsWith("/api/cart/items/") && r.request().method() === "DELETE");
+    }),
     page.locator("[data-remove-unavailable]").click()
   ]);
   assert.equal(removeResponse.status(), 200);

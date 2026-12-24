@@ -42,15 +42,37 @@
     window.location.href = "product.html?id=" + encodeURIComponent(id);
   }
 
+  function productNeedsChoice(product) {
+    const store = window.NissoStore;
+    if (store && typeof store.productNeedsChoice === "function") return store.productNeedsChoice(product);
+    const variants = Array.isArray(product && product.variants)
+      ? product.variants.filter((variant) => variant && variant.id && variant.isActive !== false)
+      : [];
+    if (variants.length > 1) return true;
+    if (variants.length === 1) return false;
+    return Boolean(product && Array.isArray(product.sizes) && product.sizes.length);
+  }
+
+  function quickAddVariant(product) {
+    const store = window.NissoStore;
+    if (store && typeof store.quickAddVariant === "function") return store.quickAddVariant(product);
+    const variants = Array.isArray(product && product.variants)
+      ? product.variants.filter((variant) => variant && variant.id && variant.isActive !== false)
+      : [];
+    return variants.length === 1 ? variants[0] : null;
+  }
+
   function addProduct(id) {
     const product = findProduct(id);
     if (!product) return;
-    if (product.sizes && product.sizes.length) {
+    if (productNeedsChoice(product)) {
       openProduct(id);
       return;
     }
+    const variant = quickAddVariant(product);
+    if (!variant) return;
     if (window.NissoStore && typeof window.NissoStore.addToCart === "function") {
-      window.NissoStore.addToCart(id, null, 1);
+      window.NissoStore.addToCart(id, null, 1, variant.id);
       return;
     }
     triggerGrid(id, "data-quick-add");
@@ -59,23 +81,29 @@
   function changeProductQty(id, delta) {
     const product = findProduct(id);
     if (!product) return;
-    if (product.sizes && product.sizes.length) {
+    if (productNeedsChoice(product)) {
       openProduct(id);
       return;
     }
+    const variant = quickAddVariant(product);
+    if (!variant) return;
     const store = window.NissoStore;
     if (!store) return;
+    const line = typeof store.getCartLine === "function" ? store.getCartLine(id, null, variant.id) : null;
     if (delta > 0) {
+      if (line && typeof store.setLineQty === "function") {
+        store.setLineQty(id, null, Math.min(99, line.qty + 1), variant.id);
+        return;
+      }
       if (typeof store.addToCart === "function") {
-        store.addToCart(id, null, 1);
+        store.addToCart(id, null, 1, variant.id);
         return;
       }
       triggerGrid(id, "data-card-plus");
       return;
     }
-    const line = typeof store.getCartLine === "function" ? store.getCartLine(id, null) : null;
     if (line && typeof store.setLineQty === "function") {
-      store.setLineQty(id, null, line.qty - 1);
+      store.setLineQty(id, null, Math.max(0, line.qty - 1), variant.id);
     } else {
       triggerGrid(id, "data-card-minus");
     }

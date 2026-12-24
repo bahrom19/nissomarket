@@ -47,6 +47,19 @@ async function ping(timeoutMs = 2500) {
   await getPool().query({ text: "SELECT 1", query_timeout: Math.max(1, Number(timeoutMs) || 2500) });
 }
 
+async function schemaMigrationState(version, timeoutMs = 2500) {
+  const result = await getPool().query({
+    text: `SELECT
+             (SELECT count(*)::int FROM public.schema_migrations) AS migration_count,
+             (SELECT max(version) FROM public.schema_migrations) AS latest_version,
+             (SELECT checksum_sha256 FROM public.schema_migrations WHERE version=$1) AS latest_checksum,
+             (SELECT bool_and(success) FROM public.schema_migrations) AS all_success`,
+    values: [version],
+    query_timeout: Math.max(1, Number(timeoutMs) || 2500)
+  });
+  return result.rows[0] || null;
+}
+
 function expectedUpdatedAtTime(value) {
   if (value === undefined || value === null || value === "") return null;
   if (typeof value !== "string") {
@@ -165,12 +178,32 @@ function homeConfig(metadata) {
   };
 }
 
+function publicVariant(row) {
+  return {
+    id: row.id,
+    variantKey: row.variant_key,
+    sku: row.sku,
+    sizeLabel: row.size_label == null ? "" : row.size_label,
+    unitLabel: row.unit_label || "",
+    price: row.price_minor == null ? null : Number(row.price_minor) / 100,
+    oldPrice: row.compare_at_price_minor == null ? null : Number(row.compare_at_price_minor) / 100,
+    isDefault: Boolean(row.is_default)
+  };
+}
+
 function publicProduct(row) {
   const price = Number(row.base_price_minor) / 100;
   const oldPrice = row.compare_at_price_minor == null ? null : Number(row.compare_at_price_minor) / 100;
   const home = homeConfig(row.metadata);
   const images = Array.isArray(row.images) ? row.images : [];
   const primaryImage = images.find((image) => image && image.isPrimary) || images[0] || null;
+  const activeVariants = (Array.isArray(row.variants) ? row.variants : [])
+    .map((variant, index) => ({ variant, index }))
+    .filter(({ variant }) => variant && variant.is_active === true);
+  activeVariants.sort((left, right) =>
+    (Number(Boolean(right.variant.is_default)) - Number(Boolean(left.variant.is_default))) ||
+    (left.index - right.index)
+  );
   return {
     id: row.legacy_id || row.id,
     name: row.name_ru,
@@ -190,6 +223,7 @@ function publicProduct(row) {
     details: Array.isArray(row.details) ? row.details : [],
     detailsKz: Array.isArray(row.details_kk) ? row.details_kk : [],
     sizes: [],
+    variants: activeVariants.map(({ variant }) => publicVariant(variant)),
     homeSections: home.homeSections,
     homeOrder: home.homeOrder
   };
@@ -200,7 +234,8 @@ function adminProduct(row) {
     ...publicProduct(row),
     status: row.status,
     categoryCode: row.category_code,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    variants: Array.isArray(row.variants) ? row.variants : []
   };
 }
 
@@ -216,7 +251,7 @@ function publicCategory(row) {
 }
 
 function adminCategory(row) {
-  return { ...publicCategory(row), isActive: Boolean(row.is_active) };
+  return { ...publicCategory(row), nameKz: row.name_kk || "", isActive: Boolean(row.is_active) };
 }
 
 const SELECT_COLUMNS = `
@@ -224,7 +259,7 @@ const SELECT_COLUMNS = `
   p.compare_at_price_minor, p.badge_code, p.metadata, p.updated_at, p.sale_unit,
   (SELECT v.unit_label
      FROM public.product_variants v
-    WHERE v.product_id=p.id AND v.store_id=p.store_id AND v.is_default
+    WHERE v.product_id=p.id AND v.store_id=p.store_id AND v.is_default AND v.is_active
     LIMIT 1) AS unit_label,
   pt.name AS name_ru, pt.description AS description_ru, pt.details,
   ptk.name AS name_kk, ptk.description AS description_kk, ptk.details AS details_kk,
@@ -243,12 +278,32 @@ const SELECT_COLUMNS = `
     )
       FROM public.product_images pimg
      WHERE pimg.product_id = p.id
-  ), '[]'::jsonb) AS images
+  ), '[]'::jsonb) AS images,
+  COALESCE((
+    SELECT jsonb_agg(
+      jsonb_build_object(
+        'id', v.id,
+        'product_id', v.product_id,
+        'variant_key', v.variant_key,
+        'sku', v.sku,
+        'size_label', COALESCE(v.size_label, ''),
+        'unit_label', COALESCE(v.unit_label, ''),
+        'price_minor', v.price_minor,
+        'compare_at_price_minor', v.compare_at_price_minor,
+        'is_active', v.is_active,
+        'is_default', v.is_default,
+        'updated_at', v.updated_at
+      )
+      ORDER BY v.is_default DESC, v.created_at ASC, v.id ASC
+    )
+      FROM public.product_variants v
+     WHERE v.product_id = p.id AND v.store_id = p.store_id
+  ), '[]'::jsonb) AS variants
 `;
 
 const CATEGORY_SELECT = `
   c.id, c.code, c.sort_order, c.show_on_home, c.is_active,
-  COALESCE(ct.name, c.code) AS name,
+  COALESCE(ct.name, c.code) AS name, ctk.name AS name_kk,
   (SELECT count(*)::int
      FROM public.products p
     WHERE p.store_id = c.store_id
@@ -308,6 +363,8 @@ async function listPublicCategories(storeId) {
        FROM public.categories c
        LEFT JOIN public.category_translations ct
          ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+       LEFT JOIN public.category_translations ctk
+         ON ctk.category_id=c.id AND ctk.store_id=c.store_id AND ctk.locale='kk'
       WHERE c.store_id=$1 AND c.is_active
       ORDER BY c.sort_order ASC, COALESCE(ct.name, c.code) ASC, c.id ASC`,
     [storeId]
@@ -321,6 +378,8 @@ async function listAdminCategories(storeId) {
        FROM public.categories c
        LEFT JOIN public.category_translations ct
          ON ct.category_id=c.id AND ct.store_id=c.store_id AND ct.locale='ru'
+       LEFT JOIN public.category_translations ctk
+         ON ctk.category_id=c.id AND ctk.store_id=c.store_id AND ctk.locale='kk'
       WHERE c.store_id=$1
       ORDER BY c.sort_order ASC, COALESCE(ct.name, c.code) ASC, c.id ASC`,
     [storeId]
@@ -331,6 +390,13 @@ async function listAdminCategories(storeId) {
 function normalizeCategoryName(value) {
   const name = text(value, 120);
   if (name.length < 2) throw Object.assign(new Error("Укажите название категории"), { status: 400 });
+  return name;
+}
+
+function normalizeOptionalCategoryNameKz(value) {
+  const name = text(value, 120);
+  if (!name) return "";
+  if (name.length < 2) throw Object.assign(new Error("Укажите название категории на казахском"), { status: 400 });
   return name;
 }
 
@@ -369,6 +435,7 @@ async function categoryNameExists(client, storeId, name, excludeId = null) {
 async function createCategory(storeId, body = {}) {
   if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
   const name = normalizeCategoryName(body.name);
+  const nameKz = normalizeOptionalCategoryNameKz(body.nameKz);
   const showOnHome = body.showOnHome === undefined
     ? true : normalizeCategoryBoolean(body.showOnHome, "Некорректное значение показа на главной");
   const isActive = body.isActive === undefined
@@ -397,9 +464,16 @@ async function createCategory(storeId, body = {}) {
     );
     await client.query(
       `INSERT INTO public.category_translations(category_id, store_id, locale, name, slug)
-       VALUES ($1,$2,'ru',$3,$4),($1,$2,'kk',$3,$4)`,
+       VALUES ($1,$2,'ru',$3,$4)`,
       [id, storeId, name, code]
     );
+    if (nameKz) {
+      await client.query(
+        `INSERT INTO public.category_translations(category_id, store_id, locale, name, slug)
+         VALUES ($1,$2,'kk',$3,$4)`,
+        [id, storeId, nameKz, code]
+      );
+    }
     await client.query("COMMIT");
     const categories = await listAdminCategories(storeId);
     return { category: categories.find((item) => item.id === id), categories };
@@ -414,6 +488,7 @@ async function createCategory(storeId, body = {}) {
 async function updateCategory(storeId, id, body = {}) {
   if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
   const name = body.name === undefined ? null : normalizeCategoryName(body.name);
+  const nameKz = body.nameKz === undefined ? null : (normalizeOptionalCategoryNameKz(body.nameKz) || null);
   const sortOrder = categorySortProvided(body.sortOrder) ? normalizeCategorySortOrder(body.sortOrder) : null;
   const showOnHome = body.showOnHome === undefined
     ? null : normalizeCategoryBoolean(body.showOnHome, "Некорректное значение показа на главной");
@@ -423,7 +498,7 @@ async function updateCategory(storeId, id, body = {}) {
   try {
     await client.query("BEGIN");
     const current = await client.query(
-      `SELECT c.id, c.sort_order, c.show_on_home, c.is_active
+      `SELECT c.id, c.code, c.sort_order, c.show_on_home, c.is_active
          FROM public.categories c
         WHERE c.store_id=$1 AND c.id=$2
         FOR UPDATE`,
@@ -448,6 +523,14 @@ async function updateCategory(storeId, id, body = {}) {
             SET name=$3
           WHERE category_id=$1 AND store_id=$2 AND locale='ru'`,
         [id, storeId, name]
+      );
+    }
+    if (nameKz !== null) {
+      await client.query(
+        `INSERT INTO public.category_translations(category_id, store_id, locale, name, slug)
+         VALUES ($1,$2,'kk',$3,$4)
+         ON CONFLICT (category_id, locale) DO UPDATE SET name=EXCLUDED.name`,
+        [id, storeId, nameKz, current.rows[0].code]
       );
     }
     await client.query("COMMIT");
@@ -581,6 +664,14 @@ function normalizeInput(body) {
   const details = Array.isArray(body.details)
     ? body.details.map((item) => text(item, 300)).filter(Boolean).slice(0, 30)
     : [];
+  const nameKz = text(body.nameKz, 200);
+  const descriptionKz = text(body.descriptionKz, 4000);
+  const detailsKz = Array.isArray(body.detailsKz)
+    ? body.detailsKz.map((item) => text(item, 300)).filter(Boolean).slice(0, 30)
+    : [];
+  if (nameKz && nameKz.length < 2) {
+    throw Object.assign(new Error("Укажите название товара на казахском"), { status: 400 });
+  }
   const badge = text(body.badge, 40);
   const color = text(body.color || body.unit || body.packageLabel, 80);
   const saleUnit = normalizeSaleUnit(body.saleUnit !== undefined ? body.saleUnit : body.sale_unit);
@@ -606,7 +697,7 @@ function normalizeInput(body) {
   if (oldPriceMinor !== null && oldPriceMinor < priceMinor) {
     throw Object.assign(new Error("Старая цена не может быть меньше текущей"), { status: 400 });
   }
-  return { name, category, description, details, badge, color, saleUnit, unitLabel, image, images: parsedImages, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
+  return { name, nameKz, category, description, descriptionKz, details, detailsKz, badge, color, saleUnit, unitLabel, image, images: parsedImages, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
 }
 
 /*
@@ -707,16 +798,69 @@ async function upsert(storeId, body, legacyIdOverride) {
          name=EXCLUDED.name, slug=EXCLUDED.slug, description=EXCLUDED.description, details=EXCLUDED.details`,
       [productId, storeId, data.name, legacyId, data.description, JSON.stringify(data.details)]
     );
-    await client.query(
-      `INSERT INTO public.product_variants(store_id, product_id, variant_key, size_label, sku,
-        price_minor, compare_at_price_minor, unit_label, is_default, is_active)
-       VALUES ($1,$2,'default',$3,$4,$5,$6,$7,true,true)
-       ON CONFLICT (product_id, variant_key) DO UPDATE SET
-         size_label=EXCLUDED.size_label, price_minor=EXCLUDED.price_minor,
-         compare_at_price_minor=EXCLUDED.compare_at_price_minor,
-         unit_label=EXCLUDED.unit_label, is_active=true`,
-      [storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+    // KZ content is optional and field-wise non-destructive: an empty field keeps
+    // the stored KZ value, and no KZ row is created when no KZ content was supplied.
+    const hasKzInput = Boolean(data.nameKz || data.descriptionKz || data.detailsKz.length);
+    const existingKzResult = await client.query(
+      "SELECT name, slug, description, details FROM public.product_translations WHERE product_id=$1 AND store_id=$2 AND locale='kk'",
+      [productId, storeId]
     );
+    const existingKz = existingKzResult.rows[0] || null;
+    if (!existingKz && hasKzInput && !data.nameKz) {
+      throw Object.assign(new Error("Укажите название товара на казахском"), { status: 400 });
+    }
+    if (hasKzInput) {
+      const kzName = data.nameKz || (existingKz && existingKz.name) || "";
+      const kzDescription = data.descriptionKz || (existingKz && existingKz.description) || "";
+      const kzDetails = data.detailsKz.length
+        ? data.detailsKz
+        : (existingKz && Array.isArray(existingKz.details) ? existingKz.details : []);
+      const kzSlug = (existingKz && existingKz.slug) || `${legacyId}-kk`;
+      await client.query(
+        `INSERT INTO public.product_translations(product_id, store_id, locale, name, slug, description, details)
+         VALUES ($1,$2,'kk',$3,$4,$5,$6::jsonb)
+         ON CONFLICT (product_id, locale) DO UPDATE SET
+           name=EXCLUDED.name, description=EXCLUDED.description, details=EXCLUDED.details`,
+        [productId, storeId, kzName, kzSlug, kzDescription, JSON.stringify(kzDetails)]
+      );
+    }
+    if (existing.rows[0]) {
+      // Product form updates the current default variant, not an arbitrary
+      // variant_key='default' row. This protects non-default variants after a
+      // default switch.
+      const currentDefault = await client.query(
+        "SELECT id FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default FOR UPDATE",
+        [productId, storeId]
+      );
+      if (currentDefault.rows[0]) {
+        await client.query(
+          `UPDATE public.product_variants
+              SET size_label=$3, price_minor=$4, compare_at_price_minor=$5, unit_label=$6,
+                  is_active=true, updated_at=now()
+            WHERE id=$1 AND store_id=$2`,
+          [currentDefault.rows[0].id, storeId, data.color, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+        );
+      } else {
+        await client.query(
+          `INSERT INTO public.product_variants(store_id, product_id, variant_key, size_label, sku,
+            price_minor, compare_at_price_minor, unit_label, is_default, is_active)
+           VALUES ($1,$2,'default',$3,$4,$5,$6,$7,true,true)
+           ON CONFLICT (product_id, variant_key) DO UPDATE SET
+             size_label=EXCLUDED.size_label, price_minor=EXCLUDED.price_minor,
+             compare_at_price_minor=EXCLUDED.compare_at_price_minor,
+             unit_label=EXCLUDED.unit_label, is_default=true, is_active=true,
+             updated_at=now()`,
+          [storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+        );
+      }
+    } else {
+      await client.query(
+        `INSERT INTO public.product_variants(store_id, product_id, variant_key, size_label, sku,
+          price_minor, compare_at_price_minor, unit_label, is_default, is_active)
+         VALUES ($1,$2,'default',$3,$4,$5,$6,$7,true,true)`,
+        [storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+      );
+    }
     if (data.image) {
       const info = imageInfo(data.image);
       const position = await client.query(
@@ -958,6 +1102,354 @@ async function deleteProductImage(storeId, legacyId, imageId) {
   }
 }
 
+
+const VARIANT_SELECT = `
+  v.id, v.product_id, v.variant_key, v.sku, v.size_label, v.unit_label,
+  v.price_minor, v.compare_at_price_minor, v.is_active, v.is_default,
+  v.created_at, v.updated_at
+`;
+
+function variantPayload(row) {
+  return {
+    id: row.id,
+    product_id: row.product_id,
+    variant_key: row.variant_key,
+    sku: row.sku,
+    size_label: row.size_label == null ? "" : row.size_label,
+    unit_label: row.unit_label || "",
+    price_minor: row.price_minor == null ? null : Number(row.price_minor),
+    compare_at_price_minor: row.compare_at_price_minor == null ? null : Number(row.compare_at_price_minor),
+    is_active: Boolean(row.is_active),
+    is_default: Boolean(row.is_default),
+    updated_at: row.updated_at
+  };
+}
+
+function variantInputValue(body, snake, camel) {
+  if (Object.prototype.hasOwnProperty.call(body, snake)) return body[snake];
+  if (Object.prototype.hasOwnProperty.call(body, camel)) return body[camel];
+  return undefined;
+}
+
+function variantInputProvided(body, snake, camel) {
+  return Object.prototype.hasOwnProperty.call(body, snake) || Object.prototype.hasOwnProperty.call(body, camel);
+}
+
+function normalizeVariantMinor(value, label, { nullable = false } = {}) {
+  if (nullable && (value === null || value === "")) return null;
+  const number = Number(value);
+  if (value === null || value === "" || !Number.isSafeInteger(number) || number < 0) {
+    throw Object.assign(new Error(label), { status: 400 });
+  }
+  return number;
+}
+
+function normalizeVariantBoolean(value, label) {
+  if (typeof value !== "boolean") throw Object.assign(new Error(label), { status: 400 });
+  return value;
+}
+
+function normalizeVariantInput(body, { create = false, current = null } = {}) {
+  if (!body || typeof body !== "object") throw Object.assign(new Error("Некорректное тело"), { status: 400 });
+  let variantKey = current ? current.variant_key : "";
+  if (variantInputProvided(body, "variant_key", "variantKey")) {
+    variantKey = text(variantInputValue(body, "variant_key", "variantKey"), 80);
+    if (!variantKey) throw Object.assign(new Error("Укажите ключ варианта"), { status: 400 });
+  }
+  if (create && !variantKey) throw Object.assign(new Error("Укажите ключ варианта"), { status: 400 });
+
+  let sku = current ? current.sku : "";
+  if (variantInputProvided(body, "sku", "sku")) {
+    sku = text(variantInputValue(body, "sku", "sku"), 120);
+    if (!sku) throw Object.assign(new Error("Укажите SKU варианта"), { status: 400 });
+  }
+  if (create && !sku) throw Object.assign(new Error("Укажите SKU варианта"), { status: 400 });
+
+  let sizeLabel = current ? (current.size_label || "") : "";
+  if (variantInputProvided(body, "size_label", "sizeLabel")) {
+    sizeLabel = text(variantInputValue(body, "size_label", "sizeLabel"), 80);
+  }
+
+  let unitLabel = current ? (current.unit_label || "") : "";
+  if (variantInputProvided(body, "unit_label", "unitLabel")) {
+    const rawUnit = text(variantInputValue(body, "unit_label", "unitLabel"), 40);
+    if (!rawUnit) throw Object.assign(new Error("Укажите единицу учёта"), { status: 400 });
+    const normalizedUnit = normalizeUnitLabel(rawUnit);
+    if (!normalizedUnit) throw Object.assign(new Error("Некорректная единица учёта"), { status: 400 });
+    unitLabel = normalizedUnit;
+  }
+  if (create && !unitLabel) throw Object.assign(new Error("Укажите единицу учёта"), { status: 400 });
+  if (create && !SALE_UNIT_LABEL_VALUES.includes(unitLabel)) {
+    throw Object.assign(new Error("Некорректная единица учёта"), { status: 400 });
+  }
+
+  let priceMinor = current && current.price_minor != null ? Number(current.price_minor) : null;
+  if (variantInputProvided(body, "price_minor", "priceMinor")) {
+    priceMinor = normalizeVariantMinor(
+      variantInputValue(body, "price_minor", "priceMinor"),
+      "Некорректная цена варианта"
+    );
+  }
+  if (priceMinor === null) throw Object.assign(new Error("Укажите цену варианта"), { status: 400 });
+
+  let compareAtPriceMinor = current && current.compare_at_price_minor != null
+    ? Number(current.compare_at_price_minor)
+    : null;
+  if (variantInputProvided(body, "compare_at_price_minor", "compareAtPriceMinor")) {
+    compareAtPriceMinor = normalizeVariantMinor(
+      variantInputValue(body, "compare_at_price_minor", "compareAtPriceMinor"),
+      "Некорректная старая цена варианта",
+      { nullable: true }
+    );
+  }
+  if (compareAtPriceMinor !== null && compareAtPriceMinor < priceMinor) {
+    throw Object.assign(new Error("Старая цена варианта не может быть меньше текущей"), { status: 400 });
+  }
+
+  let isActive = current ? Boolean(current.is_active) : true;
+  if (variantInputProvided(body, "is_active", "isActive")) {
+    isActive = normalizeVariantBoolean(
+      variantInputValue(body, "is_active", "isActive"),
+      "Некорректный статус варианта"
+    );
+  }
+  let isDefault = current ? Boolean(current.is_default) : false;
+  if (variantInputProvided(body, "is_default", "isDefault")) {
+    isDefault = normalizeVariantBoolean(
+      variantInputValue(body, "is_default", "isDefault"),
+      "Некорректный признак основного варианта"
+    );
+  }
+
+  return { variantKey, sku, sizeLabel, unitLabel, priceMinor, compareAtPriceMinor, isActive, isDefault };
+}
+
+function variantDbError(error) {
+  if (!error || error.code !== "23505") return error;
+  const constraint = String(error.constraint || "");
+  if (constraint.includes("one_default")) {
+    return Object.assign(new Error("У товара уже есть основной вариант"), { status: 409, code: "VARIANT_DEFAULT_CONFLICT" });
+  }
+  if (constraint.includes("sku")) {
+    return Object.assign(new Error("SKU уже используется"), { status: 409, code: "SKU_CONFLICT" });
+  }
+  if (constraint.includes("variant_key")) {
+    return Object.assign(new Error("Вариант с таким ключом уже существует"), { status: 409, code: "VARIANT_KEY_CONFLICT" });
+  }
+  return error;
+}
+
+async function productForVariantAdmin(client, storeId, legacyId, { lock = true } = {}) {
+  const result = await client.query(
+    `SELECT id, store_id, legacy_id, base_price_minor, compare_at_price_minor, package_label, sale_unit
+       FROM public.products
+      WHERE store_id=$1 AND legacy_id=$2${lock ? " FOR UPDATE" : ""}`,
+    [storeId, legacyId]
+  );
+  if (!result.rows[0]) throw Object.assign(new Error("Товар не найден"), { status: 404, code: "PRODUCT_NOT_FOUND" });
+  return result.rows[0];
+}
+
+async function variantRowsForProduct(client, productId, storeId, { lock = false } = {}) {
+  const result = await client.query(
+    `SELECT ${VARIANT_SELECT}
+       FROM public.product_variants v
+      WHERE v.product_id=$1 AND v.store_id=$2
+      ORDER BY v.is_default DESC, v.created_at ASC, v.id ASC${lock ? " FOR UPDATE" : ""}`,
+    [productId, storeId]
+  );
+  return result.rows;
+}
+
+async function assertVariantUniqueness(client, storeId, productId, variantKey, sku, excludeId = null) {
+  const key = await client.query(
+    `SELECT id FROM public.product_variants
+      WHERE product_id=$1 AND variant_key=$2 AND ($3::uuid IS NULL OR id<>$3)
+      LIMIT 1`,
+    [productId, variantKey, excludeId]
+  );
+  if (key.rowCount) {
+    throw Object.assign(new Error("Вариант с таким ключом уже существует"), { status: 409, code: "VARIANT_KEY_CONFLICT" });
+  }
+  const code = await client.query(
+    `SELECT id FROM public.product_variants
+      WHERE store_id=$1 AND sku=$2 AND ($3::uuid IS NULL OR id<>$3)
+      LIMIT 1`,
+    [storeId, sku, excludeId]
+  );
+  if (code.rowCount) {
+    throw Object.assign(new Error("SKU уже используется"), { status: 409, code: "SKU_CONFLICT" });
+  }
+}
+
+function saleUnitForVariantLabel(unitLabel) {
+  const found = Object.entries(SALE_UNIT_LABELS).find(([, label]) => label === unitLabel);
+  return found ? found[0] : null;
+}
+
+async function syncProductFromDefaultVariant(client, product, variant) {
+  if (!variant || !variant.is_default) return;
+  if (variant.price_minor == null) {
+    throw Object.assign(new Error("У основного варианта должна быть цена"), { status: 400 });
+  }
+  const saleUnit = saleUnitForVariantLabel(variant.unit_label || "") || product.sale_unit;
+  if (!saleUnit) throw Object.assign(new Error("Некорректная единица учёта варианта"), { status: 400 });
+  await client.query(
+    `UPDATE public.products
+        SET base_price_minor=$3, compare_at_price_minor=$4, package_label=$5,
+            sale_unit=$6, updated_at=now()
+      WHERE id=$1 AND store_id=$2`,
+    [product.id, product.store_id, variant.price_minor, variant.compare_at_price_minor, variant.size_label || null, saleUnit]
+  );
+}
+
+async function makeVariantDefault(client, product, target) {
+  await client.query(
+    "UPDATE public.product_variants SET is_default=false WHERE product_id=$1 AND store_id=$2",
+    [target.product_id, product.store_id]
+  );
+  await client.query(
+    "UPDATE public.product_variants SET is_default=true, updated_at=now() WHERE id=$1 AND store_id=$2",
+    [target.id, product.store_id]
+  );
+  await syncProductFromDefaultVariant(client, product, { ...target, is_default: true });
+}
+
+async function listProductVariants(storeId, legacyId) {
+  const client = await getPool().connect();
+  try {
+    const product = await productForVariantAdmin(client, storeId, legacyId, { lock: false });
+    const rows = await variantRowsForProduct(client, product.id, storeId);
+    return { variants: rows.map(variantPayload) };
+  } finally {
+    client.release();
+  }
+}
+
+async function createProductVariant(storeId, legacyId, body) {
+  const data = normalizeVariantInput(body, { create: true });
+  if (data.isDefault && !data.isActive) {
+    throw Object.assign(new Error("Нельзя назначить неактивный вариант основным"), { status: 400 });
+  }
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const product = await productForVariantAdmin(client, storeId, legacyId);
+    const variants = await variantRowsForProduct(client, product.id, storeId, { lock: true });
+    if (!data.isDefault && !variants.some((variant) => variant.is_default)) {
+      throw Object.assign(new Error("Сначала назначьте основной вариант"), { status: 409 });
+    }
+    await assertVariantUniqueness(client, storeId, product.id, data.variantKey, data.sku);
+    const inserted = await client.query(
+      `INSERT INTO public.product_variants(
+         store_id, product_id, variant_key, size_label, sku, price_minor,
+         compare_at_price_minor, unit_label, is_default, is_active
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,false,$9)
+       RETURNING ${VARIANT_SELECT.replace(/\bv\./g, "")}`,
+      [storeId, product.id, data.variantKey, data.sizeLabel || null, data.sku, data.priceMinor, data.compareAtPriceMinor, data.unitLabel, data.isActive]
+    );
+    let target = inserted.rows[0];
+    if (data.isDefault) {
+      await makeVariantDefault(client, product, target);
+      target = { ...target, is_default: true };
+    }
+    const updatedRows = await variantRowsForProduct(client, product.id, storeId);
+    await client.query("COMMIT");
+    const updated = updatedRows.find((row) => row.id === target.id) || target;
+    return { variant: variantPayload(updated), variants: updatedRows.map(variantPayload) };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw variantDbError(error);
+  } finally {
+    client.release();
+  }
+}
+
+async function updateProductVariant(storeId, legacyId, variantId, body) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const product = await productForVariantAdmin(client, storeId, legacyId);
+    const variants = await variantRowsForProduct(client, product.id, storeId, { lock: true });
+    const current = variants.find((variant) => variant.id === variantId);
+    if (!current) throw Object.assign(new Error("Вариант не найден"), { status: 404, code: "VARIANT_NOT_FOUND" });
+    const data = normalizeVariantInput(body, { current });
+    await assertVariantUniqueness(client, storeId, product.id, data.variantKey, data.sku, current.id);
+
+    if (current.is_default && data.isDefault === false) {
+      throw Object.assign(new Error("Нельзя снять статус основного варианта без назначения другого"), { status: 409 });
+    }
+    if (current.is_default && data.isActive === false) {
+      throw Object.assign(new Error("Нельзя деактивировать основной вариант, пока не назначен другой активный основной"), { status: 409 });
+    }
+    const switchingDefault = !current.is_default && data.isDefault === true;
+    if (switchingDefault && !data.isActive) {
+      throw Object.assign(new Error("Нельзя назначить неактивный вариант основным"), { status: 400 });
+    }
+
+    await client.query(
+      `UPDATE public.product_variants
+          SET variant_key=$3, sku=$4, size_label=$5, unit_label=$6,
+              price_minor=$7, compare_at_price_minor=$8, is_active=$9,
+              is_default=$10, updated_at=now()
+        WHERE id=$1 AND store_id=$2`,
+      [
+        current.id, storeId, data.variantKey, data.sku, data.sizeLabel || null,
+        data.unitLabel, data.priceMinor, data.compareAtPriceMinor, data.isActive,
+        switchingDefault ? false : current.is_default
+      ]
+    );
+    if (switchingDefault) {
+      await client.query(
+        "UPDATE public.product_variants SET is_default=false WHERE product_id=$1 AND store_id=$2 AND id<>$3",
+        [product.id, storeId, current.id]
+      );
+      await client.query(
+        "UPDATE public.product_variants SET is_default=true, updated_at=now() WHERE id=$1 AND store_id=$2",
+        [current.id, storeId]
+      );
+      data.isDefault = true;
+    }
+    const updatedRows = await variantRowsForProduct(client, product.id, storeId);
+    const updated = updatedRows.find((row) => row.id === current.id) || { ...current, ...data, is_default: data.isDefault };
+    if (updated.is_default) await syncProductFromDefaultVariant(client, product, updated);
+    await client.query("COMMIT");
+    return { variant: variantPayload(updated), variants: updatedRows.map(variantPayload) };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw variantDbError(error);
+  } finally {
+    client.release();
+  }
+}
+
+async function deactivateProductVariant(storeId, legacyId, variantId) {
+  const client = await getPool().connect();
+  try {
+    await client.query("BEGIN");
+    const product = await productForVariantAdmin(client, storeId, legacyId);
+    const variants = await variantRowsForProduct(client, product.id, storeId, { lock: true });
+    const current = variants.find((variant) => variant.id === variantId);
+    if (!current) throw Object.assign(new Error("Вариант не найден"), { status: 404, code: "VARIANT_NOT_FOUND" });
+    if (current.is_default) {
+      throw Object.assign(new Error("Нельзя деактивировать основной вариант, пока не назначен другой активный основной"), { status: 409 });
+    }
+    await client.query(
+      "UPDATE public.product_variants SET is_active=false, updated_at=now() WHERE id=$1 AND store_id=$2",
+      [current.id, storeId]
+    );
+    const updatedRows = await variantRowsForProduct(client, product.id, storeId);
+    const updated = updatedRows.find((row) => row.id === current.id);
+    await client.query("COMMIT");
+    return { variant: variantPayload(updated), variants: updatedRows.map(variantPayload) };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw variantDbError(error);
+  } finally {
+    client.release();
+  }
+}
+
 async function archive(storeId, legacyId) {
   const result = await getPool().query(
     "UPDATE public.products SET status='archived', updated_at=now() WHERE store_id=$1 AND legacy_id=$2 RETURNING id",
@@ -970,9 +1462,10 @@ async function archive(storeId, legacyId) {
 async function close() { if (pool) await pool.end(); }
 
 module.exports = {
-  ping, poolStats, listPublic, listAdmin, listPublicCategories, listAdminCategories,
+  ping, schemaMigrationState, poolStats, listPublic, listAdmin, listPublicCategories, listAdminCategories,
   createCategory, updateCategory, upsert, archive, close, imagePath, imageInfo, normalizeInput,
   addProductImage, setPrimaryProductImage, reorderProductImages, deleteProductImage,
+  listProductVariants, createProductVariant, updateProductVariant, deactivateProductVariant,
   categoryFor, publicProduct, adminProduct, moneyToMinor, slugifyProductId, transliterateCyrillic,
   SALE_UNIT_LABELS
 };

@@ -2857,3 +2857,619 @@ test("product package and sale unit display separately in catalog, search and pr
     await context.close();
   }
 });
+
+test("admin product KZ content is loaded, independently saved and searchable", async () => {
+  const suffix = fx.uid("admin-kz");
+  const ruName = `Админ KZ RU ${suffix}`;
+  const kzName = `Әкімші KZ ${suffix}`;
+  const kzNameUpdated = `${kzName} жаңартылды`;
+  let internalId = null;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await loginAdminUi(page);
+    await page.locator("[data-add-product]").first().click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    await page.fill("#productName", ruName);
+    await page.fill("#productNameKz", kzName);
+    await page.selectOption("#productCategory", category.code);
+    await page.fill("#productUnit", "500 г");
+    await page.selectOption("#productSaleUnit", "package");
+    await page.fill("#productPrice", "123");
+    await page.fill("#productDescription", "RU description");
+    await page.fill("#productDescriptionKz", "KZ description");
+    await page.fill("#productDetails", "RU detail");
+    await page.fill("#productDetailsKz", "KZ detail");
+    await page.click("[data-save-product]");
+    await page.waitForFunction(() => {
+      const modal = document.querySelector("[data-form-modal]");
+      const error = document.querySelector("[data-form-error]");
+      return !modal.classList.contains("is-open") || (error && !error.hidden);
+    }, null, { timeout: 10000 });
+    assert.equal(await page.locator("[data-form-modal]").evaluate((el) => el.classList.contains("is-open")), false);
+
+    const record = (await admin.query(
+      `SELECT p.id, p.legacy_id, pt.name AS name_ru, ptk.name AS name_kk, ptk.description AS description_kk, ptk.details AS details_kk
+         FROM public.products p
+         JOIN public.product_translations pt ON pt.product_id=p.id AND pt.locale='ru'
+         JOIN public.product_translations ptk ON ptk.product_id=p.id AND ptk.locale='kk'
+        WHERE pt.name=$1`,
+      [ruName]
+    )).rows[0];
+    assert.ok(record, "product with KZ translation exists");
+    internalId = record.id;
+    const legacyId = record.legacy_id;
+    assert.equal(record.name_kk, kzName);
+    assert.equal(record.description_kk, "KZ description");
+    assert.deepEqual(record.details_kk, ["KZ detail"]);
+
+    const row = page.locator(`[data-admin-product="${legacyId}"]`);
+    await page.fill("[data-admin-search]", kzName);
+    await row.waitFor({ state: "visible" });
+    await row.locator("[data-edit]").click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.inputValue("#productNameKz"), kzName);
+    assert.equal(await page.inputValue("#productDescriptionKz"), "KZ description");
+    assert.equal(await page.inputValue("#productDetailsKz"), "KZ detail");
+
+    // Clearing KZ while editing RU must preserve the stored KZ translation.
+    await page.fill("#productName", `${ruName} обновлён`);
+    await page.fill("#productNameKz", "");
+    await page.fill("#productDescriptionKz", "");
+    await page.fill("#productDetailsKz", "");
+    await page.click("[data-save-product]");
+    await page.waitForFunction(() => !document.querySelector("[data-form-modal]").classList.contains("is-open"), null, { timeout: 10000 });
+    let kz = (await admin.query(
+      "SELECT name, description, details FROM public.product_translations WHERE product_id=$1 AND locale='kk'",
+      [internalId]
+    )).rows[0];
+    assert.equal(kz.name, kzName);
+    assert.equal(kz.description, "KZ description");
+    assert.deepEqual(kz.details, ["KZ detail"]);
+
+    // Editing only KZ name preserves RU content and the KZ description/details.
+    await page.fill("[data-admin-search]", kzName);
+    await row.waitFor({ state: "visible" });
+    await row.locator("[data-edit]").click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    await page.fill("#productNameKz", kzNameUpdated);
+    await page.click("[data-save-product]");
+    await page.waitForFunction(() => !document.querySelector("[data-form-modal]").classList.contains("is-open"), null, { timeout: 10000 });
+    const content = (await admin.query(
+      `SELECT pt.name AS ru_name, ptk.name AS kk_name, ptk.description AS kk_description, ptk.details AS kk_details
+         FROM public.products p
+         JOIN public.product_translations pt ON pt.product_id=p.id AND pt.locale='ru'
+         JOIN public.product_translations ptk ON ptk.product_id=p.id AND ptk.locale='kk'
+        WHERE p.id=$1`,
+      [internalId]
+    )).rows[0];
+    assert.equal(content.ru_name, `${ruName} обновлён`);
+    assert.equal(content.kk_name, kzNameUpdated);
+    assert.equal(content.kk_description, "KZ description");
+    assert.deepEqual(content.kk_details, ["KZ detail"]);
+
+    await page.fill("[data-admin-search]", kzNameUpdated);
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => window.NissoI18n && window.NissoI18n.isKz());
+    await row.waitFor({ state: "visible" });
+    assert.match(await row.locator(".admin-product-main strong").innerText(), new RegExp(kzNameUpdated.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    if (internalId) await fx.deleteProduct(admin, internalId);
+    await context.close();
+  }
+});
+
+test("admin category KZ name is loaded and saved independently", async () => {
+  const suffix = fx.uid("admin-cat-kz");
+  const ruName = `Категория KZ RU ${suffix}`;
+  const kzName = `Санат KZ ${suffix}`;
+  const kzNameUpdated = `${kzName} жаңартылды`;
+  let categoryId = null;
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await loginAdminUi(page);
+    await page.goto(`${app.base}/admin-categories.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-categories-app]:not([hidden])").waitFor({ state: "visible" });
+    await page.fill('[data-category-create] input[name="name"]', ruName);
+    await page.fill('[data-category-create] input[name="nameKz"]', kzName);
+    await page.click('[data-category-create] button[type="submit"]');
+    await page.waitForFunction((value) =>
+      Array.from(document.querySelectorAll("[data-category-name]")).some((input) => input.value === value), ruName);
+    const categories = (await admin.query(
+      "SELECT c.id FROM public.categories c JOIN public.category_translations ct ON ct.category_id=c.id AND ct.locale='ru' WHERE c.store_id=$1 AND ct.name=$2",
+      [fx.STORE_ID, ruName]
+    )).rows;
+    assert.equal(categories.length, 1);
+    categoryId = categories[0].id;
+    let row = page.locator(`[data-category-row="${categoryId}"]`);
+    await row.locator("[data-category-name-kz]").waitFor({ state: "visible" });
+    assert.equal(await row.locator("[data-category-name-kz]").inputValue(), kzName);
+
+    await row.locator("[data-category-name]").fill(`${ruName} обновлена`);
+    const ruPatch = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/admin/categories/${categoryId}`) && response.request().method() === "PATCH");
+    await row.locator("[data-category-save]").click();
+    assert.equal((await ruPatch).status(), 200);
+    await page.waitForFunction(() => document.querySelector("[data-categories-status]")?.textContent.includes("Категория сохранена"));
+    let translations = (await admin.query(
+      "SELECT locale, name FROM public.category_translations WHERE category_id=$1 ORDER BY locale",
+      [categoryId]
+    )).rows;
+    assert.equal(translations.find((entry) => entry.locale === "ru").name, `${ruName} обновлена`);
+    assert.equal(translations.find((entry) => entry.locale === "kk").name, kzName);
+
+    row = page.locator(`[data-category-row="${categoryId}"]`);
+    await row.locator("[data-category-name-kz]").fill(kzNameUpdated);
+    const kzPatch = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/admin/categories/${categoryId}`) && response.request().method() === "PATCH");
+    await row.locator("[data-category-save]").click();
+    assert.equal((await kzPatch).status(), 200);
+    await page.waitForFunction(() => document.querySelector("[data-categories-status]")?.textContent.includes("Категория сохранена"));
+    translations = (await admin.query(
+      "SELECT locale, name FROM public.category_translations WHERE category_id=$1 ORDER BY locale",
+      [categoryId]
+    )).rows;
+    assert.equal(translations.find((entry) => entry.locale === "ru").name, `${ruName} обновлена`);
+    assert.equal(translations.find((entry) => entry.locale === "kk").name, kzNameUpdated);
+
+    row = page.locator(`[data-category-row="${categoryId}"]`);
+    await row.locator("[data-category-name-kz]").fill("");
+    const emptyKzPatch = page.waitForResponse((response) =>
+      response.url().endsWith(`/api/admin/categories/${categoryId}`) && response.request().method() === "PATCH");
+    await row.locator("[data-category-save]").click();
+    assert.equal((await emptyKzPatch).status(), 200);
+    await page.waitForFunction(() => document.querySelector("[data-categories-status]")?.textContent.includes("Категория сохранена"));
+    translations = (await admin.query(
+      "SELECT locale, name FROM public.category_translations WHERE category_id=$1 ORDER BY locale",
+      [categoryId]
+    )).rows;
+    assert.equal(translations.find((entry) => entry.locale === "kk").name, kzNameUpdated);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    if (categoryId) await fx.deleteCategory(admin, categoryId);
+    await context.close();
+  }
+});
+
+test("admin variant section supports add, edit, default switch, deactivation and API errors", async () => {
+  const suffix = fx.uid("admin-variant");
+  const product = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Variants UI ${suffix}`,
+    priceMinor: 12345
+  });
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='шт', size_label='1 шт' WHERE product_id=$1 AND is_default",
+    [product.id]
+  );
+  await admin.query(
+    "UPDATE public.products SET package_label='1 шт', sale_unit='piece' WHERE id=$1",
+    [product.id]
+  );
+  const initialDefault = (await admin.query(
+    "SELECT id FROM public.product_variants WHERE product_id=$1 AND is_default",
+    [product.id]
+  )).rows[0];
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await loginAdminUi(page);
+    await page.locator(`[data-admin-product="${product.legacyId}"]`).waitFor({ state: "visible" });
+    await page.locator(`[data-admin-product="${product.legacyId}"] [data-edit]`).click();
+    await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
+    const section = page.locator("[data-variants-section]");
+    await section.waitFor({ state: "visible" });
+    const defaultRow = page.locator(`[data-variant-row="${initialDefault.id}"]`);
+    await defaultRow.waitFor({ state: "visible" });
+    assert.equal(await defaultRow.locator("[data-variant-default]").count(), 0);
+    assert.equal(await defaultRow.locator("[data-variant-deactivate]").count(), 0);
+
+    await section.locator("[data-variant-add]").click();
+    await page.locator("[data-variant-modal].is-open").waitFor({ state: "visible" });
+    const variantKey = `v-${suffix}`;
+    const variantSku = `SKU-${suffix}`;
+    await page.fill("#variantKey", variantKey);
+    await page.fill("#variantSku", variantSku);
+    await page.fill("#variantSizeLabel", "500 г");
+    await page.selectOption("#variantUnitLabel", "упаковка");
+    await page.fill("#variantPrice", "150");
+    await page.fill("#variantComparePrice", "180");
+    await page.click("[data-variant-submit]");
+    await page.waitForFunction(() => !document.querySelector("[data-variant-modal]").classList.contains("is-open"), null, { timeout: 10000 });
+    const created = (await admin.query(
+      "SELECT id, is_default FROM public.product_variants WHERE product_id=$1 AND variant_key=$2",
+      [product.id, variantKey]
+    )).rows[0];
+    assert.ok(created);
+    assert.equal(created.is_default, false);
+    const createdRow = page.locator(`[data-variant-row="${created.id}"]`);
+    await createdRow.waitFor({ state: "visible" });
+
+    await createdRow.locator("[data-variant-edit]").click();
+    await page.locator("[data-variant-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.inputValue("#variantKey"), variantKey);
+    assert.equal(await page.inputValue("#variantSku"), variantSku);
+    assert.equal(await page.inputValue("#variantPrice"), "150");
+    await page.fill("#variantPrice", "155");
+    await page.click("[data-variant-submit]");
+    await page.waitForFunction(() => !document.querySelector("[data-variant-modal]").classList.contains("is-open"), null, { timeout: 10000 });
+    const edited = (await admin.query(
+      "SELECT price_minor FROM public.product_variants WHERE id=$1",
+      [created.id]
+    )).rows[0];
+    assert.equal(Number(edited.price_minor), 15500);
+
+    await createdRow.locator("[data-variant-default]").click();
+    await page.waitForFunction((id) => {
+      const row = document.querySelector(`[data-variant-row="${id}"]`);
+      return row && row.querySelector(".admin-variant-badge.is-default");
+    }, created.id);
+    const defaults = (await admin.query(
+      "SELECT id FROM public.product_variants WHERE product_id=$1 AND is_default",
+      [product.id]
+    )).rows;
+    assert.equal(defaults.length, 1);
+    assert.equal(defaults[0].id, created.id);
+    assert.equal(await page.inputValue("#productPrice"), "155");
+    assert.equal(await page.inputValue("#productSaleUnit"), "package");
+    assert.equal(await page.inputValue("#productUnit"), "500 г");
+    assert.equal(await page.inputValue("#productUnitLabel"), "упаковка");
+
+    const oldDefaultRow = page.locator(`[data-variant-row="${initialDefault.id}"]`);
+    await oldDefaultRow.locator("[data-variant-deactivate]").click();
+    await page.waitForFunction((id) => {
+      const row = document.querySelector(`[data-variant-row="${id}"]`);
+      return row && row.querySelector(".admin-variant-badge.is-inactive");
+    }, initialDefault.id);
+    const deactivated = (await admin.query(
+      "SELECT is_active FROM public.product_variants WHERE id=$1",
+      [initialDefault.id]
+    )).rows[0];
+    assert.equal(deactivated.is_active, false);
+    assert.equal(await page.locator(`[data-variant-row="${created.id}"] [data-variant-deactivate]`).count(), 0);
+
+    // Duplicate SKU must show the API error inside the variant editor.
+    await section.locator("[data-variant-add]").click();
+    await page.locator("[data-variant-modal].is-open").waitFor({ state: "visible" });
+    await page.fill("#variantKey", `dup-${suffix}`);
+    await page.fill("#variantSku", variantSku);
+    await page.fill("#variantSizeLabel", "1 кг");
+    await page.selectOption("#variantUnitLabel", "упаковка");
+    await page.fill("#variantPrice", "160");
+    await page.click("[data-variant-submit]");
+    await page.locator("[data-variant-error]:not([hidden])").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-variant-error]").innerText(), /SKU/i);
+    assert.equal(await page.locator("[data-variant-modal].is-open").count(), 1);
+    await page.locator("[data-variant-modal] .admin-close[data-close-variant-modal]").click();
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+    await fx.deleteProduct(admin, product.id);
+  }
+});
+
+test("catalog, search and product page keep using the active default variant", async () => {
+  const product = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Public variants storefront ${fx.uid("pv")}`,
+    priceMinor: 12345
+  });
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='шт', size_label='1 шт' WHERE product_id=$1 AND is_default",
+    [product.id]
+  );
+  await admin.query(
+    "UPDATE public.products SET package_label='1 шт', sale_unit='piece' WHERE id=$1",
+    [product.id]
+  );
+  const apiClient = new TestHttpClient(app.base);
+  assert.equal((await apiClient.login(owner.email, owner.password)).status, 200);
+  const headers = { ...apiClient.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const key = fx.uid("pv-unit");
+  const created = await apiClient.request("/api/admin/products/" + encodeURIComponent(product.legacyId) + "/variants", {
+    method: "POST",
+    headers,
+    body: {
+      variant_key: key,
+      sku: `SKU-${key}`,
+      size_label: "1 л",
+      unit_label: "л",
+      price_minor: 20000,
+      compare_at_price_minor: 25000,
+      is_active: true,
+      is_default: false
+    }
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const switched = await apiClient.request(
+    "/api/admin/products/" + encodeURIComponent(product.legacyId) + "/variants/" + created.body.variant.id,
+    { method: "PATCH", headers, body: { is_default: true } }
+  );
+  assert.equal(switched.status, 200, JSON.stringify(switched.body));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const search = page.locator("[data-search]");
+    await search.fill(product.name);
+    await page.locator(".catalog-search-combobox [data-search-suggestions] [data-search-suggestion]").first().waitFor({ state: "visible" });
+    const suggestion = (await page.locator(".catalog-search-combobox [data-search-suggestions] [data-search-suggestion]").first().innerText()).replace(/\u00a0/g, " ");
+    assert.match(suggestion, /200\s*₸/);
+    const card = page.locator("[data-products-grid] .product-card").filter({ hasText: product.name }).first();
+    await card.waitFor({ state: "visible" });
+    const cardText = (await card.innerText()).replace(/\u00a0/g, " ");
+    assert.match(cardText, /200\s*₸/);
+    assert.match(cardText, /1\s*л/);
+    assert.match(cardText, /л/);
+
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(product.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-pdp-name]").waitFor({ state: "visible" });
+    assert.equal((await page.locator("[data-pdp-price]").innerText()).replace(/\u00a0/g, " ").trim(), "200 ₸");
+    assert.equal((await page.locator("[data-pdp-unit-value]").innerText()).trim(), "1 л");
+    assert.equal((await page.locator("[data-pdp-sale-unit-value]").innerText()).trim(), "л");
+    assert.equal(await page.locator("[data-pdp] [data-size-options] button").count(), 0);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+    await fx.deleteProduct(admin, product.id);
+  }
+});
+
+async function createStorefrontVariantProduct(label, specs = [], { defaultKey = null, clearDefault = false } = {}) {
+  const product = await fx.createProduct(admin, {
+    categoryId: category.id,
+    name: `Variant UI ${label} ${fx.uid("vi")}`,
+    priceMinor: 12345
+  });
+  await admin.query(
+    "UPDATE public.product_variants SET unit_label='шт', size_label='1 шт' WHERE product_id=$1 AND is_default",
+    [product.id]
+  );
+  await admin.query(
+    "UPDATE public.products SET package_label='1 шт', sale_unit='piece' WHERE id=$1",
+    [product.id]
+  );
+  const client = new TestHttpClient(app.base);
+  assert.equal((await client.login(owner.email, owner.password)).status, 200);
+  const headers = { ...client.csrfHeaders(), "X-Requested-With": "nissomarket-admin" };
+  const base = "/api/admin/products/" + encodeURIComponent(product.legacyId) + "/variants";
+  const initial = (await client.request(base)).body.variants[0];
+  const variants = { default: initial };
+  for (const spec of specs) {
+    const key = spec.key || fx.uid("variant");
+    const created = await client.request(base, {
+      method: "POST",
+      headers,
+      body: {
+        variant_key: key,
+        sku: `SKU-${key}-${fx.uid("sku")}`,
+        size_label: "500 г",
+        unit_label: "упаковка",
+        price_minor: 15000,
+        compare_at_price_minor: 18000,
+        is_active: true,
+        is_default: false,
+        ...spec
+      }
+    });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    variants[key] = created.body.variant;
+  }
+  if (defaultKey && variants[defaultKey]) {
+    const switched = await client.request(base + "/" + variants[defaultKey].id, {
+      method: "PATCH", headers, body: { is_default: true }
+    });
+    assert.equal(switched.status, 200, JSON.stringify(switched.body));
+    variants[defaultKey] = { ...variants[defaultKey], is_default: true };
+  }
+  if (clearDefault) {
+    await admin.query("UPDATE public.product_variants SET is_default=false WHERE product_id=$1", [product.id]);
+  }
+  return { product, client, variants, base };
+}
+
+test("product page selects variants and updates price, old price, package and unit", async () => {
+  const data = await createStorefrontVariantProduct("PDP", [
+    { key: "alt-a", price_minor: 20000, compare_at_price_minor: 25000, size_label: "1 л", unit_label: "л" },
+    { key: "alt-b", price_minor: 15000, compare_at_price_minor: 18000, size_label: "500 г", unit_label: "упаковка" },
+    { key: "inactive", price_minor: 10000, compare_at_price_minor: null, is_active: false }
+  ]);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(data.product.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-pdp-name]").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-pdp-variants]").isVisible(), true);
+    assert.equal(await page.locator("[data-pdp-variant]").count(), 3);
+    assert.equal(await page.locator(`[data-pdp-variant="${data.variants.inactive.id}"]`).count(), 0);
+    assert.equal(await page.locator(`[data-pdp-variant="${data.variants.default.id}"]`).evaluate((el) => el.classList.contains("is-active")), true);
+    assert.equal(await page.locator("[data-pdp-price]").innerText(), "123,45 ₸");
+    assert.equal(await page.locator("[data-pdp-unit-value]").innerText(), "1 шт");
+    assert.equal(await page.locator("[data-pdp-sale-unit-value]").innerText(), "шт");
+    assert.equal(await page.locator("[data-pdp-unit]").count(), 1);
+    assert.equal(await page.locator("[data-pdp-sale-unit]").count(), 1);
+
+    await page.locator(`[data-pdp-variant="${data.variants["alt-b"].id}"]`).click();
+    assert.equal(await page.locator("[data-pdp-price]").innerText(), "150 ₸");
+    assert.equal(await page.locator("[data-pdp-old-price]").innerText(), "180 ₸");
+    assert.equal(await page.locator("[data-pdp-unit-value]").innerText(), "500 г");
+    assert.equal(await page.locator("[data-pdp-sale-unit-value]").innerText(), "упаковка");
+    assert.equal(await page.locator("[data-pdp-product]").getAttribute("data-selected-variant-id"), data.variants["alt-b"].id);
+
+    await page.locator(`[data-pdp-variant="${data.variants["alt-a"].id}"]`).click();
+    assert.equal(await page.locator("[data-pdp-price]").innerText(), "200 ₸");
+    assert.equal(await page.locator("[data-pdp-old-price]").innerText(), "250 ₸");
+    assert.equal(await page.locator("[data-pdp-unit-value]").innerText(), "1 л");
+    assert.equal(await page.locator("[data-pdp-sale-unit-value]").innerText(), "л");
+
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => window.NissoI18n && window.NissoI18n.isKz());
+    assert.match(await page.locator("[data-pdp-variants] .product-label-row").innerText(), /Нұсқа/i);
+    await page.locator(`[data-pdp-variant="${data.variants["alt-b"].id}"]`).click();
+    assert.match(await page.locator("[data-pdp-sale-unit-label]").innerText(), /Сату бірлігі/i);
+    assert.equal(await page.locator("[data-pdp-sale-unit-value]").innerText(), "қаптама");
+    assert.equal(await page.locator("[data-pdp-product]").getAttribute("data-selected-variant-id"), data.variants["alt-b"].id);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), true);
+    assert.equal(await page.locator("[data-pdp-variants]").isVisible(), true);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+    await admin.query("DELETE FROM public.product_variants WHERE product_id=$1", [data.product.id]);
+    await fx.deleteProduct(admin, data.product.id);
+  }
+});
+
+test("product page handles missing default, single variant and legacy payloads", async () => {
+  const noDefault = await createStorefrontVariantProduct("NoDefault", [
+    { key: "alt", price_minor: 20000, compare_at_price_minor: null, size_label: "1 л", unit_label: "л" }
+  ], { clearDefault: true });
+  const single = await createStorefrontVariantProduct("Single");
+  const legacyProduct = await createStorefrontVariantProduct("Legacy");
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(noDefault.product.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-pdp-name]").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-pdp-variant]").count(), 2);
+    const selected = await page.locator("[data-pdp-product]").getAttribute("data-selected-variant-id");
+    assert.equal(selected, noDefault.variants.default.id);
+    assert.equal(await page.locator(`[data-pdp-variant="${selected}"]`).evaluate((el) => el.classList.contains("is-active")), true);
+
+    await page.goto(`${app.base}/product.html?id=${encodeURIComponent(single.product.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.locator("[data-pdp-name]").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-pdp-variants]").isVisible(), false);
+    assert.equal(await page.locator("[data-pdp-variant]").count(), 0);
+    assert.equal(await page.locator("[data-pdp-unit-value]").innerText(), "1 шт");
+    assert.equal(await page.locator("[data-pdp-sale-unit-value]").innerText(), "шт");
+
+    const legacyContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    const legacyPage = await legacyContext.newPage();
+    await legacyPage.route("**/api/products", async (route) => {
+      const response = await route.fetch();
+      const payload = await response.json();
+      payload.products = payload.products.map(({ variants, ...product }) => product);
+      await route.fulfill({ response, json: payload });
+    });
+    try {
+      await legacyPage.goto(`${app.base}/product.html?id=${encodeURIComponent(legacyProduct.product.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
+      await legacyPage.locator("[data-pdp-name]").waitFor({ state: "visible" });
+      assert.equal(await legacyPage.locator("[data-pdp-variants]").isVisible(), false);
+      assert.equal(await legacyPage.locator("[data-pdp-variant]").count(), 0);
+      assert.equal(await legacyPage.locator("[data-pdp-price]").innerText(), "123,45 ₸");
+      assert.equal(await legacyPage.locator("[data-pdp-unit-value]").innerText(), "1 шт");
+      assert.equal(await legacyPage.locator("[data-pdp-sale-unit-value]").innerText(), "шт");
+    } finally {
+      await legacyContext.close();
+    }
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+    for (const item of [noDefault, single, legacyProduct]) {
+      await admin.query("DELETE FROM public.product_variants WHERE product_id=$1", [item.product.id]);
+      await fx.deleteProduct(admin, item.product.id);
+    }
+  }
+});
+
+test("Quick View selects variants, resets per product and supports a single active variant", async () => {
+  const first = await createStorefrontVariantProduct("QV A", [
+    { key: "alt", price_minor: 20000, compare_at_price_minor: 25000, size_label: "1 л", unit_label: "л" },
+    { key: "inactive", price_minor: 10000, compare_at_price_minor: null, is_active: false }
+  ]);
+  const second = await createStorefrontVariantProduct("QV B", [
+    { key: "alt", price_minor: 17000, compare_at_price_minor: null, size_label: "2 л", unit_label: "л" }
+  ]);
+  const single = await createStorefrontVariantProduct("QV Single");
+  const noDefault = await createStorefrontVariantProduct("QV NoDefault", [
+    { key: "alt", price_minor: 19000, compare_at_price_minor: null, size_label: "1 л", unit_label: "л" }
+  ], { clearDefault: true });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const page = await context.newPage();
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(String(error)));
+  try {
+    await page.goto(`${app.base}/catalog.html?lang=ru`, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+    const openQuick = (id) => page.evaluate((productId) => window.NissoStore.openProduct(productId), id);
+    await openQuick(first.product.legacyId);
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-quick-variant]").count(), 2);
+    assert.equal(await page.locator(`[data-quick-variant="${first.variants.inactive.id}"]`).count(), 0);
+    assert.equal(await page.locator("[data-product-price]").innerText(), "123 ₸");
+    assert.equal(await page.locator("[data-product-quick-package]").isVisible(), false);
+    assert.equal(await page.locator("[data-product-quick-unit]").isVisible(), true);
+    assert.equal(await page.locator("[data-product-quick-unit-value]").innerText(), "шт");
+
+    await page.locator(`[data-quick-variant="${first.variants.alt.id}"]`).click();
+    assert.equal(await page.locator("[data-product-price]").innerText(), "200 ₸");
+    assert.equal(await page.locator("[data-product-old-price]").innerText(), "250 ₸");
+    assert.equal(await page.locator("[data-product-quick-unit-value]").innerText(), "л");
+    assert.equal(await page.locator("[data-product-modal]").getAttribute("data-selected-variant-id"), first.variants.alt.id);
+
+    await page.locator("[data-product-modal] .modal-close:not(.modal-close-float)").click();
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    await openQuick(second.product.legacyId);
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-product-modal]").getAttribute("data-selected-variant-id"), second.variants.default.id);
+    assert.equal(await page.locator("[data-product-price]").innerText(), "123 ₸");
+    assert.equal(await page.locator(`[data-quick-variant="${second.variants.alt.id}"]`).evaluate((el) => el.classList.contains("is-active")), false);
+
+    await page.locator("[data-product-modal] .modal-close:not(.modal-close-float)").click();
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    await openQuick(first.product.legacyId);
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-product-modal]").getAttribute("data-selected-variant-id"), first.variants.default.id);
+
+    await page.locator("[data-product-modal] .modal-close:not(.modal-close-float)").click();
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    await openQuick(single.product.legacyId);
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-product-sizes]").isVisible(), false);
+    assert.equal(await page.locator("[data-quick-variant]").count(), 0);
+    assert.equal(await page.locator("[data-product-quick-package]").isVisible(), true);
+    assert.equal(await page.locator("[data-product-quick-package-value]").innerText(), "1 шт");
+    assert.equal(await page.locator("[data-product-quick-unit-value]").innerText(), "шт");
+    assert.equal(await page.locator("[data-product-quick-package]").count(), 1);
+    assert.equal(await page.locator("[data-product-quick-unit]").count(), 1);
+
+    await page.locator("[data-product-modal] .modal-close:not(.modal-close-float)").click();
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+    await page.locator('[data-lang="kz"]:visible').first().click();
+    await page.waitForFunction(() => window.NissoI18n && window.NissoI18n.isKz());
+    await openQuick(single.product.legacyId);
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.match(await page.locator("[data-product-quick-unit-label]").innerText(), /Сату бірлігі/i);
+    assert.equal(await page.locator("[data-product-quick-unit-value]").innerText(), "дана");
+    await page.locator("[data-product-modal] .modal-close:not(.modal-close-float)").click();
+    await page.waitForFunction(() => !document.querySelector("[data-product-modal]").classList.contains("is-open"));
+
+    await openQuick(noDefault.product.legacyId);
+    await page.locator("[data-product-modal].is-open").waitFor({ state: "visible" });
+    assert.equal(await page.locator("[data-quick-variant]").count(), 2);
+    assert.equal(await page.locator("[data-product-modal]").getAttribute("data-selected-variant-id"), noDefault.variants.default.id);
+    assert.equal(errors.length, 0, errors.join("; "));
+  } finally {
+    await context.close();
+    for (const item of [first, second, single, noDefault]) {
+      await admin.query("DELETE FROM public.product_variants WHERE product_id=$1", [item.product.id]);
+      await fx.deleteProduct(admin, item.product.id);
+    }
+  }
+});

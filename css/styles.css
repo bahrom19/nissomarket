@@ -2250,6 +2250,11 @@ legend { padding: 0; }
 .checkout-unavailable ul { margin: 0 0 9px; padding-left: 18px; }
 .checkout-unavailable li + li { margin-top: 3px; }
 .checkout-unavailable .btn { padding: 7px 11px; font-size: 10px; }
+.price-change li { overflow-wrap: anywhere; }
+.price-change .price-change-labels, .price-change .price-change-values { display: block; margin-top: 2px; }
+.price-change .price-change-totals { display: flex; flex-direction: column; gap: 2px; margin: 6px 0 9px; }
+.price-change .price-change-total { margin-top: 3px; padding-top: 4px; border-top: 1px solid #e7bdae; font-weight: 800; }
+.price-change .price-change-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 
 .checkout-summary {
   display: flex;
@@ -2993,3 +2998,8 @@ a.order-id:hover, a.order-id:focus-visible { color: var(--green); text-decoratio
   .order-actions .btn { flex: 1 1 calc(50% - 4px); }
   .repeat-feedback-actions .btn { width: 100%; }
 }
+
+/* Phase 42.6: storefront variant selection */
+.product-quick-variant-line { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; font-size: 13px; color: var(--ink); }
+.product-quick-variant-label { color: var(--muted); }
+.pdp-variants .product-label-row { margin-bottom: 8px; }

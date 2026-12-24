@@ -45,7 +45,7 @@ async function makeCart(product, quantity = 1) {
   const added = await client.request("/api/cart/items", {
     method: "POST",
     headers: { "X-Cart-Token": cart.body.cartToken },
-    body: { productId: product.legacyId, quantity }
+    body: { productId: product.legacyId, variantId: product.defaultVariantId, quantity }
   });
   assert.equal(added.status, 200, JSON.stringify(added.body));
   return { client, cartToken: cart.body.cartToken, quantity };
