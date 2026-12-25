@@ -18,11 +18,22 @@ function isNonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-function gtin13Valid(value) {
-  if (typeof value !== "string" || !/^\d{13}$/.test(value)) return false;
+function gtinValid(value) {
+  if (typeof value !== "string" || !/^\d+$/.test(value)) return false;
+  const length = value.length;
+  if (length !== 8 && length !== 12 && length !== 13) return false;
   const digits = [...value].map(Number);
-  const total = digits.slice(0, 12).reduce((sum, digit, index) => sum + digit * (index % 2 === 0 ? 3 : 1), 0);
-  return (10 - total % 10) % 10 === digits[12];
+  const bodyLength = length - 1;
+  const total = digits.slice(0, bodyLength).reduce((sum, digit, index) => {
+    // GS1 weights are 3,1 alternating from the rightmost digit of the body.
+    const weight = (bodyLength - 1 - index) % 2 === 0 ? 3 : 1;
+    return sum + digit * weight;
+  }, 0);
+  return (10 - total % 10) % 10 === digits[length - 1];
+}
+
+function gtin13Valid(value) {
+  return typeof value === "string" && /^\d{13}$/.test(value) && gtinValid(value);
 }
 
 function validateManifest(manifest, options = {}) {
@@ -30,6 +41,8 @@ function validateManifest(manifest, options = {}) {
   const expectedExcluded = options.excludedCount === undefined ? EXPECTED_EXCLUDED : Number(options.excludedCount);
   const errors = [];
   const warnings = {
+    invalidGtin: 0,
+    // Legacy warning key retained for existing report consumers.
     invalidGtin13: 0,
     duplicateGtin: 0,
     costZero: 0,
@@ -130,7 +143,10 @@ function validateManifest(manifest, options = {}) {
     if (typeof item.gtin !== "string") {
       addError(index, importKey, "GTIN_NOT_STRING", `${label}: gtin must be preserved as a string`);
     } else {
-      if (!gtin13Valid(item.gtin)) warnings.invalidGtin13 += 1;
+      if (!gtinValid(item.gtin)) {
+        warnings.invalidGtin += 1;
+        warnings.invalidGtin13 += 1;
+      }
       if (seenGtins.has(item.gtin)) warnings.duplicateGtin += 1;
       seenGtins.add(item.gtin);
     }
@@ -162,4 +178,4 @@ function validateManifest(manifest, options = {}) {
   };
 }
 
-module.exports = { validateManifest, gtin13Valid, EXPECTED_COUNT, EXPECTED_EXCLUDED };
+module.exports = { validateManifest, gtinValid, gtin13Valid, EXPECTED_COUNT, EXPECTED_EXCLUDED };

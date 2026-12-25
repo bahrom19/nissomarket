@@ -120,6 +120,7 @@
           <div class="admin-stat"><span>Всего товаров</span><b data-stat-count>0</b></div>
           <div class="admin-stat"><span>Категорий</span><b data-stat-categories>0</b></div>
           <div class="admin-stat"><span>Средняя цена</span><b data-stat-average>0 ₸</b></div>
+          <div class="admin-stat"><span>Без фото</span><b data-stat-no-photo>0</b></div>
         </div>
 
         <div class="admin-toolbar">
@@ -138,9 +139,16 @@
               <option value="archived">В архиве</option>
             </select>
           </label>
+          <label class="admin-category-select admin-photo-select">
+            <span>Фото</span>
+            <select data-admin-photo-filter aria-label="Фильтр по наличию фото">
+              <option value="all">Все</option>
+              <option value="without">Без фото</option>
+            </select>
+          </label>
           <label class="admin-search">
             <svg class="icon"><use href="#i-search"/></svg>
-            <input type="search" placeholder="Найти товар" data-admin-search aria-label="Поиск товара">
+            <input type="search" placeholder="Название или legacy_id" data-admin-search aria-label="Поиск товара">
           </label>
         </div>
 
@@ -694,6 +702,7 @@
   <script src="js/admin-nav.js" defer></script>
   <script src="js/admin-bulk-price.js"></script>
   <script src="js/admin-bulk-status.js"></script>
+  <script src="js/admin-catalog-filters.js"></script>
   <script src="js/admin.js"></script>
 </body>
 </html>

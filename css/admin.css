@@ -218,7 +218,7 @@
 
 .admin-stats {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 12px;
   margin-bottom: 28px;
 }
@@ -231,7 +231,8 @@
 .admin-stat span { display: block; margin-bottom: 5px; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; }
 .admin-stat b { font-family: var(--font-display); font-size: 22px; font-weight: 600; letter-spacing: -0.03em; }
 .admin-stat:first-child { border-left: 3px solid var(--accent); }
-.admin-stat:nth-child(2) { border-left: 3px solid var(--green); }
+.admin-stat:nth-child(2),
+.admin-stat:nth-child(3) { border-left: 3px solid var(--green); }
 .admin-stat:last-child { border-left: 3px solid var(--accent-soft); }
 
 .admin-toolbar {

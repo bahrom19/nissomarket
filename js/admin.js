@@ -8,6 +8,7 @@
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
   const I18n = window.NissoI18n || { t: (v) => v, categoryName: (v) => v, productBadge: (p) => (p && p.badge) || "" };
+  const CatalogFilters = window.AdminCatalogFilters;
   const t = (value) => I18n.t(value);
   const SALE_UNIT_LABELS = {
     piece: "шт",
@@ -22,6 +23,7 @@
     categories: [],
     filter: "all",
     statusFilter: "all",
+    photoFilter: "all",
     query: "",
     selectedIds: new Set(),
     inventoryAccess: false,
@@ -342,19 +344,11 @@
   }
 
   function visibleProducts() {
-    const query = state.query.trim().toLowerCase();
-    return state.products.filter((product) => {
-      const categoryMatch = state.filter === "all" || product.categoryCode === state.filter;
-      const statusMatch = state.statusFilter === "all" || product.status === state.statusFilter;
-      const haystack = [
-        product.name,
-        product.nameKz,
-        product.category,
-        product.categoryKz,
-        product.description,
-        product.descriptionKz
-      ].filter(Boolean).join(" ").toLowerCase();
-      return categoryMatch && statusMatch && (!query || haystack.includes(query));
+    return CatalogFilters.filterAdminProducts(state.products, {
+      query: state.query,
+      category: state.filter,
+      status: state.statusFilter,
+      photo: state.photoFilter
     });
   }
 
@@ -833,6 +827,7 @@
     $("[data-stat-count]").textContent = count;
     $("[data-stat-categories]").textContent = categoryCount;
     $("[data-stat-average]").textContent = money(average);
+    $("[data-stat-no-photo]").textContent = CatalogFilters.countProductsWithoutPhotos(state.products);
   }
 
   function renderProducts() {
@@ -919,6 +914,14 @@
   if (adminStatusFilter) {
     adminStatusFilter.addEventListener("change", () => {
       state.statusFilter = adminStatusFilter.value;
+      renderProducts();
+    });
+  }
+
+  const adminPhotoFilter = $("[data-admin-photo-filter]");
+  if (adminPhotoFilter) {
+    adminPhotoFilter.addEventListener("change", () => {
+      state.photoFilter = adminPhotoFilter.value;
       renderProducts();
     });
   }

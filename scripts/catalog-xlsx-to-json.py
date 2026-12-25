@@ -15,8 +15,6 @@ import sys
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from openpyxl import load_workbook
-
 EXPECTED_COUNT = 1096
 EXPECTED_EXCLUDED = 15
 
@@ -94,12 +92,23 @@ def decimal_string(value: Decimal) -> str:
     return format(value, ".2f")
 
 
-def gtin13_valid(value: str) -> bool:
-    if len(value) != 13 or not value.isdigit():
+def gtin_valid(value: str) -> bool:
+    if not isinstance(value, str) or not value.isascii() or not value.isdigit():
+        return False
+    length = len(value)
+    if length not in (8, 12, 13):
         return False
     digits = [int(char) for char in value]
-    total = sum(digits[index] * (3 if index % 2 == 0 else 1) for index in range(12))
-    return (10 - total % 10) % 10 == digits[12]
+    body_length = length - 1
+    total = sum(
+        digit * (3 if (body_length - 1 - index) % 2 == 0 else 1)
+        for index, digit in enumerate(digits[:-1])
+    )
+    return (10 - total % 10) % 10 == digits[-1]
+
+
+def gtin13_valid(value: str) -> bool:
+    return isinstance(value, str) and len(value) == 13 and value.isascii() and value.isdigit() and gtin_valid(value)
 
 
 def read_overrides(path: Path) -> list[dict]:
@@ -211,7 +220,7 @@ def read_items(wb, overrides: list[dict]) -> tuple[list[dict], dict]:
         gtin = cell_text(col("Штрихкод"), label=f"row {excel_row} gtin")
         if gtin == "":
             warnings["gtin_invalid"] += 1
-        elif not gtin13_valid(gtin):
+        elif not gtin_valid(gtin):
             warnings["gtin_invalid"] += 1
         if gtin:
             if gtin in seen_barcodes:
@@ -274,6 +283,10 @@ def main() -> None:
     if not input_path.is_file():
         fail(f"input file not found: {input_path}")
     overrides = read_overrides(Path(args.overrides))
+    try:
+        from openpyxl import load_workbook
+    except ImportError as exc:
+        fail(f"openpyxl is required to read XLSX input: {exc}")
     try:
         wb = load_workbook(input_path, data_only=True)
     except Exception as exc:  # noqa: BLE001 - report a concise conversion error
