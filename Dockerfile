@@ -14,7 +14,7 @@ RUN apt-get update \
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 
-COPY server.js schema-compatibility.js auth.js customer-auth.js customer-identity.js customer-otp-provider.js customer-admin-service.js buyer-access-service.js delivery-slots.js delivery-zone.js phone-utils.js argon-worker.js product-service.js commerce-service.js inventory-service.js stocktake-service.js storage-service.js db-resilience.js observability.js alerting.js offsite-storage.js ./
+COPY server.js schema-compatibility.js auth.js customer-auth.js customer-identity.js customer-otp-provider.js customer-admin-service.js buyer-access-service.js delivery-slots.js delivery-zone.js phone-utils.js argon-worker.js product-service.js commerce-service.js inventory-service.js stocktake-service.js order-expiry-scheduler.js storage-service.js db-resilience.js observability.js alerting.js offsite-storage.js ./
 COPY index.html catalog.html product.html favorites.html admin.html admin-orders.html admin-categories.html admin-customers.html admin-deliveries.html admin-stocktakes.html admin-stocktake.html admin-inventory-analytics.html admin-settings.html orders.html profile.html install.html offline.html account.html addresses.html login.html register.html recovery.html order.html manifest.webmanifest sw.js ./
 COPY css ./css
 COPY js ./js

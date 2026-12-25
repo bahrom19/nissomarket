@@ -135,3 +135,9 @@ The former Migration 61 was folded into `20261223100000__cart_items_variant_sche
 ## Phase 42.7.18 backend schema guard support
 
 Migration 60 now also grants `SELECT` on `public.schema_migrations` to `nissomarket_catalog`. The new backend startup guard needs to read the migration ledger as its catalog role; before this grant the app roles could not query that table. The grant is inside atomic Migration 60, so the schema version remains 60 and a failed Migration 60 rolls the grant back with everything else. Schema 59 has no such grant and cannot satisfy the guard. This change was made before first application against any persistent environment; Staging remained at 59.
+
+## Phase 42.7.79 pending order expiry
+
+Added `20261224160000__pending_order_expiry.sql`. It creates the internal `order_expiry_worker` service principal with only `orders.update` and `inventory.adjust` (needed by the existing reservation-release path) and a non-human Argon2 password hash, plus `app_expire_stale_orders()`. The function uses a transaction-scoped advisory lock, locks each order with `FOR UPDATE`, rechecks status/payment/age after the lock, and transitions eligible unpaid `pending` orders through the existing `app_transition_order()` path. Cash orders expire after 60 minutes; remote/QR orders after 30 minutes; authorized/paid/partially-paid payments and confirmed/preparing/ready/out_for_delivery/completed/cancelled/expired orders are excluded. Reservation release remains the existing `orders_release_inventory_on_cancel` trigger.
+
+The existing `server.js` process starts an in-process 60-second scheduler after authentication initializes and stops it during graceful shutdown; it does not require a new Railway service, cron job, or external infrastructure. The scheduler calls the DB function through the auth DB role. Set `ORDER_EXPIRY_INTERVAL_MS=0` only to disable it for local test runs; production uses the 60000 ms default.

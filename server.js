@@ -13,6 +13,7 @@ const schemaCompatibility = require("./schema-compatibility");
 const commerceService = require("./commerce-service");
 const inventoryService = require("./inventory-service");
 const stocktakeService = require("./stocktake-service");
+const { createOrderExpiryScheduler } = require("./order-expiry-scheduler");
 const { generateDeliverySlots, nextAvailableDeliveryDate, dateInTimeZone } = require("./delivery-slots");
 const { isDbUnavailable, logDb, installProcessErrorHandlers } = require("./db-resilience");
 const storageModule = require("./storage-service");
@@ -2512,13 +2513,48 @@ server.on("error", (error) => {
 
 let shuttingDown = false;
 let shutdownPromise = null;
+let orderExpiryScheduler = null;
+let orderExpiryStopPromise = null;
+function startOrderExpiryScheduler() {
+  if (orderExpiryScheduler || shuttingDown) return;
+  const intervalMs = Number(process.env.ORDER_EXPIRY_INTERVAL_MS || 60000);
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) return;
+  try {
+    orderExpiryScheduler = createOrderExpiryScheduler({
+      query: (text, params) => auth.query(text, params),
+      log,
+      intervalMs,
+      batchSize: Number(process.env.ORDER_EXPIRY_BATCH_SIZE || 100)
+    });
+    orderExpiryScheduler.start();
+    log("info", "order_expiry_scheduler_started", {
+      interval_ms: intervalMs,
+      batch_size: Number(process.env.ORDER_EXPIRY_BATCH_SIZE || 100)
+    });
+  } catch (error) {
+    orderExpiryScheduler = null;
+    log("error", "order_expiry_scheduler_start_failed", {
+      error_code: error && error.code ? error.code : "ORDER_EXPIRY_START_FAILED"
+    });
+  }
+}
 function gracefulShutdown(signal) {
   if (shuttingDown) return;
   shuttingDown = true;
+  if (orderExpiryScheduler) {
+    const scheduler = orderExpiryScheduler;
+    orderExpiryScheduler = null;
+    orderExpiryStopPromise = scheduler.stop().catch((error) => {
+      log("error", "order_expiry_scheduler_stop_failed", {
+        error_code: error && error.code ? error.code : "ORDER_EXPIRY_STOP_FAILED"
+      });
+    });
+  }
   log("warn", "shutdown", { signal });
   const finish = () => {
     if (shutdownPromise) return shutdownPromise;
     shutdownPromise = (async () => {
+      if (orderExpiryStopPromise) await orderExpiryStopPromise;
       await Promise.allSettled([
         auth.close(),
         productService.close(),
@@ -2557,6 +2593,7 @@ async function ensureAuthInit() {
   try {
     await auth.init();
     authInitFailures = 0;
+    startOrderExpiryScheduler();
   } catch (error) {
     authInitFailures = Math.min(authInitFailures + 1, 6);
     logDb("auth_init_failed", "auth", error);

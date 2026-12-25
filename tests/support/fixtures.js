@@ -279,6 +279,9 @@ const TEST_DATA_TABLES = [
 
 async function resetTestFixtures(client) {
   await client.query("TRUNCATE TABLE " + TEST_DATA_TABLES.join(", ") + " RESTART IDENTITY");
+  // The order-expiry service principal is reference data created by migration 62,
+  // not a user fixture. Restore it after the synthetic users table is cleared.
+  await client.query("SELECT public.app_seed_order_expiry_system_actor()");
 }
 
 async function clearTestTransientAuthState(client) {

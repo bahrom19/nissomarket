@@ -80,12 +80,13 @@ test("migration checksums include the new migration and the published 54-57 chec
   }
 });
 
-test("strict checkout guard migration is latest and preserves the function security contract", () => {
+test("strict checkout guard migration remains present and preserves the function security contract", () => {
   const file = "20261224100000__strict_checkout_enabled_guard.sql";
   const files = fs.readdirSync(MIGRATIONS)
     .filter((name) => name.endsWith(".sql") && !name.endsWith(".down.sql"))
     .sort();
-  assert.equal(files.at(-1), file, "strict checkout guard migration must be latest");
+  assert.ok(files.includes(file), "strict checkout guard migration must remain present");
+  assert.ok(files.indexOf(file) < files.indexOf("20261224160000__pending_order_expiry.sql"), "strict checkout guard must precede pending-order-expiry");
 
   const sql = fs.readFileSync(path.join(MIGRATIONS, file), "utf8");
   const dml = sql.replace(/--.*$/gm, "");
