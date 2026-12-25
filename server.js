@@ -13,7 +13,7 @@ const schemaCompatibility = require("./schema-compatibility");
 const commerceService = require("./commerce-service");
 const inventoryService = require("./inventory-service");
 const stocktakeService = require("./stocktake-service");
-const { createOrderExpiryScheduler } = require("./order-expiry-scheduler");
+const { createOrderExpiryScheduler, parseRolloutCutoff } = require("./order-expiry-scheduler");
 const { generateDeliverySlots, nextAvailableDeliveryDate, dateInTimeZone } = require("./delivery-slots");
 const { isDbUnavailable, logDb, installProcessErrorHandlers } = require("./db-resilience");
 const storageModule = require("./storage-service");
@@ -2519,12 +2519,21 @@ function startOrderExpiryScheduler() {
   if (orderExpiryScheduler || shuttingDown) return;
   const intervalMs = Number(process.env.ORDER_EXPIRY_INTERVAL_MS || 60000);
   if (!Number.isFinite(intervalMs) || intervalMs <= 0) return;
+  const rawCutoff = process.env.ORDER_EXPIRY_ROLLOUT_CUTOFF;
+  const cutoff = parseRolloutCutoff(rawCutoff);
+  if (!cutoff) {
+    log("warn", "order_expiry_scheduler_disabled", {
+      reason: rawCutoff ? "invalid_cutoff" : "cutoff_missing"
+    });
+    return;
+  }
   try {
     orderExpiryScheduler = createOrderExpiryScheduler({
       query: (text, params) => auth.query(text, params),
       log,
       intervalMs,
-      batchSize: Number(process.env.ORDER_EXPIRY_BATCH_SIZE || 100)
+      batchSize: Number(process.env.ORDER_EXPIRY_BATCH_SIZE || 100),
+      cutoff
     });
     orderExpiryScheduler.start();
     log("info", "order_expiry_scheduler_started", {

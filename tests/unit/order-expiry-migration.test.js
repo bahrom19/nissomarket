@@ -55,9 +55,12 @@ test("expiration migration defines the constrained system principal and safe tra
     "interval '60 minutes'",
     "interval '30 minutes'",
     "payment_status IN ('unpaid', 'pending')",
+    "p_cutoff timestamptz DEFAULT NULL",
+    "o.placed_at > p_cutoff",
+    "v_order.placed_at <= p_cutoff",
     "'authorized', 'paid', 'partially_paid'",
-    "GRANT EXECUTE ON FUNCTION public.app_expire_stale_orders(integer, timestamptz) TO nissomarket_auth",
-    "REVOKE ALL ON FUNCTION public.app_expire_stale_orders(integer, timestamptz) FROM PUBLIC"
+    "GRANT EXECUTE ON FUNCTION public.app_expire_stale_orders(integer, timestamptz, timestamptz) TO nissomarket_auth",
+    "REVOKE ALL ON FUNCTION public.app_expire_stale_orders(integer, timestamptz, timestamptz) FROM PUBLIC"
   ]) {
     assert.ok(sql.includes(needle), `missing ${needle}`);
   }

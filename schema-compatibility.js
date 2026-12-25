@@ -3,7 +3,7 @@
 const EXPECTED_SCHEMA = Object.freeze({
   version: "20261224160000",
   migrationCount: 62,
-  checksum: "8597b3f6366858e5ece2896cbcaaaeab217942d210e30b39eada412951263627"
+  checksum: "890de0fa2e0589d4ba7a2266bb4b142bdd9afa142271939ccc18c4d0dfe7cc47"
 });
 
 class SchemaCompatibilityError extends Error {

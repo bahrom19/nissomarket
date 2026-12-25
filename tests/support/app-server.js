@@ -40,7 +40,8 @@ async function startApp({
   publicOrigin,
   buyerAccessMode = "authenticated",
   customerRateLimitSecret,
-  orderExpiryIntervalMs = 0
+  orderExpiryIntervalMs = 0,
+  orderExpiryRolloutCutoff = ""
 } = {}) {
   assertTestEnvironment();
   const dbEnv = appDatabaseEnv();
@@ -134,6 +135,7 @@ async function startApp({
       AUTH_RATE_LIMIT_KEY_ID: "test-rate-limit-v1",
       AUTH_RATE_LIMIT_HMAC_SECRET: crypto.randomBytes(32).toString("base64url"),
       ORDER_EXPIRY_INTERVAL_MS: String(orderExpiryIntervalMs),
+      ORDER_EXPIRY_ROLLOUT_CUTOFF: orderExpiryRolloutCutoff,
       ORDER_TOKEN_SECRET: crypto.randomBytes(32).toString("base64url"),
       PUBLIC_RATE_LIMIT_SECRET: crypto.randomBytes(32).toString("base64url"),
       AUTH_ACCOUNT_LIMIT: "5",

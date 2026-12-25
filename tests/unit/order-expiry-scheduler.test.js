@@ -3,11 +3,11 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 
-const { createOrderExpiryScheduler, DEFAULT_INTERVAL_MS } = require("../../order-expiry-scheduler");
+const { createOrderExpiryScheduler, parseRolloutCutoff, DEFAULT_INTERVAL_MS } = require("../../order-expiry-scheduler");
 
 const nextImmediate = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ query, intervalMs = DEFAULT_INTERVAL_MS, batchSize = 7 } = {}) {
+function harness({ query, intervalMs = DEFAULT_INTERVAL_MS, batchSize = 7, cutoff = "2026-01-01T00:00:00.000Z" } = {}) {
   const calls = [];
   const logs = [];
   let callback = null;
@@ -23,6 +23,7 @@ function harness({ query, intervalMs = DEFAULT_INTERVAL_MS, batchSize = 7 } = {}
     log: (level, event, fields) => logs.push({ level, event, fields }),
     intervalMs,
     batchSize,
+    cutoff,
     setIntervalFn: (fn, ms) => {
       callback = fn;
       interval = ms;
@@ -58,8 +59,8 @@ test("scheduler starts on the 60 second default, passes the batch size and stops
   h.invoke();
   await nextImmediate();
   assert.equal(h.calls.length, 1);
-  assert.match(h.calls[0].text, /public\.app_expire_stale_orders\(\$1\)/);
-  assert.deepEqual(h.calls[0].params, [7]);
+  assert.match(h.calls[0].text, /public\.app_expire_stale_orders\(\$1, now\(\), \$2::timestamptz\)/);
+  assert.deepEqual(h.calls[0].params, [7, "2026-01-01T00:00:00.000Z"]);
   assert.equal(h.logs.at(-1).event, "order_expiry_completed");
   assert.equal(h.logs.at(-1).fields.expired, 2);
 
@@ -152,4 +153,37 @@ test("runOnce rejects an invalid database result and logs a safe error code", as
   assert.equal(h.logs.at(-1).event, "order_expiry_failed");
   assert.equal(h.logs.at(-1).fields.error_code, "ORDER_EXPIRY_FAILED");
   assert.equal(h.scheduler.running, false);
+});
+
+
+test("rollout cutoff parsing accepts explicit ISO timestamps and normalizes offsets", () => {
+  assert.equal(
+    parseRolloutCutoff("2026-12-25T10:00:00+05:00"),
+    "2026-12-25T05:00:00.000Z"
+  );
+  assert.equal(
+    parseRolloutCutoff("2026-12-25T05:00:00.123Z"),
+    "2026-12-25T05:00:00.123Z"
+  );
+  for (const invalid of [
+    "",
+    "not-a-date",
+    "2026-12-25",
+    "2026-12-25T10:00:00",
+    "2026-02-30T10:00:00Z",
+    "2026-13-01T10:00:00Z",
+    "2026-12-25T10:00:00+15:00"
+  ]) {
+    assert.equal(parseRolloutCutoff(invalid), null, invalid);
+  }
+});
+
+test("scheduler refuses to construct without a valid rollout cutoff", () => {
+  const query = async () => ({ rows: [{ result: { skipped: false, expired: 0, examined: 0, orderIds: [] } }] });
+  for (const cutoff of [undefined, null, "", "not-a-date", "2026-12-25", "2026-02-30T00:00:00Z"]) {
+    assert.throws(
+      () => createOrderExpiryScheduler({ query, cutoff }),
+      (error) => error.code === "ORDER_EXPIRY_ROLLOUT_CUTOFF_INVALID"
+    );
+  }
 });

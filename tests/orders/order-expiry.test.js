@@ -10,6 +10,7 @@ const { TestHttpClient } = require("../support/http");
 const fx = require("../support/fixtures");
 
 const SYSTEM_ACTOR_ID = "0f4d0c4b-2a6e-4b1f-9d1f-6c2a7e5b8c01";
+const ROLLOUT_CUTOFF = "2000-01-01T00:00:00.000Z";
 
 let app;
 let admin;
@@ -59,18 +60,31 @@ async function dbNow() {
   return (await admin.query("SELECT now() AS now")).rows[0].now;
 }
 
-async function expireAt(now, client = admin) {
+async function expireAt(now, client = admin, cutoff = ROLLOUT_CUTOFF) {
   const result = await client.query(
-    "SELECT public.app_expire_stale_orders($1,$2) AS result",
-    [100, now]
+    "SELECT public.app_expire_stale_orders($1, $2, $3::timestamptz) AS result",
+    [100, now, cutoff]
   );
   return result.rows[0].result;
 }
 
-async function expireFromOrder(orderId, minutes, client = admin) {
+async function expireFromOrder(orderId, minutes, client = admin, cutoff = ROLLOUT_CUTOFF) {
   const result = await client.query(
-    "SELECT public.app_expire_stale_orders($1, o.placed_at + ($2::int * interval '1 minute')) AS result FROM public.orders o WHERE o.id=$3",
-    [100, minutes, orderId]
+    "SELECT public.app_expire_stale_orders($1, o.placed_at + ($2::int * interval '1 minute'), $3::timestamptz) AS result FROM public.orders o WHERE o.id=$4",
+    [100, minutes, cutoff, orderId]
+  );
+  return result.rows[0].result;
+}
+
+async function expireFromOrderAtOrderCutoff(orderId, minutes, cutoffOrderId, client = admin) {
+  const result = await client.query(
+    `SELECT public.app_expire_stale_orders(
+       $1, target.placed_at + ($2::int * interval '1 minute'), cutoff_order.placed_at
+     ) AS result
+     FROM public.orders target
+     JOIN public.orders cutoff_order ON cutoff_order.id=$3
+     WHERE target.id=$4`,
+    [100, minutes, cutoffOrderId, orderId]
   );
   return result.rows[0].result;
 }
@@ -188,6 +202,33 @@ test("the expiry service principal is active, non-superadmin and has only the tr
   assert.equal(actor.is_super_admin, false);
   assert.equal(actor.role_code, "order_expiry_worker");
   assert.deepEqual(actor.permissions, ["inventory.adjust", "orders.update"]);
+});
+
+test("missing rollout cutoff makes the expiration function a no-op", async () => {
+  const product = await makeProduct("Missing cutoff product");
+  const order = await createOrder(product, { payment: "cash" });
+  const base = await dbNow();
+  const future = new Date(base.getTime() + 2 * 60 * 60 * 1000);
+
+  const result = await expireAt(future, admin, null);
+  assert.equal(result.skipped, true);
+  assert.equal(result.expired, 0);
+  assert.equal(await orderStatus(order.id), "pending");
+  await setStatus(order.id, "cancelled");
+});
+
+test("rollout cutoff protects older pending orders while allowing newer eligible orders", async () => {
+  const product = await makeProduct("Cutoff boundary product");
+  const oldOrder = await createOrder(product, { payment: "cash" });
+  await delay(20);
+  const newOrder = await createOrder(product, { payment: "cash" });
+
+  const result = await expireFromOrderAtOrderCutoff(newOrder.id, 60, oldOrder.id);
+  assert.equal(result.expired, 1, JSON.stringify(result));
+  assert.deepEqual(result.orderIds, [newOrder.id]);
+  assert.equal(await orderStatus(newOrder.id), "expired");
+  assert.equal(await orderStatus(oldOrder.id), "pending");
+  await setStatus(oldOrder.id, "cancelled");
 });
 
 test("cash expires exactly at 60 minutes and remote/qr exactly at 30 minutes", async () => {
@@ -354,8 +395,8 @@ test("the expiration function is executable through the auth DB role used by the
     assert.equal(who.role, "nissomarket_auth");
     assert.equal(who.login, "nissomarket_auth_login");
     const result = await authClient.query(
-      "SELECT public.app_expire_stale_orders($1,$2) AS result",
-      [100, future]
+      "SELECT public.app_expire_stale_orders($1,$2,$3::timestamptz) AS result",
+      [100, future, ROLLOUT_CUTOFF]
     );
     const state = result.rows[0].result;
     assert.equal(state.expired, 1, JSON.stringify(state));

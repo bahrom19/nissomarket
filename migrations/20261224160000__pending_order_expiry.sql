@@ -76,9 +76,12 @@ SELECT public.app_seed_order_expiry_system_actor();
 ALTER FUNCTION public.app_seed_order_expiry_system_actor() OWNER TO nissomarket_owner;
 REVOKE ALL ON FUNCTION public.app_seed_order_expiry_system_actor() FROM PUBLIC;
 
+DROP FUNCTION IF EXISTS public.app_expire_stale_orders(integer, timestamptz);
+
 CREATE OR REPLACE FUNCTION public.app_expire_stale_orders(
   p_limit integer DEFAULT 100,
-  p_now timestamptz DEFAULT now()
+  p_now timestamptz DEFAULT now(),
+  p_cutoff timestamptz DEFAULT NULL
 ) RETURNS jsonb
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -100,6 +103,15 @@ BEGIN
   IF p_now IS NULL THEN
     RAISE EXCEPTION 'ORDER_EXPIRY_NOW_REQUIRED' USING ERRCODE = 'P0001';
   END IF;
+  IF p_cutoff IS NULL THEN
+    RETURN jsonb_build_object(
+      'skipped', true,
+      'reason', 'cutoff_missing',
+      'expired', 0,
+      'examined', 0,
+      'orderIds', '[]'::jsonb
+    );
+  END IF;
 
   -- Transaction-scoped advisory lock: one scheduler instance processes a batch
   -- at a time. Other instances return a clean skipped result and retry later.
@@ -117,6 +129,7 @@ BEGIN
       FROM public.orders o
      WHERE o.status = 'pending'
        AND o.payment_status IN ('unpaid', 'pending')
+       AND o.placed_at > p_cutoff
        AND (
          (o.payment_method = 'cash' AND o.placed_at <= p_now - interval '60 minutes')
          OR (o.payment_method IN ('remote', 'qr') AND o.placed_at <= p_now - interval '30 minutes')
@@ -152,6 +165,9 @@ BEGIN
       CONTINUE;
     END IF;
     IF v_order.payment_status NOT IN ('unpaid', 'pending') THEN
+      CONTINUE;
+    END IF;
+    IF v_order.placed_at <= p_cutoff THEN
       CONTINUE;
     END IF;
 
@@ -206,6 +222,6 @@ BEGIN
 END;
 $$;
 
-ALTER FUNCTION public.app_expire_stale_orders(integer, timestamptz) OWNER TO nissomarket_owner;
-REVOKE ALL ON FUNCTION public.app_expire_stale_orders(integer, timestamptz) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION public.app_expire_stale_orders(integer, timestamptz) TO nissomarket_auth;
+ALTER FUNCTION public.app_expire_stale_orders(integer, timestamptz, timestamptz) OWNER TO nissomarket_owner;
+REVOKE ALL ON FUNCTION public.app_expire_stale_orders(integer, timestamptz, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.app_expire_stale_orders(integer, timestamptz, timestamptz) TO nissomarket_auth;
