@@ -1238,7 +1238,9 @@
         oldPrice: variant.compare_at_price_minor == null ? null : Number(variant.compare_at_price_minor) / 100,
         color: variant.size_label || "",
         saleUnit,
-        unitLabel: variant.unit_label || ""
+        unitLabel: variant.unit_label || "",
+        gtin: variant.gtin == null ? "" : variant.gtin,
+        costPrice: variant.cost_price_minor == null ? null : Number(variant.cost_price_minor) / 100
       };
       Object.assign(product, updated);
       if (listProduct) Object.assign(listProduct, updated);
@@ -1248,6 +1250,8 @@
         productForm.elements.unit.value = updated.color;
         productForm.elements.saleUnit.value = updated.saleUnit || "";
         productForm.elements.unitLabel.value = updated.unitLabel;
+        productForm.elements.gtin.value = updated.gtin;
+        productForm.elements.costPrice.value = updated.costPrice == null ? "" : updated.costPrice;
         state.unitBaselineSaleUnit = updated.saleUnit || null;
         state.unitBaselineUnitLabel = updated.unitLabel;
       }
@@ -1280,6 +1284,10 @@
     form.price.value = variant && variant.price_minor != null ? String(Number(variant.price_minor) / 100) : "";
     form.compareAtPrice.value = variant && variant.compare_at_price_minor != null
       ? String(Number(variant.compare_at_price_minor) / 100)
+      : "";
+    form.gtin.value = variant && variant.gtin != null ? variant.gtin : "";
+    form.cost.value = variant && variant.cost_price_minor != null
+      ? String(Number(variant.cost_price_minor) / 100)
       : "";
     form.isActive.checked = variant ? Boolean(variant.is_active) : true;
     form.isDefault.checked = variant ? Boolean(variant.is_default) : false;
@@ -1343,6 +1351,8 @@
       productForm.elements.unit.value = product.color || "";
       productForm.elements.price.value = product.price || "";
       productForm.elements.oldPrice.value = product.oldPrice || "";
+      productForm.elements.gtin.value = product.gtin || "";
+      productForm.elements.costPrice.value = product.costPrice == null ? "" : product.costPrice;
       productForm.elements.badge.value = product.badge || "";
       productForm.elements.status.value = ["active", "draft", "archived"].includes(product.status)
         ? product.status
@@ -1463,17 +1473,22 @@
       const sku = form.sku.value.trim();
       const priceRaw = form.price.value.trim();
       const compareRaw = form.compareAtPrice.value.trim();
+      const costRaw = form.cost.value.trim();
       const price = Number(priceRaw);
       const compare = compareRaw === "" ? null : Number(compareRaw);
+      const cost = costRaw === "" ? null : Number(costRaw);
       if (!variantKey) return setVariantError("Укажите ключ варианта");
       if (!sku) return setVariantError("Укажите SKU варианта");
       if (priceRaw === "" || !Number.isFinite(price) || price < 0) return setVariantError("Укажите цену варианта");
       if (compareRaw !== "" && (!Number.isFinite(compare) || compare < 0)) return setVariantError("Укажите корректную старую цену");
+      if (costRaw !== "" && (!Number.isFinite(cost) || cost < 0)) return setVariantError("Укажите корректную закупочную цену");
       const body = {
         variant_key: variantKey,
         sku,
         size_label: form.sizeLabel.value.trim(),
         unit_label: form.unitLabel.value,
+        gtin: form.gtin.value,
+        cost_price_minor: cost === null ? null : Math.round(cost * 100),
         price_minor: Math.round(price * 100),
         compare_at_price_minor: compare === null ? null : Math.round(compare * 100),
         is_active: form.isActive.checked,
@@ -1895,6 +1910,8 @@
       ...(includeUnit ? { saleUnit: form.saleUnit.value, unitLabel: form.unitLabel.value } : {}),
       price: form.price.value,
       oldPrice: form.oldPrice.value,
+      gtin: form.gtin.value,
+      costPrice: form.costPrice.value,
       badge: form.badge.value.trim(),
       description: form.description.value.trim(),
       descriptionKz: form.descriptionKz.value.trim(),
@@ -1956,6 +1973,8 @@
       unit: product.color || "",
       price: product.price,
       oldPrice: product.oldPrice == null ? "" : product.oldPrice,
+      ...(Object.prototype.hasOwnProperty.call(product, "gtin") ? { gtin: product.gtin || "" } : {}),
+      ...(Object.prototype.hasOwnProperty.call(product, "costPrice") ? { costPrice: product.costPrice == null ? "" : product.costPrice } : {}),
       badge: product.badge || "",
       description: product.description || "",
       details: Array.isArray(product.details) ? product.details : [],

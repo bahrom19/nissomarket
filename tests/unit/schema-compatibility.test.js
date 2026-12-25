@@ -19,7 +19,7 @@ function state(overrides = {}) {
   };
 }
 
-test("schema 62 with the pending-order-expiry migration row is compatible", () => {
+test("schema 63 with the variant GTIN/cost migration row is compatible", () => {
   const result = validateSchemaState(state());
   assert.deepEqual(result, {
     compatible: true,
@@ -74,7 +74,7 @@ test("a different checksum for the expected version is rejected", () => {
 
 test("an extra or missing migration count is rejected", () => {
   assert.throws(
-    () => validateSchemaState(state({ migration_count: 63 })),
+    () => validateSchemaState(state({ migration_count: 64 })),
     (error) => error.code === "SCHEMA_MIGRATION_COUNT_MISMATCH"
   );
 });

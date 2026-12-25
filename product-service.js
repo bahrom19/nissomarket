@@ -80,11 +80,38 @@ function productVersionConflict() {
 }
 
 function moneyToMinor(value) {
-  const number = Number(value);
-  if (!Number.isFinite(number) || number < 0) throw Object.assign(new Error("Некорректная цена"), { status: 400 });
-  const minor = Math.round(number * 100);
-  if (!Number.isSafeInteger(minor)) throw Object.assign(new Error("Слишком большая цена"), { status: 400 });
-  return minor;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value < 0) throw Object.assign(new Error("Некорректная цена"), { status: 400 });
+    value = value.toString();
+  }
+  if (typeof value !== "string") throw Object.assign(new Error("Некорректная цена"), { status: 400 });
+  const raw = value.trim();
+  if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+    throw Object.assign(new Error("Некорректная цена"), { status: 400 });
+  }
+  const [whole, fraction = ""] = raw.split(".");
+  const minor = BigInt(whole) * 100n + BigInt((fraction + "00").slice(0, 2));
+  if (minor > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw Object.assign(new Error("Слишком большая цена"), { status: 400 });
+  }
+  return Number(minor);
+}
+
+function normalizeGtin(value) {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === "string") return value === "" ? null : value;
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) throw Object.assign(new Error("Некорректный GTIN"), { status: 400 });
+    return String(value);
+  }
+  throw Object.assign(new Error("Некорректный GTIN"), { status: 400 });
+}
+
+function normalizeCostPrice(value) {
+  if (value === undefined) return undefined;
+  if (value === null || value === "") return null;
+  return moneyToMinor(value);
 }
 
 function text(value, max) {
@@ -230,12 +257,16 @@ function publicProduct(row) {
 }
 
 function adminProduct(row) {
+  const variants = Array.isArray(row.variants) ? row.variants : [];
+  const primary = variants.find((variant) => variant.is_default) || variants[0] || null;
   return {
     ...publicProduct(row),
     status: row.status,
     categoryCode: row.category_code,
     updatedAt: row.updated_at,
-    variants: Array.isArray(row.variants) ? row.variants : []
+    gtin: primary && primary.gtin != null ? primary.gtin : "",
+    costPrice: primary && primary.cost_price_minor != null ? Number(primary.cost_price_minor) / 100 : null,
+    variants
   };
 }
 
@@ -288,6 +319,8 @@ const SELECT_COLUMNS = `
         'sku', v.sku,
         'size_label', COALESCE(v.size_label, ''),
         'unit_label', COALESCE(v.unit_label, ''),
+        'gtin', v.gtin,
+        'cost_price_minor', v.cost_price_minor,
         'price_minor', v.price_minor,
         'compare_at_price_minor', v.compare_at_price_minor,
         'is_active', v.is_active,
@@ -674,6 +707,8 @@ function normalizeInput(body) {
   }
   const badge = text(body.badge, 40);
   const color = text(body.color || body.unit || body.packageLabel, 80);
+  const gtin = normalizeGtin(body.gtin);
+  const costPriceMinor = normalizeCostPrice(body.costPrice);
   const saleUnit = normalizeSaleUnit(body.saleUnit !== undefined ? body.saleUnit : body.sale_unit);
   const unitLabel = normalizeUnitLabel(body.unitLabel !== undefined ? body.unitLabel : body.unit_label);
   if (saleUnit && unitLabel && SALE_UNIT_LABELS[saleUnit] !== unitLabel) {
@@ -697,7 +732,7 @@ function normalizeInput(body) {
   if (oldPriceMinor !== null && oldPriceMinor < priceMinor) {
     throw Object.assign(new Error("Старая цена не может быть меньше текущей"), { status: 400 });
   }
-  return { name, nameKz, category, description, descriptionKz, details, detailsKz, badge, color, saleUnit, unitLabel, image, images: parsedImages, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
+  return { name, nameKz, category, description, descriptionKz, details, detailsKz, badge, color, gtin, costPriceMinor, saleUnit, unitLabel, image, images: parsedImages, status, priceMinor, oldPriceMinor, homeSections, homeOrder };
 }
 
 /*
@@ -829,36 +864,52 @@ async function upsert(storeId, body, legacyIdOverride) {
       // variant_key='default' row. This protects non-default variants after a
       // default switch.
       const currentDefault = await client.query(
-        "SELECT id FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default FOR UPDATE",
+        "SELECT id, gtin, cost_price_minor FROM public.product_variants WHERE product_id=$1 AND store_id=$2 AND is_default FOR UPDATE",
         [productId, storeId]
       );
       if (currentDefault.rows[0]) {
+        const resolvedGtin = data.gtin !== undefined ? data.gtin : currentDefault.rows[0].gtin;
+        const resolvedCostPriceMinor = data.costPriceMinor !== undefined
+          ? data.costPriceMinor
+          : currentDefault.rows[0].cost_price_minor;
         await client.query(
           `UPDATE public.product_variants
               SET size_label=$3, price_minor=$4, compare_at_price_minor=$5, unit_label=$6,
-                  is_active=true, updated_at=now()
+                  gtin=$7, cost_price_minor=$8, is_active=true, updated_at=now()
             WHERE id=$1 AND store_id=$2`,
-          [currentDefault.rows[0].id, storeId, data.color, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+          [
+            currentDefault.rows[0].id, storeId, data.color, data.priceMinor, data.oldPriceMinor,
+            resolvedUnitLabel, resolvedGtin, resolvedCostPriceMinor
+          ]
         );
       } else {
         await client.query(
           `INSERT INTO public.product_variants(store_id, product_id, variant_key, size_label, sku,
-            price_minor, compare_at_price_minor, unit_label, is_default, is_active)
-           VALUES ($1,$2,'default',$3,$4,$5,$6,$7,true,true)
+            price_minor, compare_at_price_minor, unit_label, gtin, cost_price_minor, is_default, is_active)
+           VALUES ($1,$2,'default',$3,$4,$5,$6,$7,$8,$9,true,true)
            ON CONFLICT (product_id, variant_key) DO UPDATE SET
              size_label=EXCLUDED.size_label, price_minor=EXCLUDED.price_minor,
              compare_at_price_minor=EXCLUDED.compare_at_price_minor,
-             unit_label=EXCLUDED.unit_label, is_default=true, is_active=true,
-             updated_at=now()`,
-          [storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+             unit_label=EXCLUDED.unit_label, gtin=EXCLUDED.gtin,
+             cost_price_minor=EXCLUDED.cost_price_minor,
+             is_default=true, is_active=true, updated_at=now()`,
+          [
+            storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor,
+            data.oldPriceMinor, resolvedUnitLabel, data.gtin !== undefined ? data.gtin : null,
+            data.costPriceMinor !== undefined ? data.costPriceMinor : null
+          ]
         );
       }
     } else {
       await client.query(
         `INSERT INTO public.product_variants(store_id, product_id, variant_key, size_label, sku,
-          price_minor, compare_at_price_minor, unit_label, is_default, is_active)
-         VALUES ($1,$2,'default',$3,$4,$5,$6,$7,true,true)`,
-        [storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor, data.oldPriceMinor, resolvedUnitLabel]
+          price_minor, compare_at_price_minor, unit_label, gtin, cost_price_minor, is_default, is_active)
+         VALUES ($1,$2,'default',$3,$4,$5,$6,$7,$8,$9,true,true)`,
+        [
+          storeId, productId, data.color, "LEGACY-" + legacyId, data.priceMinor,
+          data.oldPriceMinor, resolvedUnitLabel, data.gtin !== undefined ? data.gtin : null,
+          data.costPriceMinor !== undefined ? data.costPriceMinor : null
+        ]
       );
     }
     if (data.image) {
@@ -1105,6 +1156,7 @@ async function deleteProductImage(storeId, legacyId, imageId) {
 
 const VARIANT_SELECT = `
   v.id, v.product_id, v.variant_key, v.sku, v.size_label, v.unit_label,
+  v.gtin, v.cost_price_minor,
   v.price_minor, v.compare_at_price_minor, v.is_active, v.is_default,
   v.created_at, v.updated_at
 `;
@@ -1117,6 +1169,8 @@ function variantPayload(row) {
     sku: row.sku,
     size_label: row.size_label == null ? "" : row.size_label,
     unit_label: row.unit_label || "",
+    gtin: row.gtin == null ? null : row.gtin,
+    cost_price_minor: row.cost_price_minor == null ? null : Number(row.cost_price_minor),
     price_minor: row.price_minor == null ? null : Number(row.price_minor),
     compare_at_price_minor: row.compare_at_price_minor == null ? null : Number(row.compare_at_price_minor),
     is_active: Boolean(row.is_active),
@@ -1170,6 +1224,21 @@ function normalizeVariantInput(body, { create = false, current = null } = {}) {
     sizeLabel = text(variantInputValue(body, "size_label", "sizeLabel"), 80);
   }
 
+  let gtin = current && current.gtin != null ? current.gtin : null;
+  if (variantInputProvided(body, "gtin", "gtin")) {
+    gtin = normalizeGtin(variantInputValue(body, "gtin", "gtin"));
+    if (gtin === undefined) gtin = null;
+  }
+
+  let costPriceMinor = current && current.cost_price_minor != null ? Number(current.cost_price_minor) : null;
+  if (variantInputProvided(body, "cost_price_minor", "costPriceMinor")) {
+    costPriceMinor = normalizeVariantMinor(
+      variantInputValue(body, "cost_price_minor", "costPriceMinor"),
+      "Некорректная закупочная цена варианта",
+      { nullable: true }
+    );
+  }
+
   let unitLabel = current ? (current.unit_label || "") : "";
   if (variantInputProvided(body, "unit_label", "unitLabel")) {
     const rawUnit = text(variantInputValue(body, "unit_label", "unitLabel"), 40);
@@ -1221,7 +1290,7 @@ function normalizeVariantInput(body, { create = false, current = null } = {}) {
     );
   }
 
-  return { variantKey, sku, sizeLabel, unitLabel, priceMinor, compareAtPriceMinor, isActive, isDefault };
+  return { variantKey, sku, sizeLabel, gtin, costPriceMinor, unitLabel, priceMinor, compareAtPriceMinor, isActive, isDefault };
 }
 
 function variantDbError(error) {
@@ -1343,10 +1412,14 @@ async function createProductVariant(storeId, legacyId, body) {
     const inserted = await client.query(
       `INSERT INTO public.product_variants(
          store_id, product_id, variant_key, size_label, sku, price_minor,
-         compare_at_price_minor, unit_label, is_default, is_active
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,false,$9)
+         compare_at_price_minor, unit_label, gtin, cost_price_minor, is_default, is_active
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11)
        RETURNING ${VARIANT_SELECT.replace(/\bv\./g, "")}`,
-      [storeId, product.id, data.variantKey, data.sizeLabel || null, data.sku, data.priceMinor, data.compareAtPriceMinor, data.unitLabel, data.isActive]
+      [
+        storeId, product.id, data.variantKey, data.sizeLabel || null, data.sku,
+        data.priceMinor, data.compareAtPriceMinor, data.unitLabel, data.gtin,
+        data.costPriceMinor, data.isActive
+      ]
     );
     let target = inserted.rows[0];
     if (data.isDefault) {
@@ -1391,12 +1464,12 @@ async function updateProductVariant(storeId, legacyId, variantId, body) {
       `UPDATE public.product_variants
           SET variant_key=$3, sku=$4, size_label=$5, unit_label=$6,
               price_minor=$7, compare_at_price_minor=$8, is_active=$9,
-              is_default=$10, updated_at=now()
+              is_default=$10, gtin=$11, cost_price_minor=$12, updated_at=now()
         WHERE id=$1 AND store_id=$2`,
       [
         current.id, storeId, data.variantKey, data.sku, data.sizeLabel || null,
         data.unitLabel, data.priceMinor, data.compareAtPriceMinor, data.isActive,
-        switchingDefault ? false : current.is_default
+        switchingDefault ? false : current.is_default, data.gtin, data.costPriceMinor
       ]
     );
     if (switchingDefault) {
@@ -1466,6 +1539,6 @@ module.exports = {
   createCategory, updateCategory, upsert, archive, close, imagePath, imageInfo, normalizeInput,
   addProductImage, setPrimaryProductImage, reorderProductImages, deleteProductImage,
   listProductVariants, createProductVariant, updateProductVariant, deactivateProductVariant,
-  categoryFor, publicProduct, adminProduct, moneyToMinor, slugifyProductId, transliterateCyrillic,
-  SALE_UNIT_LABELS
+  categoryFor, publicProduct, adminProduct, moneyToMinor, normalizeGtin, normalizeCostPrice,
+  slugifyProductId, transliterateCyrillic, SALE_UNIT_LABELS
 };

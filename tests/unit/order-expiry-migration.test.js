@@ -15,20 +15,21 @@ function sha256(file) {
   return crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 }
 
-test("pending-order-expiry migration is the latest checksummed migration", () => {
+test("pending-order-expiry migration is present and checksummed", () => {
   const files = fs.readdirSync(MIGRATIONS)
     .filter((name) => name.endsWith(".sql") && !name.endsWith(".down.sql"))
     .sort();
-  assert.equal(files.at(-1), FILE, "the expiration migration must be the latest");
+  assert.ok(files.includes(FILE), "the expiration migration must remain present");
   assert.ok(files.includes("20261224100000__strict_checkout_enabled_guard.sql"));
 
   const manifest = fs.readFileSync(path.join(MIGRATIONS, "SHA256SUMS.txt"), "utf8");
   assert.ok(manifest.includes(`${sha256(path.join(MIGRATIONS, FILE))}  ${FILE}`));
 
   const expected = require("../../schema-compatibility").EXPECTED_SCHEMA;
-  assert.equal(expected.version, VERSION);
-  assert.equal(expected.migrationCount, 62);
-  assert.equal(expected.checksum, sha256(path.join(MIGRATIONS, FILE)));
+  const latest = files.at(-1);
+  assert.equal(expected.version, latest.replace(/__.*$/, ""));
+  assert.equal(expected.migrationCount, files.length);
+  assert.equal(expected.checksum, sha256(path.join(MIGRATIONS, latest)));
 });
 
 test("expiration migration defines the constrained system principal and safe transition guards", () => {

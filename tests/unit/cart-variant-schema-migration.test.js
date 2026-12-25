@@ -25,7 +25,7 @@ test("cart variant schema migration is present and checksummed", () => {
   assert.ok(files.includes(FILE), "the atomic variant migration must remain present");
   assert.equal(files.includes("20261223110000__order_items_variant_snapshot.sql"), false, "former Migration 61 must not remain separate");
   const later = files.filter((name) => name > FILE);
-  assert.deepEqual(later, ["20261224100000__strict_checkout_enabled_guard.sql", "20261224160000__pending_order_expiry.sql"], "only the strict checkout guard and pending-order-expiry migrations may follow the atomic variant migration");
+  assert.deepEqual(later, ["20261224100000__strict_checkout_enabled_guard.sql", "20261224160000__pending_order_expiry.sql", "20261225180000__variant_gtin_cost.sql"], "only the reviewed migrations may follow the atomic variant migration");
   assert.ok(files.includes("20261222100000__product_unit_metadata.sql"));
 
   const manifest = fs.readFileSync(path.join(MIGRATIONS, "SHA256SUMS.txt"), "utf8");

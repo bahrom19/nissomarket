@@ -23,6 +23,11 @@ Added `20261224100000__strict_checkout_enabled_guard.sql`. It is a separate forw
 
 The order guard allows `public.orders` INSERT only when `stores.settings.checkout_enabled` is a JSON boolean `true`. `false`, `"true"`, `1`, JSON `null`, missing and every other type/value fail closed with `P0001 CHECKOUT_PAUSED`. No table or data shape is changed. Target schema count becomes `61`, latest version `20261224100000`.
 
+
+## Variant GTIN and purchase cost
+
+Added `20261225180000__variant_gtin_cost.sql`. It adds nullable `product_variants.gtin` (raw text) and `product_variants.cost_price_minor` (bigint), with only a non-negative cost constraint and a non-unique GTIN lookup index. GTIN normalization, check-digit validation and duplicate resolution remain import/reporting concerns and are intentionally not enforced by the database. Target schema count becomes `63`, latest version `20261225180000`.
+
 ## Run
 
 One-time DBA bootstrap (provisioning role with `CREATEROLE`; not the app role):

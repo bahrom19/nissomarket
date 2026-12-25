@@ -17,6 +17,7 @@
     "test:docker": "bash scripts/docker-smoke-test.sh",
     "test:all": "npm run test && npm run test:e2e",
     "migrate": "bash scripts/migrate.sh",
+    "import:catalog": "node scripts/import-clean-catalog.js",
     "import:staging": "node scripts/import-staging-products.js"
   },
   "engines": {

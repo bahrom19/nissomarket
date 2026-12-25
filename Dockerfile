@@ -21,7 +21,7 @@ COPY js ./js
 COPY assets ./assets
 COPY data ./data
 COPY migrations ./migrations
-COPY scripts/bootstrap-superadmin.js scripts/import-staging-products.js scripts/offsite-replicate.js scripts/offsite-monitor.js scripts/offsite-download.js scripts/backup-crypto.js ./scripts/
+COPY scripts/bootstrap-superadmin.js scripts/import-staging-products.js scripts/import-clean-catalog.js scripts/catalog-import-lib.js scripts/offsite-replicate.js scripts/offsite-monitor.js scripts/offsite-download.js scripts/backup-crypto.js ./scripts/
 COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 
 RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh \
