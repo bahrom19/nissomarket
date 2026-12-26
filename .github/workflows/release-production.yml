@@ -1,11 +1,15 @@
 name: Production release
 
 # Required external configuration (not created by this workflow):
-# - Environment "Nissomarket Staging / production": secret RAILWAY_TOKEN
-#   (Staging scope only).
+# - Environment "Nissomarket Staging / production": secrets RAILWAY_TOKEN
+#   (Staging scope only) and RAILWAY_SSH_PRIVATE_KEY (private key of a dedicated
+#   CI key registered with the Staging Railway account/workspace for the
+#   schema preflight).
 # - Environment "Nissomarket Production / production": required reviewers,
-#   no admin bypass, secret RAILWAY_TOKEN (Production scope only) and secret
-#   STAGING_RAILWAY_TOKEN (Staging read scope for deployment proof).
+#   no admin bypass, secrets RAILWAY_TOKEN (Production scope only),
+#   STAGING_RAILWAY_TOKEN (Staging read scope for deployment proof), and
+#   RAILWAY_SSH_PRIVATE_KEY (private key of a dedicated CI key registered
+#   with the Production Railway account/workspace for the schema preflight).
 # The Production job fails closed unless its Environment has required reviewers.
 on:
   push:
@@ -95,14 +99,27 @@ jobs:
 
       - name: Read Staging schema state before deploy
         shell: bash
+        env:
+          RAILWAY_SSH_PRIVATE_KEY: ${{ secrets.RAILWAY_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          state_file="$(mktemp)"
-          trap 'rm -f "$state_file"' EXIT
+          if [ -z "${RAILWAY_SSH_PRIVATE_KEY:-}" ]; then
+            echo "::error::Environment secret RAILWAY_SSH_PRIVATE_KEY is missing"
+            exit 1
+          fi
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          state_file="$tmp_dir/schema-state.json"
+          key_file="$tmp_dir/id_ed25519"
+          umask 077
+          printf '%s\n' "$RAILWAY_SSH_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset RAILWAY_SSH_PRIVATE_KEY
           railway ssh \
             --project "$STAGING_PROJECT_ID" \
             --environment "$STAGING_ENVIRONMENT_ID" \
             --service "$STAGING_POSTGRES_SERVICE_ID" \
+            --identity-file "$key_file" \
             -- "psql -h /var/run/postgresql -U postgres -d $STAGING_DB_NAME -X -qAt -c \"$SCHEMA_STATE_SQL\"" \
             > "$state_file"
           node scripts/check-schema.js --state-file "$state_file"
@@ -273,14 +290,27 @@ jobs:
 
       - name: Read Production schema state before deploy
         shell: bash
+        env:
+          RAILWAY_SSH_PRIVATE_KEY: ${{ secrets.RAILWAY_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          state_file="$(mktemp)"
-          trap 'rm -f "$state_file"' EXIT
+          if [ -z "${RAILWAY_SSH_PRIVATE_KEY:-}" ]; then
+            echo "::error::Environment secret RAILWAY_SSH_PRIVATE_KEY is missing"
+            exit 1
+          fi
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          state_file="$tmp_dir/schema-state.json"
+          key_file="$tmp_dir/id_ed25519"
+          umask 077
+          printf '%s\n' "$RAILWAY_SSH_PRIVATE_KEY" > "$key_file"
+          chmod 600 "$key_file"
+          unset RAILWAY_SSH_PRIVATE_KEY
           railway ssh \
             --project "$PRODUCTION_PROJECT_ID" \
             --environment "$PRODUCTION_ENVIRONMENT_ID" \
             --service "$PRODUCTION_POSTGRES_SERVICE_ID" \
+            --identity-file "$key_file" \
             -- "psql -h /var/run/postgresql -U postgres -d $PRODUCTION_DB_NAME -X -qAt -c \"$SCHEMA_STATE_SQL\"" \
             > "$state_file"
           node scripts/check-schema.js --state-file "$state_file"
