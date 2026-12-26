@@ -28,7 +28,13 @@ function chromePath() {
 }
 
 async function loginAdminUi(page) {
+  // A late initial 401 can call showLogin() after a successful login and close an
+  // open admin form, so drain the initial session check before entering credentials.
+  const initialAuth = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === "/api/auth/me"
+  );
   await page.goto(`${app.base}/admin.html?lang=ru`, { waitUntil: "domcontentloaded" });
+  await initialAuth;
   await page.fill("#adminLogin", owner.email);
   await page.fill("#adminPassword", owner.password);
   await page.click("[data-login-submit]");
@@ -2884,12 +2890,34 @@ test("admin product KZ content is loaded, independently saved and searchable", a
     await page.fill("#productDescriptionKz", "KZ description");
     await page.fill("#productDetails", "RU detail");
     await page.fill("#productDetailsKz", "KZ detail");
+    // Modal closure is not proof of a save: showLogin() also closes the form.
+    // Require the real create response and its RU/KK payload before querying the DB.
+    const createResponsePromise = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/admin/products" && response.request().method() === "POST";
+    });
     await page.click("[data-save-product]");
-    await page.waitForFunction(() => {
-      const modal = document.querySelector("[data-form-modal]");
-      const error = document.querySelector("[data-form-error]");
-      return !modal.classList.contains("is-open") || (error && !error.hidden);
-    }, null, { timeout: 10000 });
+    const createResponse = await createResponsePromise;
+    assert.equal(createResponse.status(), 201, "product create returns 201");
+    const createPayload = await createResponse.json();
+    const created = createPayload.product;
+    assert.ok(created && created.internalId, "product create response contains internalId");
+    internalId = created.internalId;
+
+    const createRequestBody = createResponse.request().postDataJSON();
+    assert.equal(createRequestBody.name, ruName);
+    assert.equal(createRequestBody.nameKz, kzName);
+    assert.equal(createRequestBody.descriptionKz, "KZ description");
+    assert.deepEqual(createRequestBody.detailsKz, ["KZ detail"]);
+
+    const listedProduct = (createPayload.products || []).find((product) => product.id === created.id);
+    assert.ok(listedProduct, "created product appears in admin response");
+    assert.equal(listedProduct.name, ruName);
+    assert.equal(listedProduct.nameKz, kzName);
+    assert.equal(listedProduct.descriptionKz, "KZ description");
+    assert.deepEqual(listedProduct.detailsKz, ["KZ detail"]);
+
+    await page.waitForFunction(() => !document.querySelector("[data-form-modal]").classList.contains("is-open"), null, { timeout: 10000 });
     assert.equal(await page.locator("[data-form-modal]").evaluate((el) => el.classList.contains("is-open")), false);
 
     const record = (await admin.query(
@@ -2897,15 +2925,15 @@ test("admin product KZ content is loaded, independently saved and searchable", a
          FROM public.products p
          JOIN public.product_translations pt ON pt.product_id=p.id AND pt.locale='ru'
          JOIN public.product_translations ptk ON ptk.product_id=p.id AND ptk.locale='kk'
-        WHERE pt.name=$1`,
-      [ruName]
+        WHERE p.id=$1`,
+      [internalId]
     )).rows[0];
     assert.ok(record, "product with KZ translation exists");
-    internalId = record.id;
-    const legacyId = record.legacy_id;
+    assert.equal(record.name_ru, ruName);
     assert.equal(record.name_kk, kzName);
     assert.equal(record.description_kk, "KZ description");
     assert.deepEqual(record.details_kk, ["KZ detail"]);
+    const legacyId = record.legacy_id;
 
     const row = page.locator(`[data-admin-product="${legacyId}"]`);
     await page.fill("[data-admin-search]", kzName);
