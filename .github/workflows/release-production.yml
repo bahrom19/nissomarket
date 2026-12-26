@@ -1,9 +1,11 @@
 name: Production release
 
 # Required external configuration (not created by this workflow):
-# - Environment "Nissomarket Staging / production": secret RAILWAY_TOKEN.
+# - Environment "Nissomarket Staging / production": secret RAILWAY_TOKEN
+#   (Staging scope only).
 # - Environment "Nissomarket Production / production": required reviewers,
-#   no admin bypass, and secret RAILWAY_TOKEN.
+#   no admin bypass, secret RAILWAY_TOKEN (Production scope only) and secret
+#   STAGING_RAILWAY_TOKEN (Staging read scope for deployment proof).
 # The Production job fails closed unless its Environment has required reviewers.
 on:
   push:
@@ -222,6 +224,7 @@ jobs:
         shell: bash
         env:
           STAGING_DEPLOYMENT_ID: ${{ needs.staging.outputs.deployment_id }}
+          STAGING_RAILWAY_TOKEN: ${{ secrets.STAGING_RAILWAY_TOKEN }}
         run: |
           set -euo pipefail
           test "${GITHUB_REF_TYPE:-}" = "tag"
@@ -235,7 +238,11 @@ jobs:
             echo "::error::Environment secret RAILWAY_TOKEN is missing"
             exit 1
           fi
-          response="$(railway api \
+          if [ -z "${STAGING_RAILWAY_TOKEN:-}" ]; then
+            echo "::error::Environment secret STAGING_RAILWAY_TOKEN is missing"
+            exit 1
+          fi
+          response="$(RAILWAY_TOKEN="$STAGING_RAILWAY_TOKEN" railway api \
             "query(\$environmentId:String!,\$serviceId:String!){ serviceInstance(environmentId:\$environmentId,serviceId:\$serviceId){ latestDeployment{ id status meta } } }" \
             --raw-var "environmentId=$STAGING_ENVIRONMENT_ID" \
             --raw-var "serviceId=$STAGING_SERVICE_ID")"
