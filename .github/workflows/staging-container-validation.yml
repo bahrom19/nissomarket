@@ -376,8 +376,18 @@ jobs:
               assertDenied(await anonymous.request(path, { headers: { "X-Order-Token": require("node:crypto").randomBytes(24).toString("base64url") } }), info);
               assertDenied(await anonymous.request(`${path}?x-order-token=${encodeURIComponent(info.accessToken)}`), info);
 
+              const ordersBeforeReplay = await admin.query(
+                "SELECT count(*)::int AS n FROM public.orders"
+              );
+              const itemsBeforeReplay = await admin.query(
+                "SELECT count(*)::int AS n FROM public.order_items WHERE order_id=$1",
+                [info.order.id]
+              );
               const replayBody = {
                 customer: { name: customer.name, phone: customer.phone, address: "Synthetic test address, Satpayev", method: "delivery", payment: "QR", comment: "synthetic test order" },
+                deliveryDate: "2099-01-01",
+                deliveryWindowStart: "2099-01-01T04:00:00.000Z",
+                deliveryWindowEnd: "2099-01-01T06:00:00.000Z",
                 expectedTotalMinor: info.totalMinor
               };
               const replay = await anonymous.request("/api/orders", {
@@ -388,6 +398,16 @@ jobs:
               assert.equal(replay.status, 201);
               assert.equal(replay.body.replayed, true);
               assert.equal(replay.body.order.id, info.order.id);
+              assert.equal(replay.body.order.number, info.order.number);
+              const ordersAfterReplay = await admin.query(
+                "SELECT count(*)::int AS n FROM public.orders"
+              );
+              const itemsAfterReplay = await admin.query(
+                "SELECT count(*)::int AS n FROM public.order_items WHERE order_id=$1",
+                [info.order.id]
+              );
+              assert.equal(ordersAfterReplay.rows[0].n, ordersBeforeReplay.rows[0].n);
+              assert.equal(itemsAfterReplay.rows[0].n, itemsBeforeReplay.rows[0].n);
 
               const ownerClient = new TestHttpClient(BASE);
               const login = await ownerClient.login(owner.email, owner.password);
