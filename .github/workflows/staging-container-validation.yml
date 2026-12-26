@@ -8,6 +8,11 @@ on:
     branches:
       - release/staging-p0-22b7
   workflow_dispatch:
+    inputs:
+      expected_sha:
+        description: 'Exact commit SHA to validate for manual runs'
+        required: true
+        type: string
   workflow_call:
 
 permissions:
@@ -19,7 +24,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.ref_name == 'release/staging-p0-22b7' || github.ref_type == 'tag'
+    if: github.ref_name == 'release/staging-p0-22b7' || github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && github.ref_name == 'release/nissomarket-unified-2026-12-18' && inputs.expected_sha == '8116df00b548ff434b831117adc31343e875fe91')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -40,13 +45,35 @@ jobs:
 
     env:
       EXPECTED_SOURCE_SHA: e916ab5d48564d7bc62375a62ece61ce6b7be309
+      MANUAL_VALIDATION_SHA: 8116df00b548ff434b831117adc31343e875fe91
 
     steps:
+      - name: Require exact manual validation SHA
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.expected_sha }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF_NAME:-}" = "release/nissomarket-unified-2026-12-18"
+          test "$REQUESTED_SHA" = "$MANUAL_VALIDATION_SHA"
+          echo "manual_validation_requested_sha=$REQUESTED_SHA"
+
       - name: Checkout release commit
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.expected_sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Verify exact manual validation SHA
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$MANUAL_VALIDATION_SHA"
+          echo "workflow_run_sha=$GITHUB_SHA"
+          echo "manual_validation_source_sha=$(git rev-parse HEAD)"
 
       - name: Verify release tag belongs to the release branch
         if: github.ref_type == 'tag'
