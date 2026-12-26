@@ -8,6 +8,7 @@ const { chromium } = require("playwright-core");
 const { startApp } = require("../support/app-server");
 const { openAdminClient } = require("../support/test-db");
 const fx = require("../support/fixtures");
+const { waitForPdp } = require("../support/pdp");
 
 const CHROME = process.env.CHROME_PATH || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const CATEGORY_NAME = "Овощи, фрукты, зелень";
@@ -31,13 +32,6 @@ async function setHomePlacement(item, sections, order) {
     "UPDATE public.products SET metadata=$1::jsonb WHERE id=$2",
     [JSON.stringify({ homeSections: sections, homeOrder: order }), item.id]
   );
-}
-
-async function waitForPdp(page, expectedId) {
-  await page.waitForFunction((id) => {
-    const root = document.querySelector("[data-pdp]");
-    return Boolean(root && root.dataset.state === "product" && new URL(location.href).searchParams.get("id") === id);
-  }, expectedId, { timeout: 30000 });
 }
 
 before(async () => {
@@ -311,6 +305,9 @@ test("product page renders product data and reuses the shared cart", async () =>
       const line = window.NissoOrderStore.readCart().find((item) => item.id === id);
       return Boolean(line && line.qty === 2);
     }, product.legacyId);
+    await page.waitForFunction(() =>
+      document.querySelector("[data-pdp-qty]")?.textContent === "2"
+    );
     assert.equal(await page.locator("[data-pdp-qty]").innerText(), "2");
     assert.match(await page.locator("[data-pdp-add-label]").innerText(), /В корзине:\s*2/);
     assert.equal(await page.locator("[data-pdp-add-icon] use").getAttribute("href"), "#i-check");

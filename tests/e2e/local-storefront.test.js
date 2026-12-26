@@ -8,6 +8,7 @@ const { startApp } = require("../support/app-server");
 const { openAdminClient } = require("../support/test-db");
 const { TestHttpClient } = require("../support/http");
 const fx = require("../support/fixtures");
+const { waitForPdp } = require("../support/pdp");
 const { dateInTimeZone } = require("../../delivery-slots");
 
 let app;
@@ -590,10 +591,7 @@ test("admin creates a product with a Russian name and no manual ID", async () =>
   let internalId = null;
   try {
     await page.goto(`${app.base}/admin.html?lang=ru`, { waitUntil: "domcontentloaded" });
-    await page.fill("#adminLogin", owner.email);
-    await page.fill("#adminPassword", owner.password);
-    await page.click("[data-login-submit]");
-    await page.waitForSelector("[data-admin-view]:not([hidden])");
+    await loginAdminUi(page);
     await page.locator("[data-add-product]").first().click();
     await page.locator("[data-form-modal].is-open").waitFor({ state: "visible" });
     await page.fill("#productName", "Томаты «Черри»");
@@ -605,21 +603,25 @@ test("admin creates a product with a Russian name and no manual ID", async () =>
     await page.fill("#productBadge", "Хит");
     await page.fill("#productDescription", "Синтетическое описание для проверки создания без ручного ID");
     await page.fill("[data-image-path]", "assets/img/tomatoes.jpg");
+    const productResponsePromise = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === "/api/admin/products" &&
+      response.request().method() === "POST"
+    );
     await page.click("[data-save-product]");
-    await page.waitForFunction(() => {
-      const modal = document.querySelector("[data-form-modal]");
-      const error = document.querySelector("[data-form-error]");
-      return !modal.classList.contains("is-open") || (error && !error.hidden);
-    }, null, { timeout: 10000 });
-    const formError = await page.locator("[data-form-error]").innerText();
-    assert.equal(await page.locator("[data-form-modal]").evaluate((el) => el.classList.contains("is-open")), false, formError);
+    const productResponse = await productResponsePromise;
+    assert.equal(productResponse.status(), 201);
+    const productPayload = await productResponse.json();
+    const createdProduct = productPayload && productPayload.product;
+    assert.ok(createdProduct, "product creation response contains the created product");
+    assert.ok(createdProduct.internalId, "product creation response contains the internal product id");
+    internalId = createdProduct.internalId;
+    assert.equal(createdProduct.id, "tomaty-cherri");
 
     const created = (await admin.query(
-      "SELECT p.id, p.legacy_id, p.status, pt.name FROM public.products p JOIN public.product_translations pt ON pt.product_id=p.id AND pt.locale='ru' WHERE p.store_id=$1 AND p.legacy_id=$2",
-      [fx.STORE_ID, "tomaty-cherri"]
+      "SELECT p.id, p.legacy_id, p.status, pt.name FROM public.products p JOIN public.product_translations pt ON pt.product_id=p.id AND pt.locale='ru' WHERE p.store_id=$1 AND p.id=$2 AND p.legacy_id=$3",
+      [fx.STORE_ID, internalId, createdProduct.id]
     )).rows[0];
-    assert.ok(created, "new product has a transliterated generated ID");
-    internalId = created.id;
+    assert.ok(created, "created product is found by the returned internal id");
     assert.equal(created.legacy_id, "tomaty-cherri");
     assert.equal(created.name, "Томаты «Черри»");
     assert.equal(created.status, "active");
@@ -2113,7 +2115,7 @@ test("home search suggestions show photo, name and price and open the product", 
     assert.match(await suggestion.locator("img").getAttribute("src"), /assets\/img\/bananas\.jpg/);
     await suggestion.click();
     await page.waitForURL(/product\.html\?id=/);
-    await page.locator("[data-pdp]").waitFor({ state: "visible" });
+    await waitForPdp(page, searchProduct.legacyId);
     assert.match(await page.locator("[data-pdp-name]").innerText(), /Домашняя Ягода/);
     assert.match((await page.locator("[data-pdp-price]").innerText()).replace(/\u00a0/g, " "), /77\s*₸/);
     await page.goto(`${app.base}/?lang=ru`, { waitUntil: "domcontentloaded" });
@@ -2322,7 +2324,7 @@ test("search suggestions remain usable on mobile catalog and home", async () => 
       await checkPanel(page, root);
       await page.locator(`${root} [data-search-suggestion]`).first().click();
       await page.waitForURL(/product\.html\?id=/);
-      await page.locator("[data-pdp]").waitFor({ state: "visible" });
+      await waitForPdp(page, searchProduct.legacyId);
       assert.match(await page.locator("[data-pdp-name]").innerText(), /Мобильная Ягода/);
       assert.equal(errors.length, 0, errors.join("; "));
     } finally {
@@ -2715,10 +2717,10 @@ test("product cards show valid discounts, units, photo fallbacks and synchronize
     const homeDiscountAgain = popularCard(discountProduct.legacyId);
     await homeDiscountAgain.locator(".card-open").click();
     await page.waitForURL(/product\.html\?id=/);
-    await page.locator("[data-pdp]").waitFor({ state: "visible" });
+    await waitForPdp(page, discountProduct.legacyId);
     assert.equal(await page.locator("[data-pdp-discount]").innerText(), "−17%");
     await page.goto(`${app.base}/product.html?id=${encodeURIComponent(noPhotoProduct.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
-    await page.locator("[data-pdp]").waitFor({ state: "visible" });
+    await waitForPdp(page, noPhotoProduct.legacyId);
     assert.equal(await page.locator("[data-pdp-media]").evaluate((el) => el.classList.contains("is-image-missing")), true);
     assert.match(await page.locator("[data-pdp-media] .card-photo-fallback").innerText(), /Нет фото/i);
     assert.equal(errors.length, 0, errors.join("; "));
