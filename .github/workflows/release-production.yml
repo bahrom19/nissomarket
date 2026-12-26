@@ -1,0 +1,348 @@
+name: Production release
+
+# Required external configuration (not created by this workflow):
+# - Environment "Nissomarket Staging / production": secret RAILWAY_TOKEN.
+# - Environment "Nissomarket Production / production": required reviewers,
+#   no admin bypass, and secret RAILWAY_TOKEN.
+# The Production job fails closed unless its Environment has required reviewers.
+on:
+  push:
+    tags:
+      - 'release-*'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: nissomarket-production-release
+  cancel-in-progress: false
+
+env:
+  EXPECTED_SHA: ${{ github.sha }}
+  SCHEMA_STATE_SQL: >-
+    SELECT json_build_object(
+      'migration_count', (SELECT count(*)::int FROM public.schema_migrations),
+      'latest_version', (SELECT max(version) FROM public.schema_migrations),
+      'latest_checksum', (SELECT checksum_sha256 FROM public.schema_migrations ORDER BY version DESC LIMIT 1),
+      'all_success', (SELECT bool_and(success) FROM public.schema_migrations)
+    )::text;
+  STAGING_PROJECT_ID: e317be80-fab3-4154-b203-3215da75b895
+  STAGING_ENVIRONMENT_ID: fd04427e-8263-4fa3-809a-e6b60a09dc26
+  STAGING_SERVICE_ID: 3eaec89a-66c4-4ed6-b736-8ce0cf568689
+  STAGING_POSTGRES_SERVICE_ID: 2773c6cf-3d75-47d7-9e4b-7eccacb96933
+  STAGING_DB_NAME: railway
+  STAGING_URL: https://staging-production-73b000a3.up.railway.app
+  PRODUCTION_PROJECT_ID: 98de2602-f2f1-4f1b-9115-18f4f37cb0e5
+  PRODUCTION_ENVIRONMENT_ID: 4e14d2f1-cf97-4622-8092-bb54addf1a8e
+  PRODUCTION_SERVICE_ID: 0dd6f4e3-63ed-41f7-8ca0-816091cab9ff
+  PRODUCTION_POSTGRES_SERVICE_ID: f37b6f2d-9123-4e87-8dae-34c09f216452
+  PRODUCTION_DB_NAME: nissomarket
+  PRODUCTION_URL: https://production-production-4affce01.up.railway.app
+
+jobs:
+  validate:
+    uses: ./.github/workflows/staging-container-validation.yml
+
+  staging:
+    name: Deploy and verify Staging
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: "Nissomarket Staging / production"
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    outputs:
+      deployment_id: ${{ steps.deploy.outputs.deployment_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Require release tag and Staging token
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF_TYPE:-}" = "tag"
+          case "${GITHUB_REF:-}" in
+            refs/tags/release-*) ;;
+            *) echo "::error::Only release-* tags may deploy"; exit 1 ;;
+          esac
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          if [ -z "${RAILWAY_TOKEN:-}" ]; then
+            echo "::error::Environment secret RAILWAY_TOKEN is missing"
+            exit 1
+          fi
+          echo "target_sha=$EXPECTED_SHA"
+
+      - name: Install jq and Railway CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v jq >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends jq
+          fi
+          npm install --global @railway/cli@5.77.1
+
+      - name: Read Staging schema state before deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          state_file="$(mktemp)"
+          trap 'rm -f "$state_file"' EXIT
+          railway ssh \
+            --project "$STAGING_PROJECT_ID" \
+            --environment "$STAGING_ENVIRONMENT_ID" \
+            --service "$STAGING_POSTGRES_SERVICE_ID" \
+            -- "psql -h /var/run/postgresql -U postgres -d $STAGING_DB_NAME -X -qAt -c \"$SCHEMA_STATE_SQL\"" \
+            > "$state_file"
+          node scripts/check-schema.js --state-file "$state_file"
+
+      - name: Deploy exact commit SHA to Staging
+        id: deploy
+        shell: bash
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          response="$(railway api \
+            "mutation(\$environmentId:String!,\$serviceId:String!,\$commitSha:String!){ serviceInstanceDeployV2(environmentId:\$environmentId,serviceId:\$serviceId,commitSha:\$commitSha) }" \
+            --raw-var "environmentId=$STAGING_ENVIRONMENT_ID" \
+            --raw-var "serviceId=$STAGING_SERVICE_ID" \
+            --raw-var "commitSha=$EXPECTED_SHA")"
+          deployment_id="$(printf '%s' "$response" | jq -er '.data.serviceInstanceDeployV2')"
+          test -n "$deployment_id"
+          echo "deployment_id=$deployment_id" >> "$GITHUB_OUTPUT"
+          echo "staging_deployment_id=$deployment_id"
+
+      - name: Verify Staging deployment metadata and terminal success
+        shell: bash
+        env:
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          status=""
+          commit=""
+          deadline=$((SECONDS + 1800))
+          while (( SECONDS < deadline )); do
+            response="$(railway api \
+              "query(\$id:String!){ deployment(id:\$id){ id status meta } }" \
+              --raw-var "id=$DEPLOYMENT_ID")"
+            status="$(printf '%s' "$response" | jq -r '.data.deployment.status // empty')"
+            commit="$(printf '%s' "$response" | jq -r '.data.deployment.meta.commitHash // empty')"
+            echo "staging_status=$status staging_commit=$commit"
+            case "$status" in
+              SUCCESS) break ;;
+              FAILED|CRASHED|REMOVED|SKIPPED|CANCELLED)
+                echo "::error::Staging deployment ended with status $status"
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+          test "$status" = "SUCCESS"
+          test "$commit" = "$EXPECTED_SHA"
+
+      - name: Require Staging health and schema readiness
+        shell: bash
+        env:
+          TARGET_URL: ${{ env.STAGING_URL }}
+        run: |
+          set -euo pipefail
+          for path in /api/health /api/health/ready; do
+            body="$(mktemp)"
+            ready=0
+            for _ in $(seq 1 30); do
+              code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' "$TARGET_URL$path" || true)"
+              if [ "$code" = "200" ] && jq -e '.ok == true and .checks.schema == true and .checks.db == true and .checks.catalog == true and .checks.storage == true' "$body" >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 5
+            done
+            rm -f "$body"
+            if [ "$ready" -ne 1 ]; then
+              echo "::error::Staging health gate failed for $path"
+              exit 1
+            fi
+          done
+
+  production:
+    name: Deploy same SHA to Production (manual approval)
+    needs: staging
+    if: needs.staging.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment:
+      name: "Nissomarket Production / production"
+    env:
+      RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install jq and Railway CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v jq >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends jq
+          fi
+          npm install --global @railway/cli@5.77.1
+
+      - name: Require Production Environment approval to be enforced
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          command -v jq >/dev/null 2>&1 || { echo "::error::jq is required"; exit 1; }
+          env_json="$(gh api "repos/${GITHUB_REPOSITORY}/environments/Nissomarket%20Production%20%2F%20production")"
+          printf '%s' "$env_json" | jq -e '
+            (.protection_rules | any(.type == "required_reviewers" and ((.reviewers // []) | length > 0)))
+            and (.can_admins_bypass == false)
+          ' >/dev/null
+          echo "production_approval_gate=required_reviewers"
+
+      - name: Require release tag, Production token and Staging proof
+        shell: bash
+        env:
+          STAGING_DEPLOYMENT_ID: ${{ needs.staging.outputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF_TYPE:-}" = "tag"
+          case "${GITHUB_REF:-}" in
+            refs/tags/release-*) ;;
+            *) echo "::error::Only release-* tags may deploy"; exit 1 ;;
+          esac
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test -n "$STAGING_DEPLOYMENT_ID"
+          if [ -z "${RAILWAY_TOKEN:-}" ]; then
+            echo "::error::Environment secret RAILWAY_TOKEN is missing"
+            exit 1
+          fi
+          response="$(railway api \
+            "query(\$environmentId:String!,\$serviceId:String!){ serviceInstance(environmentId:\$environmentId,serviceId:\$serviceId){ latestDeployment{ id status meta } } }" \
+            --raw-var "environmentId=$STAGING_ENVIRONMENT_ID" \
+            --raw-var "serviceId=$STAGING_SERVICE_ID")"
+          printf '%s' "$response" | jq -e \
+            --arg id "$STAGING_DEPLOYMENT_ID" \
+            --arg sha "$EXPECTED_SHA" \
+            '.data.serviceInstance.latestDeployment.id == $id
+             and .data.serviceInstance.latestDeployment.status == "SUCCESS"
+             and .data.serviceInstance.latestDeployment.meta.commitHash == $sha' >/dev/null
+          echo "staging_proof_sha=$EXPECTED_SHA"
+
+      - name: Recheck Staging health after manual approval
+        shell: bash
+        env:
+          TARGET_URL: ${{ env.STAGING_URL }}
+        run: |
+          set -euo pipefail
+          for path in /api/health /api/health/ready; do
+            body="$(mktemp)"
+            code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' "$TARGET_URL$path" || true)"
+            if [ "$code" != "200" ] || ! jq -e '.ok == true and .checks.schema == true' "$body" >/dev/null 2>&1; then
+              rm -f "$body"
+              echo "::error::Staging health gate failed for $path"
+              exit 1
+            fi
+            rm -f "$body"
+          done
+
+      - name: Read Production schema state before deploy
+        shell: bash
+        run: |
+          set -euo pipefail
+          state_file="$(mktemp)"
+          trap 'rm -f "$state_file"' EXIT
+          railway ssh \
+            --project "$PRODUCTION_PROJECT_ID" \
+            --environment "$PRODUCTION_ENVIRONMENT_ID" \
+            --service "$PRODUCTION_POSTGRES_SERVICE_ID" \
+            -- "psql -h /var/run/postgresql -U postgres -d $PRODUCTION_DB_NAME -X -qAt -c \"$SCHEMA_STATE_SQL\"" \
+            > "$state_file"
+          node scripts/check-schema.js --state-file "$state_file"
+
+      - name: Deploy exact commit SHA to Production
+        id: deploy
+        shell: bash
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          set -euo pipefail
+          response="$(railway api \
+            "mutation(\$environmentId:String!,\$serviceId:String!,\$commitSha:String!){ serviceInstanceDeployV2(environmentId:\$environmentId,serviceId:\$serviceId,commitSha:\$commitSha) }" \
+            --raw-var "environmentId=$PRODUCTION_ENVIRONMENT_ID" \
+            --raw-var "serviceId=$PRODUCTION_SERVICE_ID" \
+            --raw-var "commitSha=$EXPECTED_SHA")"
+          deployment_id="$(printf '%s' "$response" | jq -er '.data.serviceInstanceDeployV2')"
+          test -n "$deployment_id"
+          echo "deployment_id=$deployment_id" >> "$GITHUB_OUTPUT"
+          echo "production_deployment_id=$deployment_id"
+
+      - name: Verify Production deployment metadata and terminal success
+        shell: bash
+        env:
+          DEPLOYMENT_ID: ${{ steps.deploy.outputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          status=""
+          commit=""
+          deadline=$((SECONDS + 1800))
+          while (( SECONDS < deadline )); do
+            response="$(railway api \
+              "query(\$id:String!){ deployment(id:\$id){ id status meta } }" \
+              --raw-var "id=$DEPLOYMENT_ID")"
+            status="$(printf '%s' "$response" | jq -r '.data.deployment.status // empty')"
+            commit="$(printf '%s' "$response" | jq -r '.data.deployment.meta.commitHash // empty')"
+            echo "production_status=$status production_commit=$commit"
+            case "$status" in
+              SUCCESS) break ;;
+              FAILED|CRASHED|REMOVED|SKIPPED|CANCELLED)
+                echo "::error::Production deployment ended with status $status"
+                exit 1
+                ;;
+            esac
+            sleep 10
+          done
+          test "$status" = "SUCCESS"
+          test "$commit" = "$EXPECTED_SHA"
+
+      - name: Require Production health and schema readiness
+        shell: bash
+        env:
+          TARGET_URL: ${{ env.PRODUCTION_URL }}
+        run: |
+          set -euo pipefail
+          for path in /api/health /api/health/ready; do
+            body="$(mktemp)"
+            ready=0
+            for _ in $(seq 1 30); do
+              code="$(curl --silent --show-error --max-time 20 --output "$body" --write-out '%{http_code}' "$TARGET_URL$path" || true)"
+              if [ "$code" = "200" ] && jq -e '.ok == true and .checks.schema == true and .checks.db == true and .checks.catalog == true and .checks.storage == true' "$body" >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 5
+            done
+            rm -f "$body"
+            if [ "$ready" -ne 1 ]; then
+              echo "::error::Production health gate failed for $path"
+              exit 1
+            fi
+          done

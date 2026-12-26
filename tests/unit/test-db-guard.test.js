@@ -2,7 +2,7 @@
 
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { assertTestEnvironment, openAdminClient } = require("../support/test-db");
+const { SYNTHETIC_STORE_ID, assertTestEnvironment, openAdminClient } = require("../support/test-db");
 
 const GUARD_KEYS = [
   "TEST_ENV", "NODE_ENV", "TEST_DATABASE_URL", "TEST_AUTH_DATABASE_URL",
@@ -81,6 +81,11 @@ test("guard accepts only the marked isolated test database and verifies current_
     assert.equal(row.rows[0].usr, "nissomarket_test_admin");
     const marker = await client.query("SELECT kind FROM public.test_environment_marker WHERE id=1");
     assert.equal(marker.rows[0].kind, "nissomarket_test");
+    const store = await client.query(
+      "SELECT settings->>'checkout_enabled' AS enabled FROM public.stores WHERE id=$1",
+      [SYNTHETIC_STORE_ID]
+    );
+    assert.equal(store.rows[0].enabled, "true");
   } finally {
     await client.end();
   }

@@ -16,6 +16,8 @@ const EXPECTED_USERS = {
   TEST_AUTH_DATABASE_URL: "nissomarket_auth_login",
   TEST_CATALOG_DATABASE_URL: "nissomarket_catalog_login"
 };
+const SYNTHETIC_STORE_ID = "00000000-0000-0000-0000-000000000001";
+let syntheticStorePreparation = null;
 
 function fail(message) {
   throw new Error("TEST_DB_GUARD: " + message);
@@ -121,12 +123,51 @@ async function assertDatabaseIdentity(client, expectedDatabase) {
   return row;
 }
 
+async function updateSyntheticStoreCheckout(client) {
+  const result = await client.query(
+    `WITH target AS (
+       SELECT id FROM public.stores WHERE id = $1
+     ), updated AS (
+       UPDATE public.stores AS store
+          SET settings = jsonb_set(
+                COALESCE(store.settings, '{}'::jsonb),
+                '{checkout_enabled}',
+                'true'::jsonb,
+                true
+              )
+        WHERE store.id IN (SELECT id FROM target)
+       RETURNING store.id
+     )
+     SELECT (SELECT count(*)::int FROM target) AS target_count,
+            (SELECT count(*)::int FROM updated) AS updated_count`,
+    [SYNTHETIC_STORE_ID]
+  );
+  const row = result.rows[0] || {};
+  const targetCount = Number(row.target_count);
+  const updatedCount = Number(row.updated_count);
+  if (targetCount !== 1 || updatedCount !== 1) {
+    fail(`synthetic test store preparation must update exactly one store (target=${targetCount}, updated=${updatedCount})`);
+  }
+  return { storeId: SYNTHETIC_STORE_ID, targetCount, updatedCount };
+}
+
+async function prepareSyntheticStoreCheckout(client) {
+  if (!syntheticStorePreparation) {
+    syntheticStorePreparation = updateSyntheticStoreCheckout(client).catch((error) => {
+      syntheticStorePreparation = null;
+      throw error;
+    });
+  }
+  return syntheticStorePreparation;
+}
+
 async function openAdminClient() {
   const config = assertTestEnvironment();
   const client = new Client(connectionConfig(config.admin));
   try {
     await client.connect();
     await assertDatabaseIdentity(client, config.admin.database);
+    await prepareSyntheticStoreCheckout(client);
     return client;
   } catch (error) {
     try { await client.end(); } catch { /* ignore */ }
@@ -137,13 +178,19 @@ async function openAdminClient() {
 async function openAdminPool() {
   const config = assertTestEnvironment();
   const pool = new Pool(connectionConfig(config.admin));
-  const client = await pool.connect();
   try {
-    await assertDatabaseIdentity(client, config.admin.database);
-  } finally {
-    client.release();
+    const client = await pool.connect();
+    try {
+      await assertDatabaseIdentity(client, config.admin.database);
+      await prepareSyntheticStoreCheckout(client);
+    } finally {
+      client.release();
+    }
+    return pool;
+  } catch (error) {
+    try { await pool.end(); } catch { /* ignore */ }
+    throw error;
   }
-  return pool;
 }
 
 function appDatabaseEnv() {
@@ -168,6 +215,8 @@ function appDatabaseEnv() {
 }
 
 module.exports = {
+  SYNTHETIC_STORE_ID,
+  updateSyntheticStoreCheckout,
   assertTestEnvironment,
   assertDatabaseIdentity,
   openAdminClient,

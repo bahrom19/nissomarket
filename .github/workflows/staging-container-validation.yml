@@ -8,6 +8,7 @@ on:
     branches:
       - release/staging-p0-22b7
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -18,7 +19,7 @@ concurrency:
 
 jobs:
   validate:
-    if: github.ref_name == 'release/staging-p0-22b7'
+    if: github.ref_name == 'release/staging-p0-22b7' || github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
 
@@ -47,7 +48,18 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Verify release tag belongs to the release branch
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "${GITHUB_REF_TYPE:-}" = "tag"
+          git fetch --no-tags origin release/nissomarket-unified-2026-12-18
+          git merge-base --is-ancestor HEAD FETCH_HEAD
+          echo "release_tag_ancestry_verified=true"
+
       - name: Verify exact source and workflow-only delta
+        if: github.ref_name == 'release/staging-p0-22b7'
         shell: bash
         run: |
           set -euo pipefail
@@ -259,7 +271,7 @@ jobs:
             -v /tmp/phase22b9-storage:/app/storage \
             nissomarket:22b9-e916 | tee evidence/container-id.txt
           ok=0
-          for i in $(seq 1 90); do
+          for _ in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:3100/api/health/live > evidence/health-live.json 2>/dev/null \
               && curl -fsS http://127.0.0.1:3100/api/health/ready > evidence/health-ready.json 2>/dev/null; then
               ok=1
