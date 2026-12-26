@@ -330,6 +330,9 @@ test("product page renders product data and reuses the shared cart", async () =>
     await catalogCard.locator(".card-open").click();
     await page.waitForURL((url) => url.pathname.endsWith("/product.html") && url.searchParams.get("id") === product.legacyId);
     await waitForPdp(page, product.legacyId);
+    await page.waitForFunction(() =>
+      document.querySelector("[data-pdp-qty]")?.textContent === "2"
+    );
     assert.equal(await page.locator("[data-pdp-qty]").innerText(), "2");
 
     await page.evaluate((id) => window.NissoStore.setLineQty(id, null, 0), product.legacyId);

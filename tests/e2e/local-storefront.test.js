@@ -3363,23 +3363,52 @@ test("product page handles missing default, single variant and legacy payloads",
 
     const legacyContext = await browser.newContext({ viewport: { width: 1280, height: 900 } });
     const legacyPage = await legacyContext.newPage();
-    await legacyPage.route("**/api/products", async (route) => {
-      const response = await route.fetch();
-      const payload = await response.json();
-      payload.products = payload.products.map(({ variants, ...product }) => product);
-      await route.fulfill({ response, json: payload });
+    // route.fetch() returns a Playwright APIResponse. Drain every product-route
+    // handler before closing the context so response.json() cannot run against a
+    // disposed APIResponse after the test has ended.
+    const pendingProductRoutes = new Set();
+    const productRouteErrors = [];
+    async function settleProductRoutes() {
+      while (pendingProductRoutes.size) {
+        await Promise.allSettled([...pendingProductRoutes]);
+      }
+      if (productRouteErrors.length) throw productRouteErrors[0];
+    }
+    await legacyPage.route("**/api/products", (route) => {
+      let task;
+      task = (async () => {
+        const response = await route.fetch();
+        const payload = await response.json();
+        payload.products = payload.products.map(({ variants, ...product }) => product);
+        await route.fulfill({ response, json: payload });
+      })()
+        .catch((error) => {
+          productRouteErrors.push(error);
+          throw error;
+        })
+        .finally(() => {
+          pendingProductRoutes.delete(task);
+        });
+      pendingProductRoutes.add(task);
+      return task;
     });
     try {
       await legacyPage.goto(`${app.base}/product.html?id=${encodeURIComponent(legacyProduct.product.legacyId)}&lang=ru`, { waitUntil: "domcontentloaded" });
       await legacyPage.locator("[data-pdp-name]").waitFor({ state: "visible" });
+      await legacyPage.waitForFunction(() => Boolean(window.NissoStore && window.NissoStore.isSearchReady()));
+      await settleProductRoutes();
       assert.equal(await legacyPage.locator("[data-pdp-variants]").isVisible(), false);
       assert.equal(await legacyPage.locator("[data-pdp-variant]").count(), 0);
       assert.equal(await legacyPage.locator("[data-pdp-price]").innerText(), "123,45 ₸");
       assert.equal(await legacyPage.locator("[data-pdp-unit-value]").innerText(), "1 шт");
       assert.equal(await legacyPage.locator("[data-pdp-sale-unit-value]").innerText(), "шт");
     } finally {
+      while (pendingProductRoutes.size) {
+        await Promise.allSettled([...pendingProductRoutes]);
+      }
       await legacyContext.close();
     }
+    assert.equal(productRouteErrors.length, 0, productRouteErrors.map((error) => String(error)).join("; "));
     assert.equal(errors.length, 0, errors.join("; "));
   } finally {
     await context.close();
