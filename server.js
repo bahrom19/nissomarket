@@ -41,6 +41,7 @@ const STORE_ID = process.env.STORE_ID || "00000000-0000-0000-0000-000000000001";
 const METRICS_TOKEN = process.env.METRICS_TOKEN || "";
 const CART_CONTRACT_HEADER = "x-cart-contract-version";
 const CART_CONTRACT_VERSION = "2";
+const ADMIN_PASSWORD_MIN_LENGTH = 16;
 const alertEvaluator = new AlertEvaluator();
 const publicRateBuckets = new Map();
 const PUBLIC_ORIGIN = parseConfiguredOrigin(process.env.PUBLIC_ORIGIN);
@@ -1545,8 +1546,8 @@ async function handleApi(req, res, url) {
     if (!session) return;
     let body;
     try { body = await readJson(req); } catch (error) { return sendJson(res, error.status || 400, { error: error.message }); }
-    if (typeof body.currentPassword !== "string" || typeof body.newPassword !== "string" || body.newPassword.length < 12) {
-      return sendJson(res, 400, { error: "Новый пароль должен содержать минимум 12 символов" });
+    if (typeof body.currentPassword !== "string" || typeof body.newPassword !== "string" || body.newPassword.length < ADMIN_PASSWORD_MIN_LENGTH) {
+      return sendJson(res, 400, { error: `Новый пароль должен содержать минимум ${ADMIN_PASSWORD_MIN_LENGTH} символов` });
     }
     try {
       const changed = await auth.changePassword(session, body.currentPassword, body.newPassword);

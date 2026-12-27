@@ -269,3 +269,70 @@ test("owner can read admin orders", async () => {
   assert.ok(order.deliveryAddress);
   assert.ok(order.items.length > 0);
 });
+
+test("password change requires an authenticated admin session and CSRF", async () => {
+  const nextPassword = crypto.randomBytes(24).toString("base64url");
+  const anonymous = new TestHttpClient(app.base);
+  const unauthenticated = await anonymous.request("/api/auth/password", {
+    method: "POST",
+    body: { currentPassword: owner.password, newPassword: nextPassword }
+  });
+  assert.equal(unauthenticated.status, 401);
+
+  const client = await loginAs(owner);
+  const missingCsrf = await client.request("/api/auth/password", {
+    method: "POST",
+    body: { currentPassword: owner.password, newPassword: nextPassword }
+  });
+  assert.equal(missingCsrf.status, 403);
+});
+
+test("password change rejects short new passwords, wrong current passwords and logs no secrets", async () => {
+  const user = await fx.createUser(admin, { role: "manager", label: "auth-password" });
+  try {
+    const currentPassword = user.password;
+    const newPassword = crypto.randomBytes(24).toString("base64url");
+    const shortPassword = crypto.randomBytes(12).toString("base64url").slice(0, 15);
+    const wrongCurrentPassword = crypto.randomBytes(24).toString("base64url");
+
+    const currentSession = await loginAs(user);
+    const otherSession = await loginAs(user);
+
+    const shortResult = await currentSession.request("/api/auth/password", {
+      method: "POST",
+      headers: currentSession.csrfHeaders(),
+      body: { currentPassword, newPassword: shortPassword }
+    });
+    assert.equal(shortResult.status, 400);
+
+    const wrongResult = await currentSession.request("/api/auth/password", {
+      method: "POST",
+      headers: currentSession.csrfHeaders(),
+      body: { currentPassword: wrongCurrentPassword, newPassword }
+    });
+    assert.equal(wrongResult.status, 401);
+
+    const changed = await currentSession.request("/api/auth/password", {
+      method: "POST",
+      headers: currentSession.csrfHeaders(),
+      body: { currentPassword, newPassword }
+    });
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+
+    assert.equal((await currentSession.request("/api/auth/me")).status, 200);
+    assert.equal((await otherSession.request("/api/auth/me")).status, 401);
+
+    const oldLogin = await new TestHttpClient(app.base).login(user.email, currentPassword);
+    assert.equal(oldLogin.status, 401);
+    const newLogin = await new TestHttpClient(app.base).login(user.email, newPassword);
+    assert.equal(newLogin.status, 200);
+
+    const output = app.output();
+    assert.ok(!output.includes(currentPassword));
+    assert.ok(!output.includes(newPassword));
+    assert.ok(!output.includes(shortPassword));
+    assert.ok(!output.includes(wrongCurrentPassword));
+  } finally {
+    await fx.deleteUser(admin, user.id).catch(() => {});
+  }
+});
